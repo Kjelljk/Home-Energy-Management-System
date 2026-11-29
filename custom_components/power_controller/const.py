@@ -12,7 +12,7 @@ except ImportError:
 
 DOMAIN = "power_controller"
 
-VERSION = "2.14.0"  # keep in sync with manifest.json (used for frontend cache busting)
+VERSION = "2.14.2"  # keep in sync with manifest.json (used for frontend cache busting)
 
 
 PLATFORMS: list[str] = [
@@ -42,6 +42,8 @@ SAFE_MODE_LATCH_S = 120            # a real outage (grid reading missing this lo
 MIN_CLIMATE_SWITCH_SECONDS = 300   # 5 minutes
 MIN_RELAY_SWITCH_SECONDS = 120     # 2 minutes
 MIN_EV_PAUSE_SECONDS = 600         # 10 minutes
+EV_START_RETRY_S = 60              # Charge Control on: wait this long for the session before trying again
+EV_START_MAX_TRIES = 3             # ... then give up (notification) until the restart pause has passed
 MIN_OCPP_COMMAND_INTERVAL_S = 15   # 15 seconds between set_charge_rate calls
 SENSOR_STALE_DEFAULT_S = 120       # 2 minutes stale sensor fallback
 

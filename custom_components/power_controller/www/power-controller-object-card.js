@@ -12,7 +12,7 @@
  * Styling: only Home Assistant theme variables – follows the active (custom) theme.
  * No external dependencies.
  */
-const PC_CARD_VERSION = "2.14.0";
+const PC_CARD_VERSION = "2.14.2";
 
 const PC_STATUS = {
   running: { label: "Running", color: "var(--success-color, #43a047)", pulse: true },
@@ -314,7 +314,7 @@ class PowerControllerObjectCard extends HTMLElement {
     const labels = [0, 6, 12, 18, 24].map((h) => (h === 0 ? "Now" : pcHHMM(new Date(start.getTime() + h * 3600e3))));
     const kind = a.heater_kind ? ` · ${a.heater_kind === "stepless" ? "stepless" : "on/off"}` : "";
     const legend = `<span><i class="lb"></i>kWh per hour${forecast ? " · forecast (not controlled)" : " · planned"}${kind}</span>${hasSp ? `<span><i class="ll"></i>setpoint °C</span>` : ""}`;
-    return `<div class="strip"><div class="sh">${legend}<b class="tipv" aria-live="polite"></b></div>
+    return `<div class="strip"><div class="sh">${legend}</div><b class="tipv" role="status" aria-live="polite" hidden></b>
       <svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Planned kWh per hour, next 24 hours" data-act="strip">${o}</svg>
       <div class="sl" style="padding-left:${(L / W) * 100}%;padding-right:${(R / W) * 100}%">${labels.map((l) => `<span>${l}</span>`).join("")}</div>
       <div class="nxt">${forecast ? this._forecastText(a, plan) : this._nextText(a)}</div></div>`;
@@ -443,10 +443,19 @@ class PowerControllerObjectCard extends HTMLElement {
     const i = Math.floor((x - s.L) / s.bw);
     const out = this.shadowRoot.querySelector(".tipv");
     const cur = svg.querySelector(".cur");
-    if (i < 0 || i >= s.n) { if (out) out.textContent = ""; if (cur) cur.style.opacity = 0; return; }
+    if (i < 0 || i >= s.n) { if (out) out.hidden = true; if (cur) cur.style.opacity = 0; return; }
     const t = new Date(s.start.getTime() + i * 3600e3);
     const spv = s.sp && s.sp[i] !== null && s.sp[i] !== undefined ? ` · ${Number(s.sp[i]).toFixed(1)} °C` : "";
-    if (out) out.textContent = `${pcHHMM(t)} · ${s.plan[i].toFixed(2)} kWh${spv}`;
+    if (out) {
+      // floating tooltip over the chart (does not change the card's height); kept inside the card
+      out.textContent = `${pcHHMM(t)} · ${s.plan[i].toFixed(2)} kWh${spv}`;
+      out.hidden = false;
+      const strip = svg.parentElement, sr = strip.getBoundingClientRect();
+      const px = r.left - sr.left + ((s.L + (i + 0.5) * s.bw) / s.W) * r.width;
+      const w = out.offsetWidth;
+      out.style.left = `${Math.max(0, Math.min(sr.width - w, px - w / 2))}px`;
+      out.style.top = `${r.top - sr.top - 4}px`;
+    }
     if (cur) { const cx = s.L + (i + 0.5) * s.bw; cur.setAttribute("x1", cx); cur.setAttribute("x2", cx); cur.style.opacity = 0.6; }
   }
 
@@ -568,7 +577,8 @@ class PowerControllerObjectCard extends HTMLElement {
     if (focusKey) {
       const [act, key, dv] = focusKey.split("|");
       const sel = `[data-act="${act}"]${key ? `[data-key="${key}"]` : ""}${dv ? `[data-d="${dv}"],[data-act="${act}"]${key ? `[data-key="${key}"]` : ""}[data-v="${dv}"]` : ""}`;
-      try { root.querySelector(sel)?.focus(); } catch (_) { /* ignore */ }
+      // preventScroll: a re-render (every value update) must not scroll the page to the last tapped card
+      try { root.querySelector(sel)?.focus({ preventScroll: true }); } catch (_) { /* ignore */ }
     }
     this._bind();
     const evd = root.querySelector("details.evd");
@@ -595,7 +605,7 @@ class PowerControllerObjectCard extends HTMLElement {
       if (act === "strip") {
         el.addEventListener("pointermove", (ev) => this._stripTip(ev, el));
         el.addEventListener("pointerdown", (ev) => this._stripTip(ev, el));
-        el.addEventListener("pointerleave", () => { const o = root.querySelector(".tipv"); if (o) o.textContent = ""; });
+        el.addEventListener("pointerleave", () => { const o = root.querySelector(".tipv"); if (o) o.hidden = true; const c = el.querySelector(".cur"); if (c) c.style.opacity = 0; });
         return;
       }
       el.addEventListener("click", (ev) => {
@@ -682,7 +692,10 @@ class PowerControllerObjectCard extends HTMLElement {
       .dist .kw{font-variant-numeric:tabular-nums;color:var(--ink);white-space:nowrap;font-weight:500}
       .meter{height:4px;border-radius:4px;background:var(--soft2);margin-top:6px;overflow:hidden;position:relative}
       .meter i{position:absolute;top:0;bottom:0;left:0;border-radius:4px}
-      .strip{margin-top:10px}
+      .strip{margin-top:10px;position:relative}
+      .tipv{position:absolute;z-index:2;pointer-events:none;white-space:nowrap;font-size:11.5px;font-weight:600;padding:3px 7px;border-radius:6px;
+        background:var(--card-background-color, #fff);color:var(--primary-text-color);border:1px solid var(--divider-color);box-shadow:0 2px 6px rgba(0,0,0,.18);transform:translateY(-100%)}
+      .tipv[hidden]{display:none}
       .sh{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:11px;color:var(--mut);margin-bottom:3px}
       .sh span{display:inline-flex;align-items:center;gap:4px;margin-right:8px}.sh b{color:var(--ink);font-weight:600}
       .lb{display:inline-block;width:9px;height:9px;border-radius:2px;background:var(--c)}

@@ -29,6 +29,7 @@ ACTION_ACCEPT_STEP = "PC_ACCEPT_STEP"
 EVENTS: dict[str, tuple[str, str]] = {
     "safe_mode": (LEVEL_ERROR, "Grid sensor stale – safe mode"),
     "ocpp_rejected": (LEVEL_ERROR, "EV charger did not accept the command"),
+    "ev_start_failed": (LEVEL_ERROR, "EV charger did not start charging"),
     "plan_fallback": (LEVEL_ERROR, "Planner failed – fallback plan in use"),
     "setpoint_ignored": (LEVEL_ERROR, "Device does not follow its setpoint"),
     "prices_missing": (LEVEL_ERROR, "Tomorrow's prices are missing"),
@@ -63,6 +64,7 @@ EVENT_STYLE: dict[str, tuple[str, str]] = {      # kind -> (category, icon overr
     "hw_safe_mode": (CAT_ALARM, "mdi:water-boiler-alert"),
     "phase_limiting": (CAT_ALARM, "mdi:flash-alert"),
     "ocpp_rejected": (CAT_ERROR, "mdi:ev-station"),
+    "ev_start_failed": (CAT_ERROR, "mdi:ev-plug-type2"),
     "plan_fallback": (CAT_ERROR, "mdi:chart-timeline-variant"),
     "setpoint_ignored": (CAT_ERROR, "mdi:thermostat"),
     "prices_missing": (CAT_IRREGULAR, "mdi:currency-usd-off"),
@@ -72,6 +74,11 @@ EVENT_STYLE: dict[str, tuple[str, str]] = {      # kind -> (category, icon overr
     "norgespris_volume": (CAT_PREWARNING, "mdi:cash-clock"),
     "step_pending": (CAT_DECISION, "mdi:stairs-up"),
 }
+
+
+# Large icon in the expanded notification (Android companion app ``icon_url``; the mdi
+# ``notification_icon`` is only the small status-bar icon). Served from the integration's www/img.
+ICON_URL = "/power_controller_frontend/img/notify_{category}.png"
 
 
 def event_style(kind: str, level: str = LEVEL_WARNING) -> dict[str, str]:
@@ -173,6 +180,8 @@ class Notifier:
                          "clickAction": "/power-controller", "url": "/power-controller"}}
         if msg.get("icon"):
             data["data"].update(notification_icon=msg["icon"], color=msg.get("color", ""))
+        if msg.get("category") in CATEGORY_STYLE:
+            data["data"]["icon_url"] = ICON_URL.format(category=msg["category"])
         if msg["level"] == LEVEL_ERROR:
             data["data"].update(ttl=0, priority="high", importance="high")
         return domain, name, data

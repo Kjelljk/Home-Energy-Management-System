@@ -721,6 +721,7 @@ def test_v2140_tariff_actions_reload_only_when_entities_change(coordinator):
     te = c.tariff_editor_payload()
     active = te["active_id"]
     assert te["versions"][0]["status"] == "in_use" and "capacity_steps" in te["versions"][0]
+    assert te["next_holidays"] and all(h >= NOW.date().isoformat() for h in te["next_holidays"])
     res = asyncio.run(c.async_tariff_action("add_version", {"version_id": active, "name": "Next year",
                                                             "valid_from": "2027-01-01"}))
     new_id = res["new_id"]
@@ -765,6 +766,13 @@ def test_v2140_simple_appliance_short_run_does_not_trigger_protection(coordinato
         "nominal_power_kw": 2.0, "simple_run_kwh": 0.2, "simple_runs_per_day": 3,
         "power_sensor": "sensor.cm_power"}))
     assert c.committed["CM"] is False                                  # read only
+    # a smart plug is always ON: only the measured power says whether it is in use
+    c.device_entries["CM"].data["simple_state_entity"] = "switch.cm_plug"
+    st["switch.cm_plug"] = _State("on")
+    st["sensor.cm_power"] = _State(2, {"unit_of_measurement": "W"})
+    assert not c.simple_status("CM", NOW)["running"]
+    st["sensor.cm_power"] = _State("unavailable")
+    assert c.simple_status("CM", NOW)["running"]                     # no power reading: the entity decides
     st["sensor.cm_power"] = _State(5, {"unit_of_measurement": "W"})
     s0 = c.simple_status("CM", NOW)
     assert not s0["running"] and s0["duration_h"] == pytest.approx(0.1) and s0["short"] and s0["daily_kwh"] == pytest.approx(0.6)
@@ -830,3 +838,69 @@ def test_v2140_own_schedule_wins_and_is_saved(coordinator):
     with pytest.raises(ValueError):
         asyncio.run(c.async_schedule_action("delete", {"id": "missing"}))
     assert "schedules" in json.loads(json.dumps(c.overview_payload(), default=str))
+
+
+def test_v2141_ev_start_charge_control_first_and_retries(coordinator):
+    """Charger that rejects a current before a session (as the owner's): Charge Control is switched
+    on, PC waits for the session, then sends the TxProfile; no false 'not accepted' alarm; retries
+    and a clear notification when the charger does not start."""
+    import asyncio
+    from custom_components.power_controller.const import DeviceAllocation, DistStatus
+
+    calls = []
+
+    class Services:
+        def has_service(self, d, s):
+            return True
+
+        async def async_call(self, d, s, data, blocking=False, return_response=False):
+            calls.append((d, s, data, blocking))
+            if s == "set_charge_rate" and "custom_profile" not in data:
+                raise RuntimeError("Rejected: no transaction")          # the charger's answer
+
+    class _St:
+        def __init__(self, s): self.state, self.attributes = s, {}
+    c = coordinator
+    st = {"switch.charge": _St("off"), "sensor.tx": _St("unknown"), "sensor.status": _St("Preparing")}
+    old_get = c.hass.states.get
+    c.hass.states = type("S", (), {"get": staticmethod(lambda e: st.get(e) or old_get(e))})()
+    c.hass.services = Services()
+    c.hass.async_create_task = lambda co: co.close()
+    c.schedule_save = lambda: None
+    c.device_entries["EV"].data.update(ev_charge_switch="switch.charge", ev_transaction_sensor="sensor.tx",
+                                       ev_status_sensor="sensor.status", ev_min_current_a=6, nominal_current_a=32)
+    c.allocations["EV"] = DeviceAllocation("EV", 4.6, 20.0, DistStatus.PRIORITIZED)
+    c.phase_currents = {"L1": 3.0, "L2": 3.0, "L3": 3.0}
+    limits = {"L1": 32.0, "L2": 32.0, "L3": 32.0}
+    d = c.device_cfg("EV")
+    run = lambda t: asyncio.run(c._actuate_ev_charger(t, "EV", d, limits, 10.0))  # noqa: E731
+
+    run(NOW)                                                    # start
+    assert [x[1] for x in calls] == ["set_charge_rate", "turn_on"]   # quiet pre-limit, then Charge Control
+    assert calls[1][2] == {"entity_id": "switch.charge"} and calls[1][3] is True
+    assert "EV" not in c._ocpp_rejected                         # an expected rejection is no alarm
+    calls.clear()
+    run(NOW + timedelta(seconds=20))                            # still Preparing: just wait
+    assert calls == []
+    run(NOW + timedelta(seconds=70))                            # no session after 60 s: try again, no pre-limit
+    assert [x[1] for x in calls] == ["turn_on"]
+    calls.clear()
+    st["sensor.status"], st["sensor.tx"] = _St("Charging"), _St("812")   # the session started
+    run(NOW + timedelta(seconds=90))
+    assert len(calls) == 1 and "custom_profile" in calls[0][2]
+    assert __import__("json").loads(calls[0][2]["custom_profile"])["transactionId"] == 812
+    assert "EV" not in c._ocpp_rejected and "EV" not in c._ev_start
+
+    # a car that never starts: 3 tries, then a notification and the normal pause
+    st["sensor.status"], st["sensor.tx"] = _St("Preparing"), _St("unknown")
+    c._last_switch_ts.pop("EV", None)
+    calls.clear()
+    t = NOW + timedelta(hours=1)
+    for k in range(4):
+        run(t + timedelta(seconds=61 * k))
+    assert [x[1] for x in calls].count("turn_on") == 3
+    assert [x[1] for x in calls].count("set_charge_rate") == 0     # the charger rejected it before: not again
+    assert "EV" in c._ev_start_failed and f"ev_start_failed:EV" in c._notification_conditions(t + timedelta(minutes=4))
+    calls.clear()
+    run(t + timedelta(minutes=5))                                    # restart pause (10 min) applies now
+    assert calls == []

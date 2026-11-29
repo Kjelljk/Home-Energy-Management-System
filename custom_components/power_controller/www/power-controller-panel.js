@@ -12,7 +12,7 @@
  * Data: websocket "power_controller/overview" every 10 s; recorder history/statistics every 60 s.
  * Styling: Home Assistant theme variables only. No external dependencies.
  */
-const PCP_VERSION = "2.14.0";
+const PCP_VERSION = "2.14.2";
 const PCP_IMG = "/power_controller_frontend/img";
 const PCP_COLORS = ["#f97316", "#8b5cf6", "#06b6d4", "#22c55e", "#ec4899", "#eab308", "#3b82f6", "#14b8a6", "#ef4444", "#a855f7"];
 const PCP_STATUS = {
@@ -303,7 +303,7 @@ class PowerControllerPanel extends HTMLElement {
     this._ro = new ResizeObserver(() => this._redrawCharts());
     this._ro.observe(this);
   }
-  disconnectedCallback() { clearInterval(this._timer); this._ro?.disconnect(); }
+  disconnectedCallback() { clearInterval(this._timer); this._ro?.disconnect(); this._masRO?.disconnect(); this._masRO = null; }
 
   async _fetch() {
     if (!this._hass) return;
@@ -1117,7 +1117,8 @@ class PowerControllerPanel extends HTMLElement {
       <label class="sf"><span>Price other hours${this._help(`Grid energy charge (energiledd) for all hours no period covers, entered ${vat}.`)}</span><span class="sc2"><input type="number" data-v="default_price" min="0" max="10" step="0.0001" value="${pE(v.default_price)}" inputmode="decimal"><span class="u">NOK/kWh</span></span></label>
       <label class="sf"><span>Energy fee${this._help("Forbruksavgift + Enova per kWh, entered like the prices of this list.")}</span><span class="sc2"><input type="number" data-v="energy_fee" min="0" max="10" step="0.0001" value="${pE(v.energy_fee)}" inputmode="decimal"><span class="u">NOK/kWh</span></span></label>
       <label class="sf"><span>Prices include VAT</span><span class="sc2"><input type="checkbox" data-v="prices_include_vat" ${v.prices_include_vat ? "checked" : ""}></span></label>
-      <label class="sf"><span>Public holidays priced as Sunday</span><span class="sc2"><input type="checkbox" data-v="holidays_as" ${v.holidays_as === "sun" ? "checked" : ""}></span></label>
+      <label class="sf"><span>Public holidays priced as Sunday${this._help("On Norwegian public holidays (e.g. 17 May, Easter, Christmas) the prices for Sunday apply – a Mon–Fri day period then does not apply on a holiday that falls on a weekday. Untick if your grid operator prices holidays like normal days.")}</span><span class="sc2"><input type="checkbox" data-v="holidays_as" ${v.holidays_as === "sun" ? "checked" : ""}></span></label>
+      ${(te.next_holidays || []).length ? `<div class="hint" style="margin:-2px 0 6px">Next public holidays: ${te.next_holidays.map((h) => new Date(`${h}T12:00:00`).toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" })).join(" · ")}</div>` : ""}
       <div class="tpl">Capacity steps <span class="hint">(upper limit in kW, 0 = and above · NOK per month)</span></div>
       <div class="tst">${steps}</div><button type="button" class="lnk" data-s="add">Add step</button>
       <div class="tzb"><button type="button" class="btn pri" data-a="vsave">Save price list</button><button type="button" class="btn" data-a="reset">Undo changes</button><span class="tpm hint" role="status"></span></div></div>`;
@@ -1200,7 +1201,10 @@ class PowerControllerPanel extends HTMLElement {
         : days.map((k) => DAYS.find((x) => x[0] === k)[1]).join(", ") || "no days";
       const mtxt = !mons.length || mons.length === 12 ? "all year" : mons.map((m) => MON[m - 1]).join(", ");
       const span = a === b % 24 ? "all day" : `${hh(a)}–${hh(b)}${b <= a ? " (over midnight)" : ""}`;
-      card.querySelector(".tps").textContent = `Applies ${dtxt}, ${span}, ${mtxt}.`;
+      const hol = v.holidays_as === "sun"
+        ? (days.includes("sun") ? " Also on public holidays (priced as Sunday)." : " Not on public holidays – they are priced as Sunday.")
+        : " Public holidays count as normal days.";
+      card.querySelector(".tps").textContent = `Applies ${dtxt}, ${span}, ${mtxt}.${hol}`;
       return { days, mons, a, b };
     };
     box.querySelectorAll('.tp:not([data-pid="__ver"])').forEach((card) => {
@@ -1727,8 +1731,8 @@ class PowerControllerPanel extends HTMLElement {
       devs1.forEach((x) => {
         const b = boxes[x.entry_id], ty = b.y + b.h / 2, kw = pN(x.allocated_kw) ?? 0;
         const st = PCP_STATUS[x.ui_status] || PCP_STATUS.waiting;
-        const col = { ok: "var(--success-color)", info: "var(--info-color, var(--primary-color))", warn: "var(--warning-color)", bad: "var(--error-color)", mut: "var(--divider-color)" }[st[1]];
-        s += `<path d="M${sx},${sy} C${mid},${sy} ${mid},${ty} ${b.x - 4},${ty}" fill="none" stroke="${col}" stroke-width="${1 + Math.min(8, kw * 1.4)}" ${kw > 0 ? "" : 'stroke-dasharray="3 3"'} marker-end="url(#ah)" opacity=".9"/>`;
+        const col = { ok: "var(--success-color)", info: "var(--info-color, var(--primary-color))", warn: "var(--warning-color)", bad: "var(--error-color)", mut: "var(--secondary-text-color)" }[st[1]];
+        s += `<path d="M${sx},${sy} C${mid},${sy} ${mid},${ty} ${b.x - 4},${ty}" fill="none" style="stroke:${col};stroke-opacity:${st[1] === "mut" ? 0.55 : 0.9}" stroke-width="${1 + Math.min(8, kw * 1.4)}" ${kw > 0 ? "" : 'stroke-dasharray="3 3"'} marker-end="url(#ah)"/>`;
         if (kw > 0) s += `<text x="${b.x - 8}" y="${ty - 6}" text-anchor="end" class="tx b">${pF(kw, 1)} kW</text>`;
       });
       // lending device -> device: arcs on the free right side of the device column
@@ -1737,7 +1741,7 @@ class PowerControllerPanel extends HTMLElement {
         if (!e.from) continue;
         const a = boxes[e.from], b = boxes[e.to]; if (!a || !b) continue;
         const y1 = a.y + a.h / 2, y2 = b.y + b.h / 2, bulge = ex + 30 + Math.min(40, Math.abs(y2 - y1) / 4);
-        s += `<path d="M${ex},${y1} C${bulge},${y1} ${bulge},${y2} ${ex + 4},${y2}" fill="none" stroke="var(--info-color, var(--primary-color))" stroke-width="2" stroke-dasharray="5 4" marker-end="url(#ahl)"/>`;
+        s += `<path d="M${ex},${y1} C${bulge},${y1} ${bulge},${y2} ${ex + 4},${y2}" fill="none" style="stroke:var(--info-color, var(--primary-color))" stroke-width="2" stroke-dasharray="5 4" marker-end="url(#ahl)"/>`;
         s += `<text x="${bulge + 4}" y="${(y1 + y2) / 2 + 4}" class="tx b">lends ${pF(e.kw, 1)} kW</text>`;
       }
     } else {
@@ -1766,13 +1770,13 @@ class PowerControllerPanel extends HTMLElement {
       if (devs1.length) { const last = boxes[devs1[devs1.length - 1].entry_id]; s += `<line x1="${rail}" y1="${db.y + db.h}" x2="${rail}" y2="${last.y + last.h / 2}" class="fl"/>`; }
       devs1.forEach((x) => {
         const b = boxes[x.entry_id], kw = pN(x.allocated_kw) ?? 0;
-        s += `<line x1="${rail}" y1="${b.y + b.h / 2}" x2="${b.x - 2}" y2="${b.y + b.h / 2}" stroke="var(--secondary-text-color)" stroke-width="${1 + Math.min(6, kw)}" marker-end="url(#ah)"/>`;
+        s += `<line x1="${rail}" y1="${b.y + b.h / 2}" x2="${b.x - 2}" y2="${b.y + b.h / 2}" style="stroke:var(--secondary-text-color);stroke-opacity:${kw > 0 ? 0.9 : 0.55}" stroke-width="${1 + Math.min(6, kw)}"${kw > 0 ? "" : ' stroke-dasharray="3 3"'} marker-end="url(#ah)"/>`;
       });
       for (const e of f.edges || []) {
         if (!e.from) continue;
         const a = boxes[e.from], b = boxes[e.to]; if (!a || !b) continue;
         const x1 = a.x + a.w, y1 = a.y + a.h / 2, y2 = b.y + b.h / 2, cx2 = x1 + 18;
-        s += `<path d="M${x1},${y1} C${cx2},${y1} ${cx2},${y2} ${x1 + 2},${y2}" fill="none" stroke="var(--info-color, var(--primary-color))" stroke-width="2" stroke-dasharray="5 4" marker-end="url(#ahl)"/>`;
+        s += `<path d="M${x1},${y1} C${cx2},${y1} ${cx2},${y2} ${x1 + 2},${y2}" fill="none" style="stroke:var(--info-color, var(--primary-color))" stroke-width="2" stroke-dasharray="5 4" marker-end="url(#ahl)"/>`;
       }
     }
     // boxes last, so no line is drawn on top of a box
@@ -1801,33 +1805,65 @@ class PowerControllerPanel extends HTMLElement {
     if (!customElements.get("power-controller-object-card")) {
       box.innerHTML = `<div class="hint">The object card script is not loaded (reload the browser).</div>`; return;
     }
-    const key = ids.join("|");
+    // rebuild only when the device list really changes (a rebuild empties the page and scrolls it)
+    const key = d.devices.map((x) => `${x.entry_id}:${x.device_type}:${x.entities?.plan || ""}`).join("|");
     if (this._cardKey !== key) {
       box.innerHTML = ""; this._cards = {};
-      // grouped by type (2.14.0): Heating, EV, Appliances, Hot water, Switches
+      // grouped by type (2.14.0): ONE masonry flow with the headings in it – a group does not start a new row
       const GROUPS = [["climate_heating", "Heating"], ["ev_charger", "EV charging"], ["appliance", "Appliances"],
         ["simple_appliance", "Appliances"], ["climate_hotwater", "Hot water"], ["switch", "Switches"]];
-      const sections = {};
-      GROUPS.forEach(([t, title]) => {
-        if (!d.devices.some((x) => x.device_type === t && x.entities?.plan) || sections[title]) return;
-        const sec = document.createElement("section");
-        sec.className = "dgr";
-        sec.innerHTML = `<h3>${pE(title)}</h3><div class="dcs"></div>`;
-        box.appendChild(sec);
-        sections[title] = sec.querySelector(".dcs");
+      const items = [];
+      const order = [...new Set(GROUPS.map(([, t]) => t)), "Other"];
+      const titleOf = (x) => (GROUPS.find(([t]) => t === x.device_type) || [null, "Other"])[1];
+      order.forEach((title) => {
+        const devs = d.devices.filter((x) => x.entities?.plan && titleOf(x) === title);
+        devs.forEach((x, i) => {
+          const c = document.createElement("power-controller-object-card");
+          c.setConfig({ entity: x.entities.plan }); c.hass = this._hass; this._cards[x.entry_id] = c;
+          if (i === 0) {
+            // the heading travels with the group's first card (never alone at the bottom of a column)
+            const wrap = document.createElement("div");
+            wrap.className = "dgw";
+            wrap.innerHTML = `<h3 class="dgh">${pE(title)}</h3>`;
+            wrap.appendChild(c);
+            items.push(wrap);
+          } else items.push(c);
+        });
       });
-      const other = () => sections.Other || (() => { const sec = document.createElement("section"); sec.className = "dgr";
-        sec.innerHTML = `<h3>Other</h3><div class="dcs"></div>`; box.appendChild(sec); return (sections.Other = sec.querySelector(".dcs")); })();
-      d.devices.forEach((x) => {
-        const ent = x.entities?.plan; if (!ent) return;
-        const title = (GROUPS.find(([t]) => t === x.device_type) || [])[1];
-        const c = document.createElement("power-controller-object-card");
-        c.setConfig({ entity: ent }); c.hass = this._hass; this._cards[x.entry_id] = c;
-        (sections[title] || other()).appendChild(c);
-      });
+      this._cardItems = items;
       this._cardKey = key;
+      this._masN = 0;
+      this._layoutCards();
+      setTimeout(() => this._layoutCards(true), 700);      // once more when the cards have their real height
+      if (!this._masRO && window.ResizeObserver) {
+        this._masRO = new ResizeObserver(() => this._layoutCards());
+        this._masRO.observe(box);
+      }
     }
     if (!ids.length) box.innerHTML = `<div class="hint">No devices yet.</div>`;
+  }
+
+  /* masonry: cards in order, each into the shortest column – no empty space below short cards.
+     Re-laid out only when the device list or the number of columns changes (or once after the
+     first render), never on value updates, so cards do not move while you use them. */
+  _layoutCards(force = false) {
+    const box = this.shadowRoot.getElementById("cards"), items = this._cardItems;
+    if (!box || !items || !items.length) return;
+    const width = box.clientWidth;
+    if (!width) return;                                   // page hidden: lay out when it is shown
+    const gap = 14, n = Math.max(1, Math.floor((width + gap) / (340 + gap)));
+    if (n === this._masN && !force) return;
+    this._masN = n;
+    const mas = document.createElement("div");
+    mas.className = "dmas";
+    const cols = [...Array(n)].map(() => { const c = document.createElement("div"); c.className = "dcol"; mas.appendChild(c); return c; });
+    box.replaceChildren(mas);
+    const h = Array(n).fill(0);
+    items.forEach((el) => {
+      const k = h.indexOf(Math.min(...h));
+      cols[k].appendChild(el);
+      h[k] += (el.offsetHeight || 200) + gap;
+    });
   }
 
   // ------------------------------------------------------------------ priorities
@@ -1976,8 +2012,11 @@ class PowerControllerPanel extends HTMLElement {
     .scg i{display:block;height:26px;background:var(--pc-soft);cursor:pointer}
     .scg i.hh{border-left:1px solid var(--divider-color)}
     .scg i.on{background:var(--primary-color)}
-    .dgr h3{font-size:15px;font-weight:650;margin:16px 0 8px;color:var(--secondary-text-color)}
-    .dgr:first-child h3{margin-top:4px}
+    .dgh{font-size:15px;font-weight:650;margin:2px 0 8px;color:var(--secondary-text-color)}
+    .dgw>power-controller-object-card{display:block}
+    .dmas{display:flex;gap:14px;align-items:flex-start}
+    .dcol{flex:1 1 0;min-width:0;display:flex;flex-direction:column;gap:14px}
+    .dcol>*{display:block}
     .dcs>*{break-inside:avoid;display:block;margin:0 0 14px}
     .pl{list-style:none;margin:0;padding:0}
     .pr{display:flex;align-items:center;gap:10px;padding:9px 8px;border-top:1px solid var(--divider-color);border-radius:8px}

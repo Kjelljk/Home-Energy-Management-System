@@ -1,5 +1,50 @@
 # Changelog
 
+## 2.14.2
+
+Fixes after the owner's review of 2.14.0. (The release tagged v2.14.1 contains the 2.14.0 code –
+the 2.14.1 pull request was merged into the 2.14.0 branch, not into main. All fixes are in 2.14.2.)
+
+### Panel and cards
+- **Live flow:** the lines to waiting devices were black / invisible in dark themes – they now use the
+  theme's text colour (faded, dashed). Theme colours of the flow lines are set as CSS style instead of
+  SVG attributes, so they work in every browser and in the companion app (wide and phone layout).
+- **Devices page:** the groups (Heating, EV charging, Appliances, Hot water, Switches) run in one
+  compact masonry layout – each card goes into the shortest column, so there is no empty space below
+  short cards and a group does not start a new row. The layout changes only when devices are added
+  or removed or the window width changes – never while values update.
+- **Object card:** the values of the plan strip (time · kWh · °C) show as a floating tooltip over the
+  chart instead of a new line, so the card no longer grows and moves when you point at the plan.
+- **Devices page no longer jumps** when values update: a card put the focus back on the last tapped
+  button after every update, which scrolled the page (now without scrolling), and the cards are
+  rebuilt only when the list of devices changes.
+
+### Grid tariff
+- Public holidays are visible where they matter: each period's description says whether it applies
+  on public holidays ("Not on public holidays – they are priced as Sunday"), the setting has a help
+  text, and the next public holidays are listed under the price list.
+
+### EV charger (OCPP)
+- **Start sequence revised:** availability on → **Charge Control on first** (RemoteStartTransaction,
+  result checked) → wait until the session exists (transaction id, or connector status Charging /
+  SuspendedEV / SuspendedEVSE) → then the charging current as a TxProfile on the transaction. Before,
+  `set_charge_rate` was sent before Charge Control, which chargers that need a session first reject –
+  that caused the "set_charge_rate was not accepted" notification and charging did not start.
+- If the charger does not start within 60 s, Charge Control is switched on again (max 3 tries); then a
+  clear notification *EV charger did not start charging* and the normal restart pause.
+- A current before the session is tried once, quietly; a charger that rejects it is not asked again.
+  *Not accepted* is now only reported when the charger rejects the current during a running session.
+- Every new session gets its own TxProfile (before, only the first session after a restart did).
+
+### Simple appliance
+- A smart plug is always on: with a power sensor, **only the measured power** decides whether the
+  appliance is in use (more than 30 % of the power per run). The on/off entity is used only when
+  there is no power reading.
+
+### Notifications
+- Large icon in the expanded notification on Android (`icon_url`, one PNG per category: alarm, error,
+  irregular, early warning, decision, info). `notification_icon` only sets the small status-bar icon.
+
 ## 2.14.0
 
 Improvements from the first 24 hours in operation (items 1–17 of the owner's list).
