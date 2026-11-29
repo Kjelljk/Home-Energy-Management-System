@@ -467,7 +467,7 @@ class PowerControllerPanel extends HTMLElement {
           <div class="card" id="nlog"></div>
         </section>
 
-        <section id="v-dv" hidden><div class="hd"><div><h2>Devices</h2><div class="hint">The cards for everyday dashboards. Add one with the card type “Power Controller object”.</div></div></div><div class="dcs" id="cards"></div></section>
+        <section id="v-dv" hidden><div class="hd"><div><h2>Devices</h2><div class="hint">The cards for everyday dashboards. Add one with the card type “Power Controller object”.</div></div></div><div id="cards"></div></section>
 
         <section id="v-po" hidden><div class="row">
           <div class="card"><div class="hd"><div><h2>Priority order</h2><div class="hint" id="prh"></div></div>
@@ -1661,10 +1661,26 @@ class PowerControllerPanel extends HTMLElement {
     const key = ids.join("|");
     if (this._cardKey !== key) {
       box.innerHTML = ""; this._cards = {};
+      // grouped by type (2.14): Heating, EV, Appliances, Hot water, Switches
+      const GROUPS = [["climate_heating", "Heating"], ["ev_charger", "EV charging"], ["appliance", "Appliances"],
+        ["simple_appliance", "Appliances"], ["climate_hotwater", "Hot water"], ["switch", "Switches"]];
+      const sections = {};
+      GROUPS.forEach(([t, title]) => {
+        if (!d.devices.some((x) => x.device_type === t && x.entities?.plan) || sections[title]) return;
+        const sec = document.createElement("section");
+        sec.className = "dgr";
+        sec.innerHTML = `<h3>${pE(title)}</h3><div class="dcs"></div>`;
+        box.appendChild(sec);
+        sections[title] = sec.querySelector(".dcs");
+      });
+      const other = () => sections.Other || (() => { const sec = document.createElement("section"); sec.className = "dgr";
+        sec.innerHTML = `<h3>Other</h3><div class="dcs"></div>`; box.appendChild(sec); return (sections.Other = sec.querySelector(".dcs")); })();
       d.devices.forEach((x) => {
         const ent = x.entities?.plan; if (!ent) return;
+        const title = (GROUPS.find(([t]) => t === x.device_type) || [])[1];
         const c = document.createElement("power-controller-object-card");
-        c.setConfig({ entity: ent }); c.hass = this._hass; this._cards[x.entry_id] = c; box.appendChild(c);
+        c.setConfig({ entity: ent }); c.hass = this._hass; this._cards[x.entry_id] = c;
+        (sections[title] || other()).appendChild(c);
       });
       this._cardKey = key;
     }
@@ -1810,6 +1826,8 @@ class PowerControllerPanel extends HTMLElement {
     .ladder div.on{background:var(--primary-color);color:var(--text-primary-color, #fff);font-weight:700}
     .ll{display:flex;gap:4px;font-size:10.5px;color:var(--secondary-text-color);margin-top:4px}.ll span{flex:1;text-align:center}
     .dcs{columns:340px auto;column-gap:14px}
+    .dgr h3{font-size:15px;font-weight:650;margin:16px 0 8px;color:var(--secondary-text-color)}
+    .dgr:first-child h3{margin-top:4px}
     .dcs>*{break-inside:avoid;display:block;margin:0 0 14px}
     .pl{list-style:none;margin:0;padding:0}
     .pr{display:flex;align-items:center;gap:10px;padding:9px 8px;border-top:1px solid var(--divider-color);border-radius:8px}
