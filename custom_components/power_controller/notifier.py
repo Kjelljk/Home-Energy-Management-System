@@ -23,6 +23,7 @@ ACTION_PREFIX = "PC_"
 ACTION_IGNORE = "PC_IGNORE_TODAY"
 ACTION_PRIORITY_NOW = "PC_PRIORITY_NOW"
 ACTION_OPEN = "PC_OPEN_PANEL"
+ACTION_ACCEPT_STEP = "PC_ACCEPT_STEP"
 
 # event kinds (key prefix) -> (level, title)
 EVENTS: dict[str, tuple[str, str]] = {
@@ -32,7 +33,7 @@ EVENTS: dict[str, tuple[str, str]] = {
     "setpoint_ignored": (LEVEL_ERROR, "Device does not follow its setpoint"),
     "prices_missing": (LEVEL_ERROR, "Tomorrow's prices are missing"),
     "hour_over": (LEVEL_WARNING, "This hour will exceed the capacity step"),
-    "step_up": (LEVEL_WARNING, "New capacity step locked for the month"),
+    "step_pending": (LEVEL_WARNING, "Higher capacity step – your approval is needed"),
     "ev_unmet": (LEVEL_WARNING, "EV will not reach its target in time"),
     "phase_limiting": (LEVEL_WARNING, "Phase overload – power is being limited"),
     "norgespris_volume": (LEVEL_WARNING, "Norgespris volume runs out this month"),
@@ -40,7 +41,7 @@ EVENTS: dict[str, tuple[str, str]] = {
 
 
 # minimum minutes between two messages for the same key (default: settings.repeat_minutes)
-EVENT_REPEAT_MIN: dict[str, float] = {"norgespris_volume": 24 * 60, "step_up": 24 * 60, "prices_missing": 180}
+EVENT_REPEAT_MIN: dict[str, float] = {"norgespris_volume": 24 * 60, "step_pending": 24 * 60, "prices_missing": 180}
 
 
 def parse_hhmm(value: str | None, default: time) -> time:
@@ -100,8 +101,9 @@ class Notifier:
                 continue
             kind = key.split(":", 1)[0]
             level, title = EVENTS.get(kind, (LEVEL_WARNING, "Power Controller"))
-            actions = [{"action": f"{ACTION_IGNORE}|{key}", "title": "Ignore today"}]
-            actions = list(cond.get("actions", [])) + actions
+            actions = list(cond.get("actions", []))
+            if not any(str(a.get("action", "")).startswith(ACTION_IGNORE) for a in actions):
+                actions.append({"action": f"{ACTION_IGNORE}|{key}", "title": "Ignore today"})
             msg = {"key": key, "level": level, "title": f"Power Controller: {title}",
                    "message": cond.get("message", ""), "actions": actions[:3],
                    "ts": now.isoformat()}

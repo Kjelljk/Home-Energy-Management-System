@@ -93,7 +93,8 @@ class HubTariffSelect(_HubBaseSelect):
     @property
     def current_option(self) -> str:
         """The DESIRED step chosen by the user. It is never changed by Power Controller; the step
-        actually in use (max of this and what the month's top-3 has locked) is an attribute."""
+        actually in use (max of this and a higher step the user accepted this month) is an attribute;
+        a higher step the top-3 points to is ``pending_kw`` until accepted."""
         return _kw_label(self.coordinator.price_engine.selected_tariff_kw)
 
     @property
@@ -103,8 +104,9 @@ class HubTariffSelect(_HubBaseSelect):
         return {
             "selected_kw": pe.selected_tariff_kw,
             "active_kw": pe.active_tariff_kw,
-            "locked_by_month": pe.active_tariff_kw > pe.selected_tariff_kw,
-            "locked_kw": pe.locked_tier_kw(),
+            "accepted_kw": pe.approved_tariff_kw,
+            "pending_kw": pe.pending_tariff_kw,
+            "top3_kw": round(pe.monthly_max_kw, 3),
             "tariff_version": version.name,
             "capacity_charge_this_month_nok": pe.capacity_charge_nok(),
         }

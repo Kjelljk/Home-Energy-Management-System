@@ -158,6 +158,10 @@ class EnergyPriceEngine:
 
         self.selected_tariff_kw: float = 5.0
         self.active_tariff_kw: float = 5.0
+        # 2.14: a higher step is never taken automatically. The step the month's peaks point to
+        # is *pending* until the user accepts it (measurement errors can fake a high peak).
+        self.approved_tariff_kw: float = 0.0
+        self._pending_seen_kw: float = 0.0
         self.daily_peaks: dict[str, float] = {}
         self.monthly_energy_kwh: float = 0.0
         self.monthly_cost_nok: float = 0.0
@@ -182,8 +186,26 @@ class EnergyPriceEngine:
         """Set the user-selected target step; the active step never drops below what the
         month's peaks have already locked in."""
         self.selected_tariff_kw = float(tariff_kw)
+        self._apply_active_step()
+
+    def _apply_active_step(self) -> None:
+        self.active_tariff_kw = max(self.selected_tariff_kw, self.approved_tariff_kw)
+
+    @property
+    def pending_tariff_kw(self) -> float:
+        """The higher step the month's top-3 points to, waiting for the user's approval (0 = none)."""
         locked = self.locked_tier_kw()
-        self.active_tariff_kw = max(self.selected_tariff_kw, locked)
+        return locked if locked > self.active_tariff_kw else 0.0
+
+    def accept_pending_step(self) -> bool:
+        """The user confirmed the higher step (e.g. checked in the grid operator's app). It applies
+        for the rest of the month. Returns False when nothing was pending."""
+        pending = self.pending_tariff_kw
+        if pending <= 0:
+            return False
+        self.approved_tariff_kw = pending
+        self._apply_active_step()
+        return True
 
     @property
     def monthly_max_kw(self) -> float:
@@ -242,6 +264,8 @@ class EnergyPriceEngine:
         self.daily_peaks.clear()
         self.monthly_energy_kwh = 0.0
         self.monthly_cost_nok = 0.0
+        self.approved_tariff_kw = 0.0
+        self._pending_seen_kw = 0.0
         self.active_tariff_kw = self.selected_tariff_kw
 
     def record_hourly_consumption(
@@ -251,7 +275,9 @@ class EnergyPriceEngine:
         total_price_nok_per_kwh: float = 0.0,
         count_peak: bool = True,
     ) -> bool:
-        """Record a completed hour. Returns True if the active tariff stepped up.
+        """Record a completed hour. Returns True if a (higher) step became pending.
+
+        The active step is NOT raised here – see ``accept_pending_step``.
 
         ``count_peak=False`` books energy and cost but keeps the hour out of the daily peaks
         (used for implausible hours from the statistics, e.g. several hours lumped together)."""
@@ -265,11 +291,9 @@ class EnergyPriceEngine:
         if energy_kwh > self.daily_peaks.get(day_key, 0.0):
             self.daily_peaks[day_key] = energy_kwh
 
-        locked = self.locked_tier_kw()
-        if locked > self.active_tariff_kw:
-            self.active_tariff_kw = locked
-            return True
-        return False
+        before = self._pending_seen_kw
+        self._pending_seen_kw = self.pending_tariff_kw
+        return self._pending_seen_kw > before
 
     def hourly_energy_allowance_kwh(self, day: date, buffer_kwh: float = TARIFF_BUFFER_KWH) -> float:
         """Max kWh an hour on ``day`` may use without increasing the capacity charge.
@@ -279,8 +303,12 @@ class EnergyPriceEngine:
         2. Today's peak so far is already 'paid' – later hours today may reach it.
         3. If today's peak would stay at or below the 3rd-highest peak of *other* days,
            today never enters the top-3, so that level is free as well.
+        While a higher step is pending (not yet accepted) only rule 1 applies: the peaks that
+        point to it may be measurement errors, so the house stays inside the step in use.
         """
         base = max(0.2, self.active_tariff_kw - buffer_kwh)
+        if self.pending_tariff_kw > 0:
+            return round(base, 3)
         day_key = day.strftime("%Y-%m-%d")
         today_peak = self.daily_peaks.get(day_key, 0.0)
         others = sorted((v for k, v in self.daily_peaks.items() if k != day_key), reverse=True)

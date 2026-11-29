@@ -24,6 +24,7 @@ from .const import (
     VERSION,
     ENTRY_TYPE_HUB,
     PLATFORMS,
+    SERVICE_CAPACITY_STEP,
     SERVICE_RECALCULATE_PLAN,
     SERVICE_RESET_SHADOW,
     SERVICE_SET_HOME_OFFICE,
@@ -285,6 +286,18 @@ def _register_services(hass: HomeAssistant) -> None:
         ),
     )
     hass.services.async_register(DOMAIN, SERVICE_RECALCULATE_PLAN, handle_recalculate_plan)
+
+    async def handle_capacity_step(call: ServiceCall) -> None:
+        coordinator = get_hub_coordinator(hass)
+        if coordinator is None:
+            raise ServiceValidationError("Power Controller hub is not loaded")
+        if not await coordinator.async_capacity_step(call.data["action"]) and call.data["action"] == "accept":
+            raise ServiceValidationError("No higher capacity step is waiting for approval")
+
+    hass.services.async_register(
+        DOMAIN, SERVICE_CAPACITY_STEP, handle_capacity_step,
+        schema=vol.Schema({vol.Required("action"): vol.In(["accept", "keep"])}),
+    )
 
     async def handle_reset_shadow(_call: ServiceCall) -> None:
         coordinator = get_hub_coordinator(hass)

@@ -127,7 +127,7 @@ from .grid_tariff import PERIOD_EDIT_ERRORS, GridTariffSchedule, edit_period
 from .price_engine import EnergyPriceEngine, PriceSeries72h, build_workday_mask, is_norwegian_workday
 from .card_model import EV_CHECK_DELAY_S, ev_checks, next_action, plan_index, plan_window, ui_status, value_at
 from .energy_meter import ClosedHour, HourEnergyTracker, max_hour_kwh_for_fuse, rebuild_month
-from .notifier import ACTION_IGNORE, ACTION_PRIORITY_NOW, NotifySettings, Notifier, parse_hhmm
+from .notifier import ACTION_ACCEPT_STEP, ACTION_IGNORE, ACTION_PRIORITY_NOW, NotifySettings, Notifier, parse_hhmm
 from .occupancy import OCC_SELECT_OPTIONS, OccupancyProfile, apply_selector, effective_state
 from .hotwater_model import HotWaterModel
 from .appliance_model import ApplianceModel, classify as appl_classify, detect_roles, parse_duration_h, parse_timestamp
@@ -272,7 +272,6 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._setpoint_mismatch_since: dict[str, datetime] = {}
         self._ocpp_rejected: dict[str, datetime] = {}
         self._plan_failed = False
-        self._stepped_up_at: datetime | None = None
 
     # ------------------------------------------------------------------
     # Setup / persistence
@@ -288,7 +287,8 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self.price_engine.monthly_energy_kwh = float(saved.get("monthly_energy_kwh", 0.0))
             self.price_engine.monthly_cost_nok = float(saved.get("monthly_cost_nok", 0.0))
             self.price_engine.daily_peaks = dict(saved.get("daily_peaks", {}))
-            self.price_engine.active_tariff_kw = float(saved.get("active_tariff_kw", 5.0))
+            # 2.14: only a step the user accepted is restored (older versions raised it by themselves)
+            self.price_engine.approved_tariff_kw = float(saved.get("approved_tariff_kw", 0.0))
         self.price_engine.spot_history = dict(saved.get("spot_history", {}))
         self.shadow = ShadowEvaluator.from_dict(saved.get("shadow"))
         self.plan_history = list(saved.get("plan_history", []))[-168:]
@@ -316,7 +316,8 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if bad:
             _LOGGER.warning("Dropping implausible stored daily peaks (> %.1f kWh/h): %s", limit, bad)
             pe.daily_peaks = {k: v for k, v in pe.daily_peaks.items() if v <= limit}
-            pe.active_tariff_kw = max(pe.selected_tariff_kw, pe.locked_tier_kw())
+        pe._apply_active_step()
+        pe._pending_seen_kw = pe.pending_tariff_kw   # no "new" pending step right after a restart
 
         hour = saved.get("hour", {})
         if hour.get("key") == now.strftime("%Y-%m-%dT%H"):
@@ -498,6 +499,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         d["monthly_cost_nok"] = pe.monthly_cost_nok
         d["daily_peaks"] = pe.daily_peaks
         d["active_tariff_kw"] = pe.active_tariff_kw
+        d["approved_tariff_kw"] = pe.approved_tariff_kw
         d["spot_history"] = pe.spot_history
         d["thermal_zones"] = {zid: z.to_dict() for zid, z in self.zones.items()}
         d["hotwater_models"] = {tid: m.to_dict() for tid, m in self.tanks.items()}
@@ -927,7 +929,6 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if not hours and not trusted:
             self.month_source = {"source": "live", "reason": "no recorder statistics for the meter"}
             return
-        before = self.price_engine.active_tariff_kw
         summary = rebuild_month(self.price_engine, hours or [], self._hour_price, now,
                                 max_hour_kwh=max_hour_kwh_for_fuse(self.limiters.internal_limit_a),
                                 trusted=trusted)
@@ -935,8 +936,6 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             _LOGGER.warning("Meter statistics: %s implausible hour(s) corrected (max %.1f kWh/h): %s",
                             summary["corrected_hours"], summary["max_hour_kwh"],
                             {k: summary[k] for k in ("replaced_by_measured", "spread_from", "excluded_from_peaks")})
-        if self.price_engine.active_tariff_kw > before and self._stepped_up_at is None:
-            self._stepped_up_at = now
         self.month_source = {"source": "statistics", **summary, "rebuilt": now.isoformat()}
         self.schedule_save()
         self.async_set_updated_data(self._build_state_snapshot())
@@ -1004,9 +1003,12 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if minutes >= 15 and rest > self.hour_allowance_kwh + 0.05:
             c["hour_over"] = {"message": f"Even with all controlled devices off this hour ends at ≈ {rest:.2f} kWh "
                               f"(allowed {self.hour_allowance_kwh:.2f}). Turn off something that is not controlled."}
-        if self._stepped_up_at and (now - self._stepped_up_at).total_seconds() < 3600:
-            c[f"step_up:{now:%Y-%m}"] = {"message": f"The top-3 average is {self.price_engine.monthly_max_kw:.2f} kWh/h; "
-                                         f"the {self.price_engine.active_tariff_kw:g} kW step applies for the rest of the month."}
+        pending = self.price_engine.pending_tariff_kw
+        if pending > 0:
+            key = f"step_pending:{now:%Y-%m}"
+            c[key] = {"message": self._step_pending_text(),
+                      "actions": [{"action": f"{ACTION_ACCEPT_STEP}|{pending:g}", "title": f"Accept {pending:g} kW step"},
+                                  {"action": f"{ACTION_IGNORE}|{key}", "title": "Keep current step"}]}
         if self.limiters.oa.any_limiting():
             c["phase_limiting"] = {"message": "A phase has been over its rated current too long; power is being reduced."}
         if self.price_engine.price_model == PriceModel.NORGESPRIS:
@@ -1041,9 +1043,35 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if kind == ACTION_IGNORE and arg:
             self.notifier.snooze_today(arg, now)
             self.schedule_save()
+        elif kind == ACTION_ACCEPT_STEP:
+            self.hass.async_create_task(self.async_capacity_step("accept"))
         elif kind == ACTION_PRIORITY_NOW and arg in self.device_entries:
             self.priority_now[arg] = True
             self.hass.async_create_task(self.async_settings_changed(reprice=False))
+
+    def _step_pending_text(self) -> str:
+        pe = self.price_engine
+        return (f"The average of the three highest daily peaks is {pe.monthly_max_kw:.2f} kWh/h, which is in the "
+                f"{pe.pending_tariff_kw:g} kW step. Power Controller still keeps the house inside the "
+                f"{pe.active_tariff_kw:g} kW step. If the grid operator's app confirms the peaks, accept the new "
+                "step for the rest of the month; if a measurement is wrong, keep the current step.")
+
+    async def async_capacity_step(self, action: str) -> bool:
+        """``accept``: use the pending higher step for the rest of the month. ``keep``: stay in the
+        step in use and silence the reminder until tomorrow."""
+        now = dt_util.now()
+        if action == "accept":
+            if not self.price_engine.accept_pending_step():
+                return False
+            _LOGGER.info("Capacity step %.0f kW accepted for %s", self.price_engine.active_tariff_kw, f"{now:%Y-%m}")
+            await self._safe_call("persistent_notification", "dismiss", {"notification_id": "power_controller_tariff_stepup"})
+            await self.async_settings_changed()
+            return True
+        if action == "keep":
+            self.notifier.snooze_today(f"step_pending:{now:%Y-%m}", now)
+            self.schedule_save()
+            return True
+        raise ValueError(f"Unknown action {action!r} (accept or keep)")
 
     async def async_test_notification(self) -> None:
         msg = {"key": "test", "level": "warning", "title": "Power Controller: test",
@@ -1071,8 +1099,6 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             plausible = closed.kwh <= max_hour_kwh_for_fuse(self.limiters.internal_limit_a)
             stepped_up = self.price_engine.record_hourly_consumption(prev_hour, closed.kwh, price_prev,
                                                                      count_peak=plausible)
-        if stepped_up:
-            self._stepped_up_at = now
         if now.strftime("%Y-%m-%d") != self._day_key:
             self._day_key = now.strftime("%Y-%m-%d")
             self._day_energy_kwh.clear()
@@ -1089,11 +1115,9 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         if stepped_up:
             await self._safe_call("persistent_notification", "create", {
-                "title": "Power Controller: capacity step increased",
-                "message": (
-                    f"The average of the three highest daily peaks is {self.price_engine.monthly_max_kw:.2f} kWh/h. "
-                    f"The active step is now {self.price_engine.active_tariff_kw:.0f} kW for the rest of the month."
-                ),
+                "title": "Power Controller: higher capacity step – approval needed",
+                "message": self._step_pending_text() + " Accept it on the Power Controller panel (Overview) "
+                           "or with the action power_controller.capacity_step.",
                 "notification_id": "power_controller_tariff_stepup",
             })
         await self.async_run_price_update()
@@ -2638,6 +2662,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "safe_mode_latched": self._safe_mode_hour is not None,
                 "safe_mode_since": self._safe_mode_since.isoformat() if self._safe_mode_since else None,
                 "step_locked": pe.active_tariff_kw > pe.selected_tariff_kw,
+                "pending_step_kw": pe.pending_tariff_kw,
                 "hour_energy_source": self.hour_energy_source,
                 "p_avg_60m_kw": self.p_avg_60m_kw,
                 "month_source": self.month_source,

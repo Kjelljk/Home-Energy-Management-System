@@ -501,3 +501,37 @@ def test_v2131_ev_warning_after_delay_sensors_and_appliance_names_and_tariff_edi
     assert (p2["start_hour"], p2["end_hour"], p2["months"]) == (7, 21, [11, 12])
     with pytest.raises(ValueError, match="at least one day"):
         asyncio.run(coordinator.async_edit_tariff_period(v["id"], pid, {"days": []}))
+
+
+def test_v2140_capacity_step_waits_for_approval(coordinator):
+    import asyncio
+    c = coordinator
+    calls = []
+
+    async def _call(*a, **k):
+        calls.append(a)
+        return True
+
+    async def _changed(**_k):
+        calls.append(("settings_changed",))
+
+    c._safe_call = _call
+    c.async_settings_changed = _changed
+    c.schedule_save = lambda: None
+    pe = c.price_engine
+    pe.set_selected_tariff_kw(5.0)
+    for d, kwh in [(2, 5.6), (3, 5.4), (4, 5.2)]:
+        pe.record_hourly_consumption(NOW.replace(day=d, hour=18), kwh)
+    cond = c._notification_conditions(NOW)
+    key = f"step_pending:{NOW:%Y-%m}"
+    assert key in cond and "10 kW step" in cond[key]["message"]
+    assert [a["action"] for a in cond[key]["actions"]] == ["PC_ACCEPT_STEP|10", f"PC_IGNORE_TODAY|{key}"]
+    k = c.overview_payload()["kpi"]
+    assert k["pending_step_kw"] == 10.0 and k["active_step_kw"] == 5.0 and not k["step_locked"]
+    assert asyncio.run(c.async_capacity_step("keep")) is True and pe.active_tariff_kw == 5.0
+    assert asyncio.run(c.async_capacity_step("accept")) is True
+    assert pe.active_tariff_kw == 10.0 and ("settings_changed",) in calls
+    assert key not in c._notification_conditions(NOW)
+    assert c._collect_store_data()["approved_tariff_kw"] == 10.0
+    with pytest.raises(ValueError):
+        asyncio.run(c.async_capacity_step("bogus"))

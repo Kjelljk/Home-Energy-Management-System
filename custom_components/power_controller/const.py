@@ -226,6 +226,7 @@ CONF_HOME_OFFICE_WEEKDAYS = "home_office_weekdays"
 # Service names
 SERVICE_SET_PRIORITIES = "set_priorities"
 SERVICE_RECALCULATE_PLAN = "recalculate_plan"
+SERVICE_CAPACITY_STEP = "capacity_step"
 SERVICE_RESET_SHADOW = "reset_shadow_evaluation"
 SERVICE_SET_HOME_OFFICE = "set_home_office"
 SERVICE_THERMAL_MODEL = "thermal_model"

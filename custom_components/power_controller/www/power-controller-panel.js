@@ -390,7 +390,7 @@ class PowerControllerPanel extends HTMLElement {
 
         <section id="v-ov">
           <h3 class="sec"><span>Now &amp; history</span><small>measured · updates every 10 s · charts: scroll/pinch to zoom, drag to pan, scroll on the left axis to stretch it, double-click to reset</small></h3>
-          <div id="safe"></div>
+          <div id="safe"></div><div id="steppend"></div>
           <div class="kpis" id="kpis"></div>
           <div class="row half">
             <div class="card"><div class="hd"><div><h2>Power per device · last hour</h2><div class="hint">kW, measured, stacked by plan priority (1 at the bottom). "Other" = grid − controllable devices. Live values in the legend.</div></div></div>
@@ -570,7 +570,8 @@ class PowerControllerPanel extends HTMLElement {
     const occ = PCP_OCC[d.occupancy] || [d.occupancy, ""];
     const solved = d.plan.solved ? pHH(new Date(d.plan.solved)) : "–";
     r.getElementById("pills").innerHTML = (d.kpi.startup_wait ? `<span class="pill warn">Waiting for grid meter</span>` : "") + (d.kpi.safe_mode ? `<span class="pill bad"><span class="dot" style="background:var(--error-color)"></span><b>SAFE MODE</b></span>` : "")
-      + (d.kpi.step_locked ? `<span class="pill warn">Step locked <b>${pF(d.kpi.active_step_kw, 0)} kW</b></span>` : "") + `<span class="pill"><span class="dot" style="background:${d.kpi.warning ? "var(--warning-color)" : "var(--success-color)"}"></span>Mode <b>${pE(d.mode)}</b></span>
+      + (d.kpi.pending_step_kw > 0 ? `<span class="pill bad">Step approval needed <b>${pF(d.kpi.pending_step_kw, 0)} kW</b></span>` : "")
+      + (d.kpi.step_locked ? `<span class="pill warn">Step accepted <b>${pF(d.kpi.active_step_kw, 0)} kW</b></span>` : "") + `<span class="pill"><span class="dot" style="background:${d.kpi.warning ? "var(--warning-color)" : "var(--success-color)"}"></span>Mode <b>${pE(d.mode)}</b></span>
       <span class="pill">Occupancy <b>${pE(occ[0])}</b></span><span class="pill">Price model <b>${pE(d.price_model)}</b></span>
       <span class="pill">Plan <b>${solved}</b> · ${pE((d.plan.solver || "").toUpperCase())} ${pF(d.plan.solve_ms, 0)} ms</span>`;
     this._redrawCharts();
@@ -743,11 +744,12 @@ class PowerControllerPanel extends HTMLElement {
       ? `<div class="safe"><b>SAFE MODE</b> · budget limited to the safe value${k.safe_mode_latched ? ` until ${pHH(new Date(new Date(d.now).setMinutes(60, 0, 0)))}` : " while the grid reading is missing"}.
          ${k.safe_mode_sensor_ok ? "The grid sensor is back – safe mode is held to the end of the hour." : "The grid power sensor is not updating – check the meter / HAN reader."}
          ${k.safe_mode_since ? `Since ${pHH(new Date(k.safe_mode_since))}.` : ""}</div>` : "";
+    this._renderStepPending(k);
     r.getElementById("kpis").innerHTML = this._kpiHtml([
       ["Grid power", `<span data-live="grid">${pF(k.grid_power_kw)}</span>`, "kW", `whole house · limit now ${pF(k.limit_now_kw)} kW`, this._pct(k.grid_power_kw, k.limit_now_kw), k.grid_power_kw > k.limit_now_kw ? "var(--error-color)" : "var(--primary-color)"],
       ["This hour", pF(k.energy_this_hour_kwh), "kWh", `projected ${pF(k.energy_projected_kwh, 1)} of ${pF(k.hour_allowance_kwh)} kWh allowed · avg 60 min ${pF(k.p_avg_60m_kw)} kW · ${k.hour_energy_source === "hour_sensor" ? "hour sensor" : "integrated grid power"}`, this._pct(k.energy_projected_kwh, k.hour_allowance_kwh), k.energy_projected_kwh > k.hour_allowance_kwh ? "var(--warning-color)" : "var(--success-color)"],
       ["Capacity step", `${lower}–${pF(k.active_step_kw, 0)}`, "kW",
-        (k.step_locked ? `<span class="warnt">⚠ selected ${selLower}–${pF(k.selected_step_kw, 0)} kW · in use ${lower}–${pF(k.active_step_kw, 0)} kW (locked by this month's top-3)</span> · ` : `selected step · `)
+        (k.step_locked ? `<span class="warnt">⚠ selected ${selLower}–${pF(k.selected_step_kw, 0)} kW · in use ${lower}–${pF(k.active_step_kw, 0)} kW (accepted for this month)</span> · ` : `selected step · `)
         + `top-3 average ${pF(k.top3_mean_kw)} kWh/h · ${pNok(k.capacity_charge_nok)} NOK`, this._pct(k.top3_mean_kw, k.active_step_kw), k.step_locked ? "var(--error-color)" : "var(--warning-color)", k.step_locked ? "warnv" : ""],
       ["Price now", pF(pn.total), "NOK/kWh", `energy ${pF(pn.energy)} + grid ${pF(pn.grid)}${pn.period ? ` (${pE(pn.period)})` : ""}`],
       ["Month to date", pNok(k.month_cost_nok), "NOK", `${pNok(k.month_energy_kwh)} kWh · ${k.month_source?.source === "statistics" ? `from meter statistics${k.month_source.missing_hours ? ` (${k.month_source.missing_hours} h missing)` : ""}${k.month_source.corrected_hours ? ` · ${k.month_source.corrected_hours} implausible h corrected` : ""}` : "live (no meter statistics)"}`],
@@ -1026,6 +1028,32 @@ class PowerControllerPanel extends HTMLElement {
       q.addEventListener("click", toggle);
       q.addEventListener("keydown", (ev) => { if (ev.key === "Enter" || ev.key === " ") toggle(ev); if (ev.key === "Escape") q.classList.remove("open"); });
     });
+  }
+
+  // ------------------------------------------------------------------ CAPACITY STEP APPROVAL (2.14)
+  _renderStepPending(k) {
+    const box = this.shadowRoot.getElementById("steppend");
+    if (!box) return;
+    const kw = Number(k.pending_step_kw || 0);
+    const sig = kw > 0 ? `${kw}|${k.active_step_kw}|${pF(k.top3_mean_kw)}` : "";
+    if (sig === this._stepSig) return;
+    this._stepSig = sig;
+    if (!kw) { box.innerHTML = ""; return; }
+    box.innerHTML = `<div class="safe" style="border-color:var(--warning-color);background:color-mix(in srgb, var(--warning-color) 10%, transparent)">
+      <b style="color:var(--warning-color)">HIGHER CAPACITY STEP?</b> · The top-3 average is ${pF(k.top3_mean_kw)} kWh/h, which is in the
+      ${pF(kw, 0)} kW step. Power Controller still keeps the house inside the ${pF(k.active_step_kw, 0)} kW step.
+      Check the peaks in the grid operator's app: accept the new step for the rest of the month, or keep the current step if a measurement is wrong.
+      <div class="tzb" style="margin-top:8px"><button type="button" class="btn pri" data-step="accept">Accept ${pF(kw, 0)} kW step</button>
+      <button type="button" class="btn" data-step="keep">Keep current step</button><span class="hint" role="status" id="stepmsg"></span></div></div>`;
+    box.querySelectorAll("[data-step]").forEach((b) => b.addEventListener("click", async () => {
+      const msg = box.querySelector("#stepmsg");
+      msg.textContent = "Saving…";
+      try {
+        await this._hass.callService("power_controller", "capacity_step", { action: b.dataset.step });
+        msg.textContent = b.dataset.step === "accept" ? "Accepted. Replanning." : "Kept. Reminder silenced until tomorrow.";
+        setTimeout(() => this._fetch(), 1200);
+      } catch (err) { msg.textContent = `Not saved: ${err?.message || err}`; }
+    }));
   }
 
   // ------------------------------------------------------------------ GRID TARIFF PERIODS (2.13.1)
