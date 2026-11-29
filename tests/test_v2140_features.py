@@ -167,3 +167,12 @@ def test_periods_add_delete_and_order():
     assert move_period(sched, v.id, v.periods[0].id, -1) == []                  # top stays top
     assert delete_period(sched, v.id, pid) == [] and len(v.periods) == n
     assert delete_period(sched, v.id, pid) == ["unknown_period"]
+
+
+# ---------------------------------------------------------------- #9 no hard-coded operator / year
+def test_default_price_list_is_neutral_and_this_year():
+    from custom_components.power_controller.grid_tariff import DEFAULT_PRESET, PRESETS
+    v = GridTariffSchedule.from_list(None).versions[0]
+    assert "BKK" not in v.name and "BKK" not in PRESETS[DEFAULT_PRESET]
+    assert v.valid_from == date.today().replace(month=1, day=1).isoformat()
+    assert preset("bkk_2026").name == v.name        # old key still accepted

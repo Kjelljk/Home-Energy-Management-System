@@ -208,7 +208,7 @@ class GridTariffSchedule:
     @classmethod
     def from_list(cls, data: list[dict] | None) -> GridTariffSchedule:
         if not data:
-            return cls([preset("bkk_2026")])
+            return cls([preset(DEFAULT_PRESET)])
         return cls([TariffVersion.from_dict(v) for v in data])
 
 
@@ -216,18 +216,23 @@ class GridTariffSchedule:
 # Presets – only starting points; every value is editable in the UI.
 # ---------------------------------------------------------------------------
 PRESETS: dict[str, str] = {
-    "bkk_2026": "BKK 2026 (example – verify against the price list)",
+    "two_period": "Weekday day 06–22 + cheaper other hours, 10 capacity steps (enter your grid operator's prices)",
     "flat": "Flat price all day",
     "day_night": "Day/night (weekdays 06–22)",
 }
+DEFAULT_PRESET = "two_period"
+_PRESET_ALIASES = {"bkk_2026": "two_period"}     # key used up to 2.13
 
 
-def preset(key: str, valid_from: str = "2026-01-01") -> TariffVersion:
-    """Return a new tariff version from a preset (values excl. VAT)."""
-    if key == "bkk_2026":
-        # BKK price list valid from 2026-01-01, private households, excl. VAT and fees.
+def preset(key: str, valid_from: str | None = None) -> TariffVersion:
+    """Return a new tariff version from a preset (values excl. VAT). Only a starting point: the
+    numbers are typical Norwegian levels and must be checked against the grid operator's list.
+    ``valid_from`` defaults to 1 January of the current year."""
+    key = _PRESET_ALIASES.get(key, key)
+    valid_from = valid_from or date.today().replace(month=1, day=1).isoformat()
+    if key == "two_period":
         return TariffVersion(
-            name="BKK 2026",
+            name="Grid tariff",
             valid_from=valid_from,
             default_price=0.1050,
             periods=[TariffPeriod(name="Day", price=0.2877, days=list(WEEKDAYS), start_hour=6, end_hour=22)],

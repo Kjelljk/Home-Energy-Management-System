@@ -8,7 +8,7 @@ price regimes:
 * ``spot``            – plain Nord Pool spot (no support scheme)
 
 On top of the energy price comes the supplier mark-up, the grid operator's
-time-of-use *energiledd* (e.g. BKK: weekday day vs. night/weekend/holiday),
+time-of-use *energiledd* (e.g. weekday day vs. night/weekend/holiday),
 *forbruksavgift* + Enova fee, and VAT.  All component inputs are **excluding VAT**.
 
 The engine also tracks the *kapasitetsledd* (mean of the three highest hourly

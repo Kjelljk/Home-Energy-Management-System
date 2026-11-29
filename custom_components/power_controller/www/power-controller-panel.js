@@ -28,11 +28,11 @@ const PCP_TABS = [["ov", "Overview"], ["pr", "Price"], ["pl", "Plan"], ["di", "D
 /* ---- help texts for the Settings page (key = entity key) ---- */
 const PCP_HELP = {
   price_model: "Which energy price you pay. Decides the energy part of the hourly/15-minute price the planner optimises against. The grid tariff is added on top in all models.",
-  norgespris: "Fixed Norgespris energy price, NOK/kWh excl. VAT (0.40 in 2026). Used up to the monthly volume.",
+  norgespris: "Fixed Norgespris energy price, NOK/kWh excl. VAT, as set by the authorities. Used up to the monthly volume.",
   norgespris_volume: "Monthly volume (kWh) at Norgespris. Consumption above it is billed at spot price.",
   supplier_markup: "Your electricity supplier's mark-up per kWh excl. VAT (spot agreements). Added to the energy price.",
   support_threshold: "Strømstøtte: the state pays a share of the spot price above this level (NOK/kWh excl. VAT).",
-  support_rate: "Strømstøtte: the share (%) of the spot price above the threshold that is covered (90 % in 2026).",
+  support_rate: "Strømstøtte: the share (%) of the spot price above the threshold that is covered, as set by the authorities.",
   vat: "VAT in percent. All prices you enter excl. VAT are multiplied by (1 + VAT).",
   tariff: "Capacity step (kapasitetsledd) you aim to stay inside. The limiter keeps every hour below this step; if the month's top-3 hours already exceed it, the higher step is shown.",
   shadow_model: "The price model the shadow evaluation compares your bill against. It never controls anything.",
@@ -923,7 +923,7 @@ class PowerControllerPanel extends HTMLElement {
 
   _renderTariff(d) {
     const r = this.shadowRoot, t = d.tariff, k = d.kpi, nowD = new Date(d.now), nowMin = nowD.getHours() * 60 + nowD.getMinutes();
-    r.getElementById("tfn").textContent = `${t.name} · valid from ${t.valid_from}`;
+    r.getElementById("tfn").textContent = `Price list in use: ${t.name} · from ${t.valid_from}${t.valid_to ? ` to ${t.valid_to}` : ""}`;
     const names = [...new Set(t.today.map((x) => x.period))];
     const pc = ["#94a3b8", "#64748b", "#a8a29e", "#78716c", "#9ca3af"];
     const colOf = (n) => pc[names.indexOf(n) % pc.length];
@@ -1099,7 +1099,7 @@ class PowerControllerPanel extends HTMLElement {
         <span class="chip c-${ST[x.status]?.[1] || "mut"}">${ST[x.status]?.[0] || pE(x.status)}</span></button>`).join("")}</div>
       <details class="tzm"><summary>New price list</summary>
         <div class="hint" style="margin:6px 0">A copy of <b>${pE(v.name)}</b> (prices, periods and capacity steps) that starts on the date you choose – e.g. the grid operator's new prices from 1 January.</div>
-        <label class="sf"><span>Name</span><span class="sc2"><input type="text" id="tnn" maxlength="40" placeholder="e.g. Grid tariff 2027"></span></label>
+        <label class="sf"><span>Name</span><span class="sc2"><input type="text" id="tnn" maxlength="40" placeholder="e.g. Grid tariff from 1 January"></span></label>
         <label class="sf"><span>Valid from</span><span class="sc2"><input type="date" id="tnd"></span></label>
         <div class="tzb"><button type="button" class="btn pri" id="tnc">Create</button><span class="hint" role="status" id="tnm"></span></div></details>
       ${te.versions.length > 1 && v.status !== "in_use" ? `<div class="tzb"><button type="button" class="btn" id="tvdel">Delete ${pE(v.name)}</button><span class="hint" role="status" id="tvdm"></span></div>` : ""}</div>`;

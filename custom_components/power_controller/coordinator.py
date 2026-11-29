@@ -2947,7 +2947,8 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "devices": devices,
             "occupancy_days": occ_days,
             "shadow": shadow,
-            "tariff": {"name": version.name, "valid_from": version.valid_from, "today": tariff_today,
+            "tariff": {"name": version.name, "valid_from": version.valid_from,
+                       "valid_to": version_valid_to(pe.grid_tariff, version), "today": tariff_today,
                        "capacity_steps": cap_steps},
         }
 
