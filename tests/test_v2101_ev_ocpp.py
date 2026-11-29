@@ -24,7 +24,7 @@ def test_tx_profile_matches_owner_automation():
 
 
 def test_fallback_without_transaction_and_stop():
-    assert ocpp_charge_rate_data(10, 2, None) == {"limit_amps": 10, "conn_id": 2}
+    assert ocpp_charge_rate_data(10, 2, None) is None              # nothing without a transaction (2.14.4)
     stop = json.loads(ocpp_charge_rate_data(0, 1, 9)["custom_profile"])
     assert stop["chargingSchedule"]["chargingSchedulePeriod"][0]["limit"] == 0
 

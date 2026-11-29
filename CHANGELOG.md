@@ -1,5 +1,22 @@
 # Changelog
 
+## 2.14.4
+
+### EV / OCPP
+- **"The charger offers 11 A, but Power Controller set 22 A"**: before a session, Power Controller sent
+  the current with `limit_amps`. In the OCPP integration that is the same as the charger's
+  *Maximum Current* number: a *ChargePointMaxProfile* for the whole charger, stored on the charger and
+  not meant as an operational setting. It stayed there and capped every later session.
+- Power Controller now uses **one** OCPP command only: `ocpp.set_charge_rate` with a **TxProfile** on
+  the running transaction (as in the owner's own automation). A TxProfile ends with its session.
+  - Nothing is sent before the session: Charge Control on, then the TxProfile as soon as the
+    transaction id appears. Stop: TxProfile 0 A, then Charge Control off.
+  - Never `limit_amps` / `limit_watts`, never a TxDefaultProfile, never the Maximum Current number.
+  - Without a transaction id the card says *waiting for the transaction id – no current sent*.
+- The card's warning now also mentions limits on the charger itself (its own maximum, load balancing).
+- **Once, by hand:** the 11 A ceiling that is already on the charger is not removed automatically – see
+  the 2.14.4 checklist.
+
 ## 2.14.3
 
 ### EV / OCPP

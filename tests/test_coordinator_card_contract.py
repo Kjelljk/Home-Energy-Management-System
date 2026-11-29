@@ -242,8 +242,7 @@ def test_ev_start_sequence_priority_now(coordinator):
     coordinator.phase_currents = {"L1": 3.0, "L2": 3.0, "L3": 3.0}
     coordinator._last_ev_target_a["EV"] = 0
     asyncio.run(coordinator._actuate_ev_charger(NOW, "EV", coordinator.device_cfg("EV"), limits, 10.0))
-    assert calls[0][1] == "set_charge_rate" and calls[0][2]["limit_amps"] >= 6
-    assert calls[1] == ("switch", "turn_on", {"entity_id": "switch.charge"})
+    assert calls == [("switch", "turn_on", {"entity_id": "switch.charge"})]    # only Charge Control (2.14.4)
     # charging started, transaction appears -> TxProfile bound to it at once
     calls.clear()
     st["switch.charge"] = _St("on")
@@ -855,7 +854,7 @@ def test_v2141_ev_start_charge_control_first_and_retries(coordinator):
 
         async def async_call(self, d, s, data, blocking=False, return_response=False):
             calls.append((d, s, data, blocking))
-            if s == "set_charge_rate" and "custom_profile" not in data:
+            if s == "set_charge_rate" and "transactionId" not in data.get("custom_profile", "{}"):
                 raise RuntimeError("Rejected: no transaction")          # the charger's answer
 
     class _St:
@@ -876,8 +875,9 @@ def test_v2141_ev_start_charge_control_first_and_retries(coordinator):
     run = lambda t: asyncio.run(c._actuate_ev_charger(t, "EV", d, limits, 10.0))  # noqa: E731
 
     run(NOW)                                                    # start
-    assert [x[1] for x in calls] == ["set_charge_rate", "turn_on"]   # quiet pre-limit, then Charge Control
-    assert calls[1][2] == {"entity_id": "switch.charge"} and calls[1][3] is True
+    # only Charge Control: no limit_amps (Maximum Current) and no TxDefaultProfile before the session
+    assert [x[1] for x in calls] == ["turn_on"]
+    assert calls[0][2] == {"entity_id": "switch.charge"} and calls[0][3] is True
     assert "EV" not in c._ocpp_rejected                         # an expected rejection is no alarm
     calls.clear()
     run(NOW + timedelta(seconds=20))                            # still Preparing: just wait
@@ -899,7 +899,7 @@ def test_v2141_ev_start_charge_control_first_and_retries(coordinator):
     for k in range(4):
         run(t + timedelta(seconds=61 * k))
     assert [x[1] for x in calls].count("turn_on") == 3
-    assert [x[1] for x in calls].count("set_charge_rate") == 0     # the charger rejected it before: not again
+    assert [x[1] for x in calls].count("set_charge_rate") == 0     # never a current without a transaction
     assert "EV" in c._ev_start_failed and f"ev_start_failed:EV" in c._notification_conditions(t + timedelta(minutes=4))
     calls.clear()
     run(t + timedelta(minutes=5))                                    # restart pause (10 min) applies now
@@ -940,10 +940,60 @@ def test_v2143_stale_transaction_does_not_hide_charge_control_off(coordinator):
     assert c.ev_session_active(d) is False
     asyncio.run(c._actuate_ev_charger(NOW, "EV", d, {"L1": 32.0, "L2": 32.0, "L3": 32.0}, 10.0))
     assert ("switch", "turn_on", {"entity_id": "switch.charge"}) in calls
-    assert not any("custom_profile" in x[2] for x in calls)          # no TxProfile on the old transaction
+    assert not any("transactionId" in x[2].get("custom_profile", "") for x in calls)   # not on the old transaction
     # energy really flowing with the switch showing off still counts as a session
     st["sensor.status"] = _St("Charging")
     assert c.ev_session_active(d) is True
     # Charge Control on + transaction = session (unchanged)
     st["switch.charge"], st["sensor.status"] = _St("on"), _St("SuspendedEVSE")
     assert c.ev_session_active(d) is True
+
+
+def test_v2144_only_tx_profiles_are_sent(coordinator):
+    """Owner's rule: never the charger's Maximum Current (limit_amps = ChargePointMaxProfile) and
+    nothing stored on the charger – only TxProfiles on the running transaction."""
+    import asyncio
+    from custom_components.power_controller.const import DeviceAllocation, DistStatus
+
+    calls = []
+
+    class Services:
+        def has_service(self, d, s):
+            return True
+
+        async def async_call(self, d, s, data, blocking=False, return_response=False):
+            calls.append((d, s, data))
+
+    class _St:
+        def __init__(self, s): self.state, self.attributes = s, {}
+    c = coordinator
+    st = {"switch.charge": _St("off"), "sensor.tx": _St("unknown"), "sensor.status": _St("Preparing")}
+    old_get = c.hass.states.get
+    c.hass.states = type("S", (), {"get": staticmethod(lambda e: st.get(e) or old_get(e))})()
+    c.hass.services = Services()
+    c.hass.async_create_task = lambda co: co.close()
+    c.schedule_save = lambda: None
+    c.device_entries["EV"].data.update(ev_charge_switch="switch.charge", ev_transaction_sensor="sensor.tx",
+                                       ev_status_sensor="sensor.status", ev_min_current_a=6, nominal_current_a=32)
+    c.allocations["EV"] = DeviceAllocation("EV", 4.6, 20.0, DistStatus.PRIORITIZED)
+    c.priority_now["EV"] = True
+    c.phase_currents = {"L1": 3.0, "L2": 3.0, "L3": 3.0}
+    d = c.device_cfg("EV")
+    run = lambda t: asyncio.run(c._actuate_ev_charger(t, "EV", d, {"L1": 32.0, "L2": 32.0, "L3": 32.0}, 10.0))  # noqa: E731
+    run(NOW)
+    st["switch.charge"], st["sensor.status"] = _St("on"), _St("Charging")     # session, no transaction id yet
+    run(NOW + timedelta(seconds=10))
+    st["sensor.tx"] = _St("812")
+    run(NOW + timedelta(seconds=20))
+    for k in range(3):                                                         # later changes
+        c.allocations["EV"] = DeviceAllocation("EV", 2.0 + k, 9.0 + 4 * k, DistStatus.PRIORITIZED)
+        run(NOW + timedelta(minutes=10 * (k + 1)))
+    c.allocations["EV"] = DeviceAllocation("EV", 0.0, 0.0, DistStatus.PRIORITIZED)   # stop
+    run(NOW + timedelta(hours=1))
+    rates = [x[2] for x in calls if x[1] == "set_charge_rate"]
+    assert rates and all("limit_amps" not in r and "limit_watts" not in r for r in rates)
+    profs = [__import__("json").loads(r["custom_profile"]) for r in rates]
+    assert all(p["chargingProfilePurpose"] == "TxProfile" and p["transactionId"] == 812 for p in profs)
+    assert profs[-1]["chargingSchedule"]["chargingSchedulePeriod"][0]["limit"] == 0      # stop: 0 A, then off
+    assert calls[-1] == ("switch", "turn_off", {"entity_id": "switch.charge"})
+    assert not any(x[0] == "number" for x in calls)                            # never a number entity

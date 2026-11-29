@@ -93,22 +93,28 @@ def parse_transaction_id(state: str | None) -> int | None:
     return tid if tid > 0 else None
 
 
-def ocpp_charge_rate_data(limit_a: int, conn_id: int, transaction_id: int | None) -> dict:
+TX_PROFILE_ID = 1
+
+
+def ocpp_charge_rate_data(limit_a: int, conn_id: int, transaction_id: int | None) -> dict | None:
     """Service data for ``ocpp.set_charge_rate``: a TxProfile bound to the active transaction
-    (as in the owner's working automation), ``limit_amps`` before a transaction exists."""
-    limit_a = max(0, int(limit_a))
-    conn_id = int(conn_id or 1)
+    (as in the owner's working automation). None without a transaction – nothing is sent then.
+
+    The only OCPP charging command Power Controller uses (2.14.4). A TxProfile lives only as long
+    as its transaction. Never ``limit_amps`` (= the charger's *Maximum Current* number in the OCPP
+    integration: a ChargePointMaxProfile for the whole charger, stored on the charger, not meant as
+    an operational setting) and never a TxDefaultProfile (also stored on the charger)."""
     if transaction_id is None:
-        return {"limit_amps": limit_a, "conn_id": conn_id}
+        return None
     profile = {
         "transactionId": int(transaction_id),
-        "chargingProfileId": 1,
+        "chargingProfileId": TX_PROFILE_ID,
         "stackLevel": 0,
         "chargingProfilePurpose": "TxProfile",
         "chargingProfileKind": "Relative",
         "chargingSchedule": {
             "chargingRateUnit": "A",
-            "chargingSchedulePeriod": [{"startPeriod": 0, "limit": limit_a}],
+            "chargingSchedulePeriod": [{"startPeriod": 0, "limit": max(0, int(limit_a))}],
         },
     }
-    return {"custom_profile": json.dumps(profile), "conn_id": conn_id}
+    return {"custom_profile": json.dumps(profile), "conn_id": int(conn_id or 1)}

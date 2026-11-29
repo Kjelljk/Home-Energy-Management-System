@@ -52,3 +52,11 @@ stored values are only additions.
 - [ ] EV plugged in, Charge Control off, *Priority now* (or a planned start): within a minute Charge
       Control turns on, charging starts, then the card's *last command* shows the current. The card must
       not show a new "last command … A" while Charge Control stays off.
+
+## 2.14.4
+- [ ] **Once, before the test:** remove the old 11 A ceiling. Either set the charger's *Maximum Current*
+      number once to its rating (e.g. 32 A), or run `ocpp.clear_profile` once with your `devid` (it
+      removes all charging profiles stored on the charger). Do this one time only, not in an automation.
+- [ ] EV start, OCPP log (`custom_components.ocpp: debug`): RemoteStartTransaction, then
+      SetChargingProfile *TxProfile* with the transaction id – no *ChargePointMaxProfile*, no *TxDefaultProfile*.
+- [ ] *Current offered to car* follows Power Controller's command (no "charger offers … A" warning).
