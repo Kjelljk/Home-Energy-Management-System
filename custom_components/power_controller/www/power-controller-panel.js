@@ -1731,8 +1731,8 @@ class PowerControllerPanel extends HTMLElement {
       devs1.forEach((x) => {
         const b = boxes[x.entry_id], ty = b.y + b.h / 2, kw = pN(x.allocated_kw) ?? 0;
         const st = PCP_STATUS[x.ui_status] || PCP_STATUS.waiting;
-        const col = { ok: "var(--success-color)", info: "var(--info-color, var(--primary-color))", warn: "var(--warning-color)", bad: "var(--error-color)", mut: "color-mix(in srgb, var(--secondary-text-color) 60%, transparent)" }[st[1]];
-        s += `<path d="M${sx},${sy} C${mid},${sy} ${mid},${ty} ${b.x - 4},${ty}" fill="none" stroke="${col}" stroke-width="${1 + Math.min(8, kw * 1.4)}" ${kw > 0 ? "" : 'stroke-dasharray="3 3"'} marker-end="url(#ah)" opacity=".9"/>`;
+        const col = { ok: "var(--success-color)", info: "var(--info-color, var(--primary-color))", warn: "var(--warning-color)", bad: "var(--error-color)", mut: "var(--secondary-text-color)" }[st[1]];
+        s += `<path d="M${sx},${sy} C${mid},${sy} ${mid},${ty} ${b.x - 4},${ty}" fill="none" style="stroke:${col};stroke-opacity:${st[1] === "mut" ? 0.55 : 0.9}" stroke-width="${1 + Math.min(8, kw * 1.4)}" ${kw > 0 ? "" : 'stroke-dasharray="3 3"'} marker-end="url(#ah)"/>`;
         if (kw > 0) s += `<text x="${b.x - 8}" y="${ty - 6}" text-anchor="end" class="tx b">${pF(kw, 1)} kW</text>`;
       });
       // lending device -> device: arcs on the free right side of the device column
@@ -1741,7 +1741,7 @@ class PowerControllerPanel extends HTMLElement {
         if (!e.from) continue;
         const a = boxes[e.from], b = boxes[e.to]; if (!a || !b) continue;
         const y1 = a.y + a.h / 2, y2 = b.y + b.h / 2, bulge = ex + 30 + Math.min(40, Math.abs(y2 - y1) / 4);
-        s += `<path d="M${ex},${y1} C${bulge},${y1} ${bulge},${y2} ${ex + 4},${y2}" fill="none" stroke="var(--info-color, var(--primary-color))" stroke-width="2" stroke-dasharray="5 4" marker-end="url(#ahl)"/>`;
+        s += `<path d="M${ex},${y1} C${bulge},${y1} ${bulge},${y2} ${ex + 4},${y2}" fill="none" style="stroke:var(--info-color, var(--primary-color))" stroke-width="2" stroke-dasharray="5 4" marker-end="url(#ahl)"/>`;
         s += `<text x="${bulge + 4}" y="${(y1 + y2) / 2 + 4}" class="tx b">lends ${pF(e.kw, 1)} kW</text>`;
       }
     } else {
@@ -1770,13 +1770,13 @@ class PowerControllerPanel extends HTMLElement {
       if (devs1.length) { const last = boxes[devs1[devs1.length - 1].entry_id]; s += `<line x1="${rail}" y1="${db.y + db.h}" x2="${rail}" y2="${last.y + last.h / 2}" class="fl"/>`; }
       devs1.forEach((x) => {
         const b = boxes[x.entry_id], kw = pN(x.allocated_kw) ?? 0;
-        s += `<line x1="${rail}" y1="${b.y + b.h / 2}" x2="${b.x - 2}" y2="${b.y + b.h / 2}" stroke="var(--secondary-text-color)" stroke-width="${1 + Math.min(6, kw)}" marker-end="url(#ah)"/>`;
+        s += `<line x1="${rail}" y1="${b.y + b.h / 2}" x2="${b.x - 2}" y2="${b.y + b.h / 2}" style="stroke:var(--secondary-text-color);stroke-opacity:${kw > 0 ? 0.9 : 0.55}" stroke-width="${1 + Math.min(6, kw)}"${kw > 0 ? "" : ' stroke-dasharray="3 3"'} marker-end="url(#ah)"/>`;
       });
       for (const e of f.edges || []) {
         if (!e.from) continue;
         const a = boxes[e.from], b = boxes[e.to]; if (!a || !b) continue;
         const x1 = a.x + a.w, y1 = a.y + a.h / 2, y2 = b.y + b.h / 2, cx2 = x1 + 18;
-        s += `<path d="M${x1},${y1} C${cx2},${y1} ${cx2},${y2} ${x1 + 2},${y2}" fill="none" stroke="var(--info-color, var(--primary-color))" stroke-width="2" stroke-dasharray="5 4" marker-end="url(#ahl)"/>`;
+        s += `<path d="M${x1},${y1} C${cx2},${y1} ${cx2},${y2} ${x1 + 2},${y2}" fill="none" style="stroke:var(--info-color, var(--primary-color))" stroke-width="2" stroke-dasharray="5 4" marker-end="url(#ahl)"/>`;
       }
     }
     // boxes last, so no line is drawn on top of a box

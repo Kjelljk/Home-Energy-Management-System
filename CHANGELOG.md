@@ -6,7 +6,8 @@ Fixes after the owner's review of 2.14.0.
 
 ### Panel and cards
 - **Live flow:** the lines to waiting devices were black / invisible in dark themes – they now use the
-  theme's text colour.
+  theme's text colour (faded, dashed). Theme colours of the flow lines are set as CSS style instead of
+  SVG attributes, so they work in every browser and in the companion app (wide and phone layout).
 - **Devices page:** the groups (Heating, EV charging, Appliances, Hot water, Switches) run in one
   compact flow – a group no longer starts a new row with empty space before it.
 - **Devices page no longer jumps** when values update: a card put the focus back on the last tapped
