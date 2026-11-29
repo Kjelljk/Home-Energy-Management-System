@@ -33,7 +33,7 @@ stored values are only additions.
 ## Phone width
 - [ ] Settings → Grid tariff and the Schedules grid are usable at phone width (HA app).
 
-## 2.14.1 (review fixes)
+## 2.14.2 (review fixes)
 - [ ] Distribution page in a dark theme: the dashed lines to waiting devices are visible.
 - [ ] Devices page: the groups run in one compact flow (no empty space before a new group), and the
       page stays where you scrolled while values update.

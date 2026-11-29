@@ -324,7 +324,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.notifier = Notifier()
         self._setpoint_mismatch_since: dict[str, datetime] = {}
         self._ocpp_rejected: dict[str, datetime] = {}
-        # EV start sequence (2.14.1): Charge Control on -> wait for the session -> then the current
+        # EV start sequence (2.14.2): Charge Control on -> wait for the session -> then the current
         self._ev_start: dict[str, dict[str, Any]] = {}      # eid -> {"since", "last_try", "tries"}
         self._ev_start_failed: dict[str, datetime] = {}
         self._ev_prelimit_ok: dict[str, bool] = {}          # does the charger accept a limit before a session?

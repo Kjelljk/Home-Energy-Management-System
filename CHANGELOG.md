@@ -1,8 +1,9 @@
 # Changelog
 
-## 2.14.1
+## 2.14.2
 
-Fixes after the owner's review of 2.14.0.
+Fixes after the owner's review of 2.14.0. (The release tagged v2.14.1 contains the 2.14.0 code –
+the 2.14.1 pull request was merged into the 2.14.0 branch, not into main. All fixes are in 2.14.2.)
 
 ### Panel and cards
 - **Live flow:** the lines to waiting devices were black / invisible in dark themes – they now use the
