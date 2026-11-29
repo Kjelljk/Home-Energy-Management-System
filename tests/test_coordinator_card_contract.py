@@ -242,8 +242,10 @@ def test_ev_start_sequence_priority_now(coordinator):
     coordinator.phase_currents = {"L1": 3.0, "L2": 3.0, "L3": 3.0}
     coordinator._last_ev_target_a["EV"] = 0
     asyncio.run(coordinator._actuate_ev_charger(NOW, "EV", coordinator.device_cfg("EV"), limits, 10.0))
-    assert calls[0][1] == "set_charge_rate" and calls[0][2]["limit_amps"] >= 6
-    assert calls[1] == ("switch", "turn_on", {"entity_id": "switch.charge"})
+    assert calls[0][1] == "set_charge_rate" and calls[0][2]["limit_amps"] == 32      # ceiling = rating
+    pre = __import__("json").loads(calls[1][2]["custom_profile"])
+    assert pre["chargingProfilePurpose"] == "TxDefaultProfile" and pre["chargingSchedule"]["chargingSchedulePeriod"][0]["limit"] >= 6
+    assert calls[2] == ("switch", "turn_on", {"entity_id": "switch.charge"})
     # charging started, transaction appears -> TxProfile bound to it at once
     calls.clear()
     st["switch.charge"] = _St("on")
@@ -855,7 +857,7 @@ def test_v2141_ev_start_charge_control_first_and_retries(coordinator):
 
         async def async_call(self, d, s, data, blocking=False, return_response=False):
             calls.append((d, s, data, blocking))
-            if s == "set_charge_rate" and "custom_profile" not in data:
+            if s == "set_charge_rate" and "transactionId" not in data.get("custom_profile", "{}"):
                 raise RuntimeError("Rejected: no transaction")          # the charger's answer
 
     class _St:
@@ -876,8 +878,10 @@ def test_v2141_ev_start_charge_control_first_and_retries(coordinator):
     run = lambda t: asyncio.run(c._actuate_ev_charger(t, "EV", d, limits, 10.0))  # noqa: E731
 
     run(NOW)                                                    # start
-    assert [x[1] for x in calls] == ["set_charge_rate", "turn_on"]   # quiet pre-limit, then Charge Control
-    assert calls[1][2] == {"entity_id": "switch.charge"} and calls[1][3] is True
+    # quiet ceiling lift, quiet pre-limit, then Charge Control
+    assert [x[1] for x in calls] == ["set_charge_rate", "set_charge_rate", "turn_on"]
+    assert calls[0][2] == {"limit_amps": 32, "conn_id": 1}
+    assert calls[2][2] == {"entity_id": "switch.charge"} and calls[2][3] is True
     assert "EV" not in c._ocpp_rejected                         # an expected rejection is no alarm
     calls.clear()
     run(NOW + timedelta(seconds=20))                            # still Preparing: just wait
@@ -940,7 +944,7 @@ def test_v2143_stale_transaction_does_not_hide_charge_control_off(coordinator):
     assert c.ev_session_active(d) is False
     asyncio.run(c._actuate_ev_charger(NOW, "EV", d, {"L1": 32.0, "L2": 32.0, "L3": 32.0}, 10.0))
     assert ("switch", "turn_on", {"entity_id": "switch.charge"}) in calls
-    assert not any("custom_profile" in x[2] for x in calls)          # no TxProfile on the old transaction
+    assert not any("transactionId" in x[2].get("custom_profile", "") for x in calls)   # not on the old transaction
     # energy really flowing with the switch showing off still counts as a session
     st["sensor.status"] = _St("Charging")
     assert c.ev_session_active(d) is True

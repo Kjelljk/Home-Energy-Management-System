@@ -93,22 +93,38 @@ def parse_transaction_id(state: str | None) -> int | None:
     return tid if tid > 0 else None
 
 
+TX_PROFILE_ID = 1
+TX_DEFAULT_PROFILE_ID = 2
+
+
 def ocpp_charge_rate_data(limit_a: int, conn_id: int, transaction_id: int | None) -> dict:
-    """Service data for ``ocpp.set_charge_rate``: a TxProfile bound to the active transaction
-    (as in the owner's working automation), ``limit_amps`` before a transaction exists."""
+    """Service data for ``ocpp.set_charge_rate`` – always a ``custom_profile`` on the connector:
+
+    * a TxProfile bound to the active transaction (as in the owner's working automation)
+    * a TxDefaultProfile before a transaction exists (the current a new session starts with)
+
+    Never ``limit_amps``: the OCPP integration sends that as a ChargePointMaxProfile on
+    connector 0 – a station ceiling that stays on the charger and caps every later session
+    (2.14.4: "the charger offers 11 A, but Power Controller set 22 A")."""
     limit_a = max(0, int(limit_a))
     conn_id = int(conn_id or 1)
-    if transaction_id is None:
-        return {"limit_amps": limit_a, "conn_id": conn_id}
-    profile = {
-        "transactionId": int(transaction_id),
-        "chargingProfileId": 1,
+    profile: dict = {}
+    if transaction_id is not None:
+        profile["transactionId"] = int(transaction_id)
+    profile.update({
+        "chargingProfileId": TX_PROFILE_ID if transaction_id is not None else TX_DEFAULT_PROFILE_ID,
         "stackLevel": 0,
-        "chargingProfilePurpose": "TxProfile",
+        "chargingProfilePurpose": "TxProfile" if transaction_id is not None else "TxDefaultProfile",
         "chargingProfileKind": "Relative",
         "chargingSchedule": {
             "chargingRateUnit": "A",
             "chargingSchedulePeriod": [{"startPeriod": 0, "limit": limit_a}],
         },
-    }
+    })
     return {"custom_profile": json.dumps(profile), "conn_id": conn_id}
+
+
+def ocpp_ceiling_data(max_a: int, conn_id: int) -> dict:
+    """``limit_amps`` = the charger's rating: replaces a lower station ceiling
+    (ChargePointMaxProfile) left by earlier versions or other automations."""
+    return {"limit_amps": max(6, int(max_a)), "conn_id": int(conn_id or 1)}

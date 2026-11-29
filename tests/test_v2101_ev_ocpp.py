@@ -24,7 +24,11 @@ def test_tx_profile_matches_owner_automation():
 
 
 def test_fallback_without_transaction_and_stop():
-    assert ocpp_charge_rate_data(10, 2, None) == {"limit_amps": 10, "conn_id": 2}
+    pre = ocpp_charge_rate_data(10, 2, None)
+    assert pre["conn_id"] == 2 and "limit_amps" not in pre       # never a station ceiling (2.14.4)
+    prof = json.loads(pre["custom_profile"])
+    assert prof["chargingProfilePurpose"] == "TxDefaultProfile" and "transactionId" not in prof
+    assert prof["chargingSchedule"]["chargingSchedulePeriod"][0]["limit"] == 10
     stop = json.loads(ocpp_charge_rate_data(0, 1, 9)["custom_profile"])
     assert stop["chargingSchedule"]["chargingSchedulePeriod"][0]["limit"] == 0
 

@@ -52,3 +52,8 @@ stored values are only additions.
 - [ ] EV plugged in, Charge Control off, *Priority now* (or a planned start): within a minute Charge
       Control turns on, charging starts, then the card's *last command* shows the current. The card must
       not show a new "last command … A" while Charge Control stays off.
+
+## 2.14.4
+- [ ] EV start: OCPP log shows SetChargingProfile *ChargePointMaxProfile* with the charger rating
+      (connector 0), then *TxDefaultProfile*, RemoteStartTransaction, then *TxProfile* with the transaction id.
+- [ ] *Current offered to car* follows Power Controller's command (no "charger offers … A" warning).

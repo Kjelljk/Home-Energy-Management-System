@@ -1,5 +1,18 @@
 # Changelog
 
+## 2.14.4
+
+### EV / OCPP
+- **"The charger offers 11 A, but Power Controller set 22 A"**: the current Power Controller sent
+  before a session (`limit_amps`) is turned into a *ChargePointMaxProfile* by the OCPP integration – a
+  ceiling for the whole charger that stays there and caps every later session, whatever the TxProfile
+  says. Power Controller now never limits with `limit_amps`:
+  - before a session it sends a **TxDefaultProfile** on the connector (the current the session starts with);
+  - at the first start after Home Assistant starts it sets the station ceiling to the charger's
+    **rating** (nominal current), which removes a lower ceiling left by earlier versions or automations;
+  - during a session it uses the TxProfile on the transaction, as before.
+- The card's warning now also mentions limits on the charger itself (its own maximum, load balancing).
+
 ## 2.14.3
 
 ### EV / OCPP

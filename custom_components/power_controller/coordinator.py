@@ -133,6 +133,7 @@ from .planner import EnergyPlanner, PlanResult, aggregate_hourly
 from .actuation import (
     ControlSettings,
     ev_min_soc_deadline,
+    ocpp_ceiling_data,
     ocpp_charge_rate_data,
     parse_transaction_id,
     should_send_command,
@@ -328,6 +329,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._ev_start: dict[str, dict[str, Any]] = {}      # eid -> {"since", "last_try", "tries"}
         self._ev_start_failed: dict[str, datetime] = {}
         self._ev_prelimit_ok: dict[str, bool] = {}          # does the charger accept a limit before a session?
+        self._ev_ceiling: dict[str, int] = {}               # station ceiling lifted to this rating (this HA run)
         self._plan_failed = False
 
     # ------------------------------------------------------------------
@@ -2602,8 +2604,16 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         av_state = self.hass.states.get(avail) if avail else None
         if av_state is not None and av_state.state == "off":
             await self._safe_call("switch", "turn_on", {"entity_id": avail}, blocking=True)
+        conn = int(d.get(CONF_EV_CONN_ID) or 1)
+        rating = int(d.get(CONF_NOMINAL_CURRENT_A) or 32)
+        if self._ev_ceiling.get(eid) != rating:
+            # lift a lower station ceiling (ChargePointMaxProfile) to the charger's rating – tried once
+            # per run (a charger that rejects it has no ceiling from Power Controller either)
+            self._ev_ceiling[eid] = rating
+            if await self._quiet_call("ocpp", "set_charge_rate", ocpp_ceiling_data(rating, conn)):
+                _LOGGER.info("EV %s: station ceiling set to the charger rating %s A", eid, rating)
         if self._ev_prelimit_ok.get(eid) is not False:
-            data = ocpp_charge_rate_data(target_a, int(d.get(CONF_EV_CONN_ID) or 1), None)
+            data = ocpp_charge_rate_data(target_a, conn, None)
             ok = await self._quiet_call("ocpp", "set_charge_rate", data)
             self._ev_prelimit_ok[eid] = ok
             if not ok:
@@ -2704,13 +2714,13 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return parse_transaction_id(st.state if st else None)
 
     async def _send_ev_limit(self, eid: str, d: dict, limit_a: int, now: datetime) -> bool:
-        """ocpp.set_charge_rate: TxProfile on the active transaction, limit_amps before one exists."""
+        """ocpp.set_charge_rate: TxProfile on the active transaction, TxDefaultProfile before one exists."""
         data = ocpp_charge_rate_data(limit_a, int(d.get(CONF_EV_CONN_ID) or 1), self.ev_transaction_id(d))
         ok = await self._safe_call("ocpp", "set_charge_rate", data, blocking=True)
         if ok:
             self._last_ev_target_a[eid] = int(limit_a)
             self._last_ocpp_cmd_ts[eid] = now
-            self._last_ev_cmd_kind[eid] = "tx_profile" if "custom_profile" in data else "limit_amps"
+            self._last_ev_cmd_kind[eid] = "tx_profile" if "transactionId" in data["custom_profile"] else "tx_default"
         else:
             _LOGGER.warning("EV %s: set_charge_rate %s A was not accepted (data: %s)", eid, limit_a, data)
             self._ocpp_rejected[eid] = now

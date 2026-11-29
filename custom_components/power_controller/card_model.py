@@ -147,5 +147,6 @@ def ev_checks(status_raw: str | None, status_text: str | None, status_charging: 
     if (committed and status_charging is True and offered_a is not None and commanded_a is not None
             and abs(offered_a - commanded_a) > 1.5):
         out["offered_not_commanded"] = (f"The charger offers {offered_a:.0f} A, but Power Controller set "
-                                        f"{commanded_a:.0f} A. The command may not have been accepted.")
+                                        f"{commanded_a:.0f} A. The command was not accepted, or a limit on the charger "
+                                        "(its own maximum, load balancing, a station ceiling) is lower.")
     return out
