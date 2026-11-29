@@ -54,6 +54,9 @@ stored values are only additions.
       not show a new "last command … A" while Charge Control stays off.
 
 ## 2.14.4
-- [ ] EV start: OCPP log shows SetChargingProfile *ChargePointMaxProfile* with the charger rating
-      (connector 0), then *TxDefaultProfile*, RemoteStartTransaction, then *TxProfile* with the transaction id.
+- [ ] **Once, before the test:** remove the old 11 A ceiling. Either set the charger's *Maximum Current*
+      number once to its rating (e.g. 32 A), or run `ocpp.clear_profile` once with your `devid` (it
+      removes all charging profiles stored on the charger). Do this one time only, not in an automation.
+- [ ] EV start, OCPP log (`custom_components.ocpp: debug`): RemoteStartTransaction, then
+      SetChargingProfile *TxProfile* with the transaction id – no *ChargePointMaxProfile*, no *TxDefaultProfile*.
 - [ ] *Current offered to car* follows Power Controller's command (no "charger offers … A" warning).

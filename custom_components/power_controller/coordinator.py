@@ -133,7 +133,6 @@ from .planner import EnergyPlanner, PlanResult, aggregate_hourly
 from .actuation import (
     ControlSettings,
     ev_min_soc_deadline,
-    ocpp_ceiling_data,
     ocpp_charge_rate_data,
     parse_transaction_id,
     should_send_command,
@@ -328,8 +327,6 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # EV start sequence (2.14.2): Charge Control on -> wait for the session -> then the current
         self._ev_start: dict[str, dict[str, Any]] = {}      # eid -> {"since", "last_try", "tries"}
         self._ev_start_failed: dict[str, datetime] = {}
-        self._ev_prelimit_ok: dict[str, bool] = {}          # does the charger accept a limit before a session?
-        self._ev_ceiling: dict[str, int] = {}               # station ceiling lifted to this rating (this HA run)
         self._plan_failed = False
 
     # ------------------------------------------------------------------
@@ -2596,29 +2593,14 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             await self._send_ev_limit(eid, d, target_a, now)
 
     async def _ev_begin_start(self, eid: str, d: dict, target_a: int, now: datetime) -> None:
-        """Start a charging session. Order matters for many chargers: availability on, then
-        Charge Control on (RemoteStartTransaction); the charging current follows once the session
-        exists (see _actuate_ev_charger). A limit BEFORE the session is tried once, quietly – some
-        chargers reject a charging profile without a transaction; then it is not tried again."""
+        """Start a charging session: availability on, then Charge Control on (RemoteStartTransaction).
+        The current follows as a TxProfile as soon as the transaction exists (see _actuate_ev_charger).
+        Nothing is sent before the session: limit_amps (= the charger's Maximum Current) and
+        TxDefaultProfile are stored on the charger and are not used as operational settings."""
         avail = d.get(CONF_EV_AVAILABILITY_SWITCH)
         av_state = self.hass.states.get(avail) if avail else None
         if av_state is not None and av_state.state == "off":
             await self._safe_call("switch", "turn_on", {"entity_id": avail}, blocking=True)
-        conn = int(d.get(CONF_EV_CONN_ID) or 1)
-        rating = int(d.get(CONF_NOMINAL_CURRENT_A) or 32)
-        if self._ev_ceiling.get(eid) != rating:
-            # lift a lower station ceiling (ChargePointMaxProfile) to the charger's rating – tried once
-            # per run (a charger that rejects it has no ceiling from Power Controller either)
-            self._ev_ceiling[eid] = rating
-            if await self._quiet_call("ocpp", "set_charge_rate", ocpp_ceiling_data(rating, conn)):
-                _LOGGER.info("EV %s: station ceiling set to the charger rating %s A", eid, rating)
-        if self._ev_prelimit_ok.get(eid) is not False:
-            data = ocpp_charge_rate_data(target_a, conn, None)
-            ok = await self._quiet_call("ocpp", "set_charge_rate", data)
-            self._ev_prelimit_ok[eid] = ok
-            if not ok:
-                _LOGGER.info("EV %s: the charger does not accept a current before the session – the current is "
-                             "sent when charging has started", eid)
         self._last_ev_cmd_kind.pop(eid, None)          # a new session needs its own TxProfile
         self._ev_start[eid] = {"since": now, "last_try": now, "tries": 0}
         await self._ev_switch_on(eid, d, now)
@@ -2631,17 +2613,6 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._last_switch_ts[eid] = now
         self._ev_last_action[eid] = (f"Charge Control on {now:%H:%M} (try {st['tries']})" if ok
                                      else f"Charge Control could not be switched on {now:%H:%M}")
-
-    async def _quiet_call(self, domain: str, service: str, data: dict[str, Any]) -> bool:
-        """Blocking service call whose failure is expected and only logged at debug level."""
-        if not self.hass.services.has_service(domain, service):
-            return False
-        try:
-            await self.hass.services.async_call(domain, service, data, blocking=True)
-            return True
-        except Exception as err:  # noqa: BLE001
-            _LOGGER.debug("%s.%s rejected (expected for some chargers): %s", domain, service, err)
-            return False
 
     def ev_session_active(self, d: dict) -> bool:
         """A charging session exists: a transaction id, or the connector reports Charging /
@@ -2714,13 +2685,17 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return parse_transaction_id(st.state if st else None)
 
     async def _send_ev_limit(self, eid: str, d: dict, limit_a: int, now: datetime) -> bool:
-        """ocpp.set_charge_rate: TxProfile on the active transaction, TxDefaultProfile before one exists."""
+        """ocpp.set_charge_rate with a TxProfile on the active transaction – nothing without one."""
         data = ocpp_charge_rate_data(limit_a, int(d.get(CONF_EV_CONN_ID) or 1), self.ev_transaction_id(d))
+        if data is None:
+            self._ev_last_action[eid] = ("waiting for the transaction id – no current sent" if d.get(CONF_EV_TRANSACTION_SENSOR)
+                                         else "no transaction sensor configured – the current cannot be set")
+            return False
         ok = await self._safe_call("ocpp", "set_charge_rate", data, blocking=True)
         if ok:
             self._last_ev_target_a[eid] = int(limit_a)
             self._last_ocpp_cmd_ts[eid] = now
-            self._last_ev_cmd_kind[eid] = "tx_profile" if "transactionId" in data["custom_profile"] else "tx_default"
+            self._last_ev_cmd_kind[eid] = "tx_profile"
         else:
             _LOGGER.warning("EV %s: set_charge_rate %s A was not accepted (data: %s)", eid, limit_a, data)
             self._ocpp_rejected[eid] = now
