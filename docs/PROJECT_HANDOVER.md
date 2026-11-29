@@ -173,6 +173,11 @@ node --check custom_components/power_controller/www/*.js
 5. Water heater without sensor: legionella completion inferred from power draw.
 6. Consider HA config subentries instead of separate zone/device entries.
 7. Validate the shadow evaluation against real bills over a few months.
+8. Deferred by the owner (2.14.5): EV preconditioning from the grid – keep the session open with a
+   current after charging is done. Preferred: a *Departure* time (current from ~30 min before); or a
+   small current when the car's own charge limit equals the target. Pauses already keep Charge Control on.
+9. Owner's list #18 onward (planned 2.15.0): user manual, consumption report, benchmark KPI,
+   step-upgrade advice, better spot-price forecast.
 
 ---
 
