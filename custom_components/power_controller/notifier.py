@@ -29,6 +29,7 @@ ACTION_ACCEPT_STEP = "PC_ACCEPT_STEP"
 EVENTS: dict[str, tuple[str, str]] = {
     "safe_mode": (LEVEL_ERROR, "Grid sensor stale – safe mode"),
     "ocpp_rejected": (LEVEL_ERROR, "EV charger did not accept the command"),
+    "ev_start_failed": (LEVEL_ERROR, "EV charger did not start charging"),
     "plan_fallback": (LEVEL_ERROR, "Planner failed – fallback plan in use"),
     "setpoint_ignored": (LEVEL_ERROR, "Device does not follow its setpoint"),
     "prices_missing": (LEVEL_ERROR, "Tomorrow's prices are missing"),
@@ -63,6 +64,7 @@ EVENT_STYLE: dict[str, tuple[str, str]] = {      # kind -> (category, icon overr
     "hw_safe_mode": (CAT_ALARM, "mdi:water-boiler-alert"),
     "phase_limiting": (CAT_ALARM, "mdi:flash-alert"),
     "ocpp_rejected": (CAT_ERROR, "mdi:ev-station"),
+    "ev_start_failed": (CAT_ERROR, "mdi:ev-plug-type2"),
     "plan_fallback": (CAT_ERROR, "mdi:chart-timeline-variant"),
     "setpoint_ignored": (CAT_ERROR, "mdi:thermostat"),
     "prices_missing": (CAT_IRREGULAR, "mdi:currency-usd-off"),
