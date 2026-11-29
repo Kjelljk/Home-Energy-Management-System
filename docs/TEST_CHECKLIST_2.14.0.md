@@ -47,3 +47,8 @@ stored values are only additions.
 - [ ] EV: plug in with charging planned → Charge Control turns on first, charging starts, then the current
       follows the plan (OCPP log: RemoteStartTransaction, then SetChargingProfile with the transaction id).
       No "not accepted" notification at the start.
+
+## 2.14.3
+- [ ] EV plugged in, Charge Control off, *Priority now* (or a planned start): within a minute Charge
+      Control turns on, charging starts, then the card's *last command* shows the current. The card must
+      not show a new "last command … A" while Charge Control stays off.

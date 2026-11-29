@@ -2636,15 +2636,23 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def ev_session_active(self, d: dict) -> bool:
         """A charging session exists: a transaction id, or the connector reports Charging /
         SuspendedEV / SuspendedEVSE / Finishing. Without those sensors the Charge Control switch
-        decides (in the OCPP integration it is on while a session runs)."""
+        decides (in the OCPP integration it is on while a session runs).
+
+        Charge Control OFF overrides a transaction id or a Suspended status: the OCPP integration
+        keeps the last transaction id (and some chargers keep reporting SuspendedEVSE) after a
+        session has ended, which made PC send currents to a session that did not exist instead of
+        switching Charge Control on. Only energy actually flowing (status Charging) counts then."""
+        raw, _ = self.ev_status(d)
+        norm = raw.replace(" ", "").replace("_", "").lower() if raw is not None else None
+        sw = d.get(CONF_EV_CHARGE_SWITCH)
+        sw_st = self.hass.states.get(sw) if sw else None
+        if sw_st is not None and sw_st.state == "off":
+            return norm == "charging"
         if self.ev_transaction_id(d) is not None:
             return True
-        raw, _ = self.ev_status(d)
-        if raw is not None:
-            return raw.replace(" ", "").replace("_", "").lower() in ("charging", "suspendedev", "suspendedevse", "finishing")
-        sw = d.get(CONF_EV_CHARGE_SWITCH)
-        st = self.hass.states.get(sw) if sw else None
-        return bool(st and st.state == "on")
+        if norm is not None:
+            return norm in ("charging", "suspendedev", "suspendedevse", "finishing")
+        return bool(sw_st and sw_st.state == "on")
 
     # ------------------------------------------------------------------ EV status helpers
     def ev_status(self, d: dict) -> tuple[str | None, str | None]:

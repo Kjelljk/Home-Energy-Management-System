@@ -904,3 +904,46 @@ def test_v2141_ev_start_charge_control_first_and_retries(coordinator):
     calls.clear()
     run(t + timedelta(minutes=5))                                    # restart pause (10 min) applies now
     assert calls == []
+
+
+def test_v2143_stale_transaction_does_not_hide_charge_control_off(coordinator):
+    """Owner's report: Charge Control off for hours, PC kept sending '12 A' because the OCPP
+    integration still showed the last transaction id (and SuspendedEVSE). Charge Control off now
+    means no session: PC switches it on instead of sending a current."""
+    import asyncio
+    from custom_components.power_controller.const import DeviceAllocation, DistStatus
+
+    calls = []
+
+    class Services:
+        def has_service(self, d, s):
+            return True
+
+        async def async_call(self, d, s, data, blocking=False, return_response=False):
+            calls.append((d, s, data))
+
+    class _St:
+        def __init__(self, s): self.state, self.attributes = s, {}
+    c = coordinator
+    st = {"switch.charge": _St("off"), "sensor.tx": _St("812"), "sensor.status": _St("SuspendedEVSE")}
+    old_get = c.hass.states.get
+    c.hass.states = type("S", (), {"get": staticmethod(lambda e: st.get(e) or old_get(e))})()
+    c.hass.services = Services()
+    c.hass.async_create_task = lambda co: co.close()
+    c.schedule_save = lambda: None
+    c.device_entries["EV"].data.update(ev_charge_switch="switch.charge", ev_transaction_sensor="sensor.tx",
+                                       ev_status_sensor="sensor.status", ev_min_current_a=6, nominal_current_a=32)
+    c.allocations["EV"] = DeviceAllocation("EV", 4.6, 20.0, DistStatus.PRIORITIZED)
+    c.priority_now["EV"] = True
+    c.phase_currents = {"L1": 3.0, "L2": 3.0, "L3": 3.0}
+    d = c.device_cfg("EV")
+    assert c.ev_session_active(d) is False
+    asyncio.run(c._actuate_ev_charger(NOW, "EV", d, {"L1": 32.0, "L2": 32.0, "L3": 32.0}, 10.0))
+    assert ("switch", "turn_on", {"entity_id": "switch.charge"}) in calls
+    assert not any("custom_profile" in x[2] for x in calls)          # no TxProfile on the old transaction
+    # energy really flowing with the switch showing off still counts as a session
+    st["sensor.status"] = _St("Charging")
+    assert c.ev_session_active(d) is True
+    # Charge Control on + transaction = session (unchanged)
+    st["switch.charge"], st["sensor.status"] = _St("on"), _St("SuspendedEVSE")
+    assert c.ev_session_active(d) is True
