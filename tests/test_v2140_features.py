@@ -187,6 +187,11 @@ def test_notifications_carry_icon_and_colour_by_category():
     assert msg["category"] == "alarm" and msg["icon"] == "mdi:water-boiler-alert"
     _, _, data = n.service_call(msg)
     assert data["data"]["notification_icon"] == "mdi:water-boiler-alert" and data["data"]["color"].startswith("#")
+    assert data["data"]["icon_url"] == "/power_controller_frontend/img/notify_alarm.png"   # large icon (Android)
+    import pathlib
+    from custom_components.power_controller.notifier import CATEGORY_STYLE
+    www = pathlib.Path(__file__).parents[1] / "custom_components/power_controller/www/img"
+    assert all((www / f"notify_{c}.png").exists() for c in CATEGORY_STYLE)
     assert event_style("step_pending")["category"] == "decision"
     assert event_style("unknown_kind", "error")["category"] == "error"
 

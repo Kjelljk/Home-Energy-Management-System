@@ -569,8 +569,12 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         today = dt_util.now().date()
         sched = self.price_engine.grid_tariff
         active = self.price_engine.tariff_version(today)
+        from .price_engine import norwegian_public_holidays
+        hols = sorted(h for y in (today.year, today.year + 1) for h in norwegian_public_holidays(y)
+                      if today <= h <= today + timedelta(days=180))
         return {
             "active_id": active.id,
+            "next_holidays": [h.isoformat() for h in hols[:6]],
             "versions": [{
                 "id": v.id, "name": v.name, "valid_from": v.valid_from, "prices_include_vat": v.prices_include_vat,
                 "valid_to": version_valid_to(sched, v), "status": version_status(sched, v, today),
@@ -2272,14 +2276,17 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     # ------------------------------------------------------------------ simple appliances (2.14.0)
     def _sa_running_now(self, d: dict[str, Any]) -> bool:
-        """Running: the optional state entity is on (it wins when set), else the power sensor
-        shows more than 30 % of the power per run."""
+        """In use = power flows. With a power sensor (typically a smart plug, which is always ON)
+        only the measured power counts: more than 30 % of the power per run. The optional on/off
+        entity is used only when there is no power sensor reading."""
+        kw = self._read_float(d.get(CONF_POWER_SENSOR))
+        if kw is not None:
+            return kw > SA_RUNNING_FRACTION * float(d.get(CONF_NOMINAL_POWER_KW) or 1.0)
         st_ent = d.get(CONF_SA_STATE_ENTITY)
         st = self.hass.states.get(st_ent) if st_ent else None
         if st is not None and st.state not in ("unknown", "unavailable"):
             return st.state.lower() in ("on", "running", "true", "heating", "brewing", "busy")
-        kw = self._read_float(d.get(CONF_POWER_SENSOR))
-        return kw is not None and kw > SA_RUNNING_FRACTION * float(d.get(CONF_NOMINAL_POWER_KW) or 1.0)
+        return False
 
     def _update_simple_appliances(self, now: datetime) -> None:
         for eid in self.device_entries:

@@ -568,7 +568,8 @@ class PowerControllerObjectCard extends HTMLElement {
     if (focusKey) {
       const [act, key, dv] = focusKey.split("|");
       const sel = `[data-act="${act}"]${key ? `[data-key="${key}"]` : ""}${dv ? `[data-d="${dv}"],[data-act="${act}"]${key ? `[data-key="${key}"]` : ""}[data-v="${dv}"]` : ""}`;
-      try { root.querySelector(sel)?.focus(); } catch (_) { /* ignore */ }
+      // preventScroll: a re-render (every value update) must not scroll the page to the last tapped card
+      try { root.querySelector(sel)?.focus({ preventScroll: true }); } catch (_) { /* ignore */ }
     }
     this._bind();
     const evd = root.querySelector("details.evd");
