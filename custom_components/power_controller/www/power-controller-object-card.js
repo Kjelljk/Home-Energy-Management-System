@@ -12,7 +12,7 @@
  * Styling: only Home Assistant theme variables – follows the active (custom) theme.
  * No external dependencies.
  */
-const PC_CARD_VERSION = "2.13.1";
+const PC_CARD_VERSION = "2.14.0";
 
 const PC_STATUS = {
   running: { label: "Running", color: "var(--success-color, #43a047)", pulse: true },
@@ -188,7 +188,7 @@ class PowerControllerObjectCard extends HTMLElement {
         <ha-icon icon="${PC_MODE_ICON[o] || "mdi:circle-medium"}"></ha-icon></button>`).join("")}</div>`;
   }
 
-  /* bedroom: its own Sleeping / Awake (2.14) – e.g. someone goes to bed before the house sleeps */
+  /* bedroom: its own Sleeping / Awake (2.14.0) – e.g. someone goes to bed before the house sleeps */
   _roomStateHtml(a) {
     const cur = a.room_state || "follow_house";
     const opts = [["follow_house", "Follow the house", "mdi:home-account"], ["sleeping", "Sleeping", "mdi:bed"], ["awake", "Awake", "mdi:weather-sunny"]];

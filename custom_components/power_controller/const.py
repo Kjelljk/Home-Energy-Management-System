@@ -12,7 +12,7 @@ except ImportError:
 
 DOMAIN = "power_controller"
 
-VERSION = "2.13.1"  # keep in sync with manifest.json (used for frontend cache busting)
+VERSION = "2.14.0"  # keep in sync with manifest.json (used for frontend cache busting)
 
 
 PLATFORMS: list[str] = [
@@ -225,7 +225,7 @@ CONF_MIN_TEMP_ENTITY = "min_temp_entity"
 CONF_ENABLE_PI_GOVERNOR = "enable_pi_governor"
 CONF_DAILY_QUOTA_HOURS = "daily_quota_hours"
 CONF_TANK_VOLUME_L = "tank_volume_l"
-CONF_ROOM_TYPE = "room_type"           # living_room | bedroom (heating, 2.14)
+CONF_ROOM_TYPE = "room_type"           # living_room | bedroom (heating, 2.14.0)
 CONF_COMFORT_DURING = "comfort_during"   # occupancy states needing comfort (heating)
 CONF_HOME_OFFICE_WEEKDAYS = "home_office_weekdays"
 

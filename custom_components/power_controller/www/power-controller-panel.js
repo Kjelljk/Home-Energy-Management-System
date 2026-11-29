@@ -12,7 +12,7 @@
  * Data: websocket "power_controller/overview" every 10 s; recorder history/statistics every 60 s.
  * Styling: Home Assistant theme variables only. No external dependencies.
  */
-const PCP_VERSION = "2.13.1";
+const PCP_VERSION = "2.14.0";
 const PCP_IMG = "/power_controller_frontend/img";
 const PCP_COLORS = ["#f97316", "#8b5cf6", "#06b6d4", "#22c55e", "#ec4899", "#eab308", "#3b82f6", "#14b8a6", "#ef4444", "#a855f7"];
 const PCP_STATUS = {
@@ -1032,7 +1032,7 @@ class PowerControllerPanel extends HTMLElement {
     });
   }
 
-  // ------------------------------------------------------------------ CAPACITY STEP APPROVAL (2.14)
+  // ------------------------------------------------------------------ CAPACITY STEP APPROVAL (2.14.0)
   _renderStepPending(k) {
     const box = this.shadowRoot.getElementById("steppend");
     if (!box) return;
@@ -1058,7 +1058,7 @@ class PowerControllerPanel extends HTMLElement {
     }));
   }
 
-  // ------------------------------------------------------------------ GRID TARIFF (2.14: price lists + periods)
+  // ------------------------------------------------------------------ GRID TARIFF (2.14.0: price lists + periods)
   /* Price lists (profiles) with a valid-from date, their settings and capacity steps, and ALL
      their periods (add / delete / reorder / edit). A new list is a copy of the selected one, so
      next year's prices can be entered in advance; it takes over on its date by itself. */
@@ -1661,7 +1661,7 @@ class PowerControllerPanel extends HTMLElement {
     const key = ids.join("|");
     if (this._cardKey !== key) {
       box.innerHTML = ""; this._cards = {};
-      // grouped by type (2.14): Heating, EV, Appliances, Hot water, Switches
+      // grouped by type (2.14.0): Heating, EV, Appliances, Hot water, Switches
       const GROUPS = [["climate_heating", "Heating"], ["ev_charger", "EV charging"], ["appliance", "Appliances"],
         ["simple_appliance", "Appliances"], ["climate_hotwater", "Hot water"], ["switch", "Switches"]];
       const sections = {};

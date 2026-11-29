@@ -359,7 +359,7 @@ def edit_period(schedule: GridTariffSchedule, version_id: str, period_id: str, d
 
 
 # ---------------------------------------------------------------------------
-# Price-list (profile) editing from the panel's Settings page (2.14)
+# Price-list (profile) editing from the panel's Settings page (2.14.0)
 # ---------------------------------------------------------------------------
 def version_status(schedule: GridTariffSchedule, version: TariffVersion, today: date) -> str:
     """'in_use', 'upcoming' or 'past'."""

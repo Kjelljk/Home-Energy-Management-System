@@ -43,7 +43,7 @@ EVENTS: dict[str, tuple[str, str]] = {
 
 
 # Category per event kind -> (icon, colour) for the Home Assistant companion app (Android
-# ``notification_icon`` / ``color``) and the panel's message log (2.14).
+# ``notification_icon`` / ``color``) and the panel's message log (2.14.0).
 CAT_ALARM = "alarm"            # something is unsafe or not controlled right now
 CAT_ERROR = "error"            # a device/integration does not work as expected
 CAT_IRREGULAR = "irregular"    # unusual situation that needs a look (sensors, measurements)

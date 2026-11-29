@@ -57,7 +57,7 @@ def effective_state(selected: str | None, scheduled: str) -> str:
 def apply_selector(hour_states: list[set[str]], selected: str | None, hours: int = OVERRIDE_HOURS) -> list[set[str]]:
     """Return a copy where the first ``hours`` entries follow the selector (see effective_state).
 
-    2.14: the selector describes *now*. It stops at the next scheduled change: when the schedule
+    2.14.0: the selector describes *now*. It stops at the next scheduled change: when the schedule
     says the house wakes up in the next hour, that hour is planned awake even if the selector
     still says Sleeping (otherwise the pre-heating for the morning is lost in the last plan
     before wake-up)."""
@@ -71,7 +71,7 @@ def apply_selector(hour_states: list[set[str]], selected: str | None, hours: int
     return out
 
 
-# ---------------------------------------------------------------- room types (2.14)
+# ---------------------------------------------------------------- room types (2.14.0)
 ROOM_LIVING = "living_room"     # comfort reached when the comfort period starts
 ROOM_BEDROOM = "bedroom"        # lowered temperature while its sleeper sleeps; own sleep selector
 ROOM_TYPES = (ROOM_LIVING, ROOM_BEDROOM)

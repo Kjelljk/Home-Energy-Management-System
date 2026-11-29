@@ -325,7 +325,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self.price_engine.monthly_energy_kwh = float(saved.get("monthly_energy_kwh", 0.0))
             self.price_engine.monthly_cost_nok = float(saved.get("monthly_cost_nok", 0.0))
             self.price_engine.daily_peaks = dict(saved.get("daily_peaks", {}))
-            # 2.14: only a step the user accepted is restored (older versions raised it by themselves)
+            # 2.14.0: only a step the user accepted is restored (older versions raised it by themselves)
             self.price_engine.approved_tariff_kw = float(saved.get("approved_tariff_kw", 0.0))
         self.price_engine.spot_history = dict(saved.get("spot_history", {}))
         self.shadow = ShadowEvaluator.from_dict(saved.get("shadow"))
@@ -477,7 +477,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return v.id, tuple(p.id for p in v.periods), tuple(v.step_uppers())
 
     async def async_tariff_action(self, action: str, data: dict[str, Any]) -> dict[str, Any]:
-        """Price-list editing from the Settings page (2.14): edit_version, add_version,
+        """Price-list editing from the Settings page (2.14.0): edit_version, add_version,
         delete_version, add_period, delete_period, move_period. Reloads the hub only when the
         active list's periods/steps (and so its entities) change; otherwise just replans."""
         sched = self.price_engine.grid_tariff
@@ -837,7 +837,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return bool(self.hotwater_health(eid, now).get("safe_mode"))
 
     def open_windows(self, entities: list[str] | None) -> list[str]:
-        """Names of the door/window sensors that are open now (2.14: several per zone)."""
+        """Names of the door/window sensors that are open now (2.14.0: several per zone)."""
         out = []
         for ent in entities or []:
             st = self.hass.states.get(ent)
@@ -2991,7 +2991,7 @@ def async_track_interval(hass: HomeAssistant, action, interval: timedelta):
 
 
 def window_list(value: Any) -> list[str]:
-    """Door/window sensors of a zone as a list (one entity id before 2.14, a list since)."""
+    """Door/window sensors of a zone as a list (one entity id before 2.14.0, a list since)."""
     if not value:
         return []
     if isinstance(value, str):

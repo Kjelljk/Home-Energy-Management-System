@@ -166,7 +166,7 @@ def _register_websocket(hass: HomeAssistant) -> None:
     })
     @websocket_api.async_response
     async def ws_tariff(hass: HomeAssistant, connection, msg: dict) -> None:
-        """Price lists (profiles) and their periods from the panel's Settings page (2.14)."""
+        """Price lists (profiles) and their periods from the panel's Settings page (2.14.0)."""
         coordinator = get_hub_coordinator(hass)
         if coordinator is None:
             connection.send_error(msg["id"], "not_loaded", "Power Controller hub is not loaded")

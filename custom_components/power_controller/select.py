@@ -220,7 +220,7 @@ class HubOccupancySelect(_HubBaseSelect):
 
 
 class BedroomStateSelect(CoordinatorEntity[PowerControllerCoordinator], SelectEntity):
-    """A bedroom's own sleep state (2.14): someone may go to bed before the house goes to
+    """A bedroom's own sleep state (2.14.0): someone may go to bed before the house goes to
     Sleeping, or sleep longer than the house wakes up. *Follow the house* uses the house's
     occupancy. A choice falls back to *Follow the house* when the house reaches the same state,
     or after 12 h. Used for the current hour(s) of the plan and in real time."""

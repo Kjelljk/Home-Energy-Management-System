@@ -158,7 +158,7 @@ class EnergyPriceEngine:
 
         self.selected_tariff_kw: float = 5.0
         self.active_tariff_kw: float = 5.0
-        # 2.14: a higher step is never taken automatically. The step the month's peaks point to
+        # 2.14.0: a higher step is never taken automatically. The step the month's peaks point to
         # is *pending* until the user accepts it (measurement errors can fake a high peak).
         self.approved_tariff_kw: float = 0.0
         self._pending_seen_kw: float = 0.0
