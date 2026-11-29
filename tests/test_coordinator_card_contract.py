@@ -558,3 +558,60 @@ def test_v2140_on_off_climate_power_from_hvac_action(coordinator):
     st["sensor.hp_power"] = _State(800, {"unit_of_measurement": "W"})
     c.device_entries["HP"].data.update(heater_kind="on_off", power_sensor="sensor.hp_power")
     assert c.device_power("HP") == (0.8, "measured")                 # a power sensor always wins
+
+
+def test_v2140_hotwater_sensor_watch_and_safe_mode(coordinator):
+    import asyncio
+    from custom_components.power_controller.const import DeviceType, PhasePair
+    c = coordinator
+    st = {}
+    old_get = c.hass.states.get
+    c.hass.states = type("S", (), {"get": staticmethod(lambda e: st.get(e) or old_get(e))})()
+    c.register_subentry(_Entry("HW", "Varmtvann", {
+        "entry_type": "device", "device_type": DeviceType.CLIMATE_HOTWATER, "phase_pair": PhasePair.L1_L3,
+        "nominal_power_kw": 2.0, "target_entity": "switch.vvb", "water_temp_sensor": "sensor.vvb_temp"}))
+    c.committed["HW"] = True
+    c._started_at = NOW - timedelta(days=1)
+    st["switch.vvb"] = _State("off")
+    st["sensor.vvb_temp"] = _State(70, {"unit_of_measurement": "°C"})
+    h = c.hotwater_health("HW", NOW)
+    assert not (h["temp_dead"] or h["switch_dead"] or h["safe_mode"])
+    assert c.water_temp_c(c.device_cfg("HW"), 7200) == 70.0
+    # 45 min without a new temperature -> warning only
+    st["sensor.vvb_temp"].last_updated = NOW - timedelta(minutes=45)
+    cond = c._notification_conditions(NOW)
+    assert "hw_sensor_dead:HW" in cond and "hw_safe_mode:HW" not in cond
+    assert "45 min" in cond["hw_sensor_dead:HW"]["message"]
+    # 4 h old 70 °C reading: not the tank temperature any more -> safe mode, value ignored
+    st["sensor.vvb_temp"].last_updated = NOW - timedelta(hours=4)
+    assert c.hotwater_safe_mode("HW", NOW)
+    assert c.water_temp_c(c.device_cfg("HW"), 7200) is None
+    cond = c._notification_conditions(NOW)
+    assert "hw_safe_mode:HW" in cond and "hw_sensor_dead:HW" not in cond
+    assert c.device_attributes("HW")["device_warnings"][0].startswith("Safe mode")
+    # actuation: switched on although the plan has nothing and the old reading says 70 °C
+    from custom_components.power_controller.const import DeviceAllocation, DistStatus
+    calls = []
+
+    async def _call(domain, service, data, blocking=False):
+        calls.append((domain, service, data["entity_id"]))
+        return True
+    c._safe_call = _call
+    c.warning_active = False
+    c.allocations["HW"] = DeviceAllocation("HW", 0.0, 0.0, DistStatus.HOLD, reason="not_planned")
+    asyncio.run(c._actuate_device(NOW, "HW", {}, 10.0))
+    assert ("switch", "turn_on", "switch.vvb") in calls
+    # an overload may still hold it back
+    calls.clear()
+    c.warning_active = True
+    asyncio.run(c._actuate_device(NOW, "HW", {}, 10.0))
+    assert ("switch", "turn_on", "switch.vvb") not in calls
+    # a fresh reading ends safe mode; an unavailable switch is reported after 30 min
+    st["sensor.vvb_temp"] = _State(48, {"unit_of_measurement": "°C"})
+    st["switch.vvb"] = _State("unavailable")
+    st["switch.vvb"].last_updated = NOW - timedelta(minutes=40)
+    h = c.hotwater_health("HW", NOW)
+    assert not h["safe_mode"] and h["switch_dead"] and not h["temp_dead"]
+    # uncommitted devices are watched too
+    c.committed["HW"] = False
+    assert "hw_sensor_dead:HW" in c._notification_conditions(NOW)

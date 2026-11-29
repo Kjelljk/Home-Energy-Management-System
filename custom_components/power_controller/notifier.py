@@ -32,6 +32,8 @@ EVENTS: dict[str, tuple[str, str]] = {
     "plan_fallback": (LEVEL_ERROR, "Planner failed – fallback plan in use"),
     "setpoint_ignored": (LEVEL_ERROR, "Device does not follow its setpoint"),
     "prices_missing": (LEVEL_ERROR, "Tomorrow's prices are missing"),
+    "hw_safe_mode": (LEVEL_ERROR, "Water heater in safe mode – heating without temperature"),
+    "hw_sensor_dead": (LEVEL_WARNING, "Water heater sensor not reporting"),
     "hour_over": (LEVEL_WARNING, "This hour will exceed the capacity step"),
     "step_pending": (LEVEL_WARNING, "Higher capacity step – your approval is needed"),
     "ev_unmet": (LEVEL_WARNING, "EV will not reach its target in time"),

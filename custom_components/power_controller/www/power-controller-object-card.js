@@ -331,6 +331,13 @@ class PowerControllerObjectCard extends HTMLElement {
     return `<div class="gv evi">${rows.map(([k, val]) => `<span>${pcEsc(k)}</span><b>${pcEsc(val)}</b>`).join("")}</div>`;
   }
 
+  /* sensor problems of other device types (e.g. water heater sensor dead / hot-water safe mode) */
+  _devWarnHtml(a) {
+    const w = Array.isArray(a.device_warnings) ? a.device_warnings : [];
+    if (!w.length) return "";
+    return `<div class="evwarn" role="alert" style="margin:0 16px 8px"><ha-icon icon="mdi:alert-outline"></ha-icon><div>${w.map((m) => `<div>${pcEsc(m)}</div>`).join("")}</div></div>`;
+  }
+
   /* disagreement between connector status and measurements (from the coordinator, shown after 2 min) */
   _evWarnHtml(a) {
     const w = Array.isArray(a.ev_warnings) ? a.ev_warnings : [];
@@ -533,7 +540,7 @@ class PowerControllerObjectCard extends HTMLElement {
             <ha-icon icon="mdi:chart-timeline-variant-shimmer"></ha-icon><span class="bt">${committed ? "Committed" : "Uncommitted"}</span></button>`}
         </div>
         ${this._distHtml(a)}
-        ${committed ? this._committedBody(a) : this._manualBody(a, ctrl)}
+        ${this._devWarnHtml(a)}${committed ? this._committedBody(a) : this._manualBody(a, ctrl)}
       </ha-card>`;
     if (focusKey) {
       const [act, key, dv] = focusKey.split("|");

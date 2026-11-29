@@ -38,6 +38,8 @@ from .const import (
     CONF_HEATER_KIND,
     HEATER_ON_OFF,
     HVAC_ACTION_MAX_AGE_S,
+    HOTWATER_SAFE_MODE_S,
+    HOTWATER_SENSOR_WARN_S,
     CONF_EV_AVAILABILITY_SWITCH,
     CONF_EV_BATTERY_KWH,
     CONF_EV_CHARGE_SWITCH,
@@ -699,6 +701,54 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return float((d.get(CONF_NOMINAL_POWER_KW) or 0.0)), "assumed"
         return 0.0, "off"
 
+    def _silent_s(self, entity_id: str | None, now: datetime, value_counts: bool = True) -> float:
+        """Seconds an entity has been 'dead': unavailable/unknown/missing, or – when
+        ``value_counts`` – not reporting a new value. 0 when it is fine (or not configured)."""
+        if not entity_id:
+            return 0.0
+        st = self.hass.states.get(entity_id)
+        if st is None:
+            return max(0.0, (now - self._started_at).total_seconds())
+        if st.state in ("unknown", "unavailable", "none", ""):
+            return max(0.0, (now - st.last_updated).total_seconds())
+        return max(0.0, (now - self._last_seen(st)).total_seconds()) if value_counts else 0.0
+
+    def water_temp_c(self, d: dict[str, Any], max_age_s: float) -> float | None:
+        """Tank temperature, or None when it has not been reported for ``max_age_s``."""
+        ent = d.get(CONF_WATER_TEMP_SENSOR)
+        if not ent or self._silent_s(ent, dt_util.now()) > max_age_s:
+            return None
+        return self._read_float(ent)
+
+    def hotwater_health(self, eid: str, now: datetime | None = None) -> dict[str, Any]:
+        """Sensor watch for a water heater: how long the switch / tank sensor has been dead and
+        whether hot-water safe mode applies (temperature dead for 2 h -> heat regardless)."""
+        now = now or dt_util.now()
+        d = self.device_cfg(eid)
+        if d.get(CONF_DEVICE_TYPE) != DeviceType.CLIMATE_HOTWATER:
+            return {}
+        temp_s = self._silent_s(d.get(CONF_WATER_TEMP_SENSOR), now)
+        sw_s = self._silent_s(d.get(CONF_TARGET_ENTITY), now, value_counts=False)
+        return {"temp_silent_s": round(temp_s), "switch_silent_s": round(sw_s),
+                "temp_dead": temp_s > HOTWATER_SENSOR_WARN_S, "switch_dead": sw_s > HOTWATER_SENSOR_WARN_S,
+                "safe_mode": bool(d.get(CONF_WATER_TEMP_SENSOR)) and temp_s > HOTWATER_SAFE_MODE_S}
+
+    def hotwater_warnings(self, eid: str) -> list[str]:
+        h = self.hotwater_health(eid)
+        out = []
+        if h.get("safe_mode"):
+            out.append(f"Safe mode: no tank temperature for {h['temp_silent_s'] / 3600:.1f} h – heating to the nominal "
+                       "temperature until a new reading arrives.")
+        elif h.get("temp_dead"):
+            out.append(f"Tank temperature not reported for {h['temp_silent_s'] / 60:.0f} min "
+                       "(safe mode after 2 h).")
+        if h.get("switch_dead"):
+            out.append(f"Switch unavailable for {h['switch_silent_s'] / 60:.0f} min – cannot be controlled.")
+        return out
+
+    def hotwater_safe_mode(self, eid: str, now: datetime | None = None) -> bool:
+        return bool(self.hotwater_health(eid, now).get("safe_mode"))
+
     def _hvac_action_kw(self, d: dict[str, Any]) -> float | None:
         """Live power of an on/off climate device from its ``hvac_action`` attribute: *heating* =
         nominal power, *idle* / *off* = 0. None when the attribute is missing or the entity has
@@ -993,6 +1043,20 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         for eid in self.device_entries:
             d = self.device_cfg(eid)
             dtype = d.get(CONF_DEVICE_TYPE)
+            if dtype == DeviceType.CLIMATE_HOTWATER:
+                h = self.hotwater_health(eid, now)
+                if h["safe_mode"]:
+                    c[f"hw_safe_mode:{eid}"] = {"message": (
+                        f"{name(eid)}: the tank temperature has not been reported for "
+                        f"{h['temp_silent_s'] / 3600:.1f} h. The heater is kept on (nominal temperature) until a "
+                        "new reading arrives – the last value is not the real water temperature. Check the sensor.")}
+                elif h["temp_dead"] or h["switch_dead"]:
+                    what = " and ".join(x for x, bad in (("the tank temperature sensor", h["temp_dead"]),
+                                                         ("the switch", h["switch_dead"])) if bad)
+                    mins = max(h["temp_silent_s"] if h["temp_dead"] else 0, h["switch_silent_s"] if h["switch_dead"] else 0) / 60
+                    tail = (" Safe mode (heating regardless) starts after 2 h without a temperature."
+                            if h["temp_dead"] else " Power Controller cannot switch the heater.")
+                    c[f"hw_sensor_dead:{eid}"] = {"message": f"{name(eid)}: {what} has not reported for {mins:.0f} min.{tail}"}
             if not self.committed.get(eid):
                 continue
             if dtype in (DeviceType.CLIMATE_HEATING, DeviceType.CLIMATE_HOTWATER):
@@ -1343,7 +1407,8 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             min_t = self._read_float(d.get(CONF_MIN_TEMP_ENTITY)) or 50.0
             leg_iso = self.store.data.get("legionella_last_ok", {}).get(eid)
             spec.update(
-                current_temp=self._read_float(d.get(CONF_WATER_TEMP_SENSOR)),  # None -> quota model
+                # None -> quota model; a reading older than 2 h is not the tank's temperature any more
+                current_temp=self.water_temp_c(d, HOTWATER_SAFE_MODE_S),
                 min_temps_72h=[nom_t if m else min_t for m in mask],
                 nominal_temp=nom_t, min_temp=min_t,
                 oot_temp=self._read_float(d.get(CONF_OOT_TEMP_ENTITY)) or 15.0,
@@ -1583,6 +1648,9 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         for eid in self.device_entries:
             d = self.device_cfg(eid)
             planned_now = float(value_at(self.plans_15m.get(eid), self.slot_idx(now)) or 0.0)
+            hw_safe = self.hotwater_safe_mode(eid, now)
+            if hw_safe:
+                planned_now = self.device_nominal_kw(d)
             dist_inputs.append({
                 "entry_id": eid,
                 "device_type": d[CONF_DEVICE_TYPE],
@@ -1592,7 +1660,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "live_power_kw": self.get_device_live_power_kw(eid),
                 "dist_priority": self.dist_priority.get(eid, 5),
                 "committed": self.committed.get(eid, False),
-                "priority_now": self.priority_now.get(eid, False),
+                "priority_now": self.priority_now.get(eid, False) or hw_safe,
                 "planned_kw": planned_now,
                 "heater_kind": d.get(CONF_HEATER_KIND, HEATER_ON_OFF),
                 # EVs that the plan cannot finish in time may borrow spare capacity
@@ -1704,6 +1772,11 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if dtype == DeviceType.CLIMATE_HEATING:
             await self._actuate_climate_heating(now, eid, d, target, blocked or shed)
         elif dtype == DeviceType.CLIMATE_HOTWATER:
+            if self.hotwater_safe_mode(eid, now) and not (self.warning_active and not allowed):
+                # tank temperature unknown for 2 h: heat, whatever the old reading says.
+                # Only an overload (fuse / capacity warning) may still hold it back.
+                await self._actuate_hotwater(now, eid, d, target, True, False, safe=True)
+                return
             await self._actuate_hotwater(now, eid, d, target, allowed, blocked or shed)
         elif dtype == DeviceType.SWITCH:
             await self._actuate_switch(now, eid, target, allowed, force=self.warning_active and not allowed)
@@ -2025,13 +2098,15 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 desired = self.distributor.compute_heatpump_governor_setpoint(eid, desired, room, 10.0)
         await self._set_climate(now, eid, entity, desired, force=setback and self.warning_active)
 
-    async def _actuate_hotwater(self, now, eid, d, entity, allowed: bool, setback: bool) -> None:
+    async def _actuate_hotwater(self, now, eid, d, entity, allowed: bool, setback: bool, safe: bool = False) -> None:
         if entity.startswith("switch."):
             await self._actuate_switch(now, eid, entity, allowed, min_interval_s=MIN_CLIMATE_SWITCH_SECONDS,
-                                       force=setback and self.warning_active)
+                                       force=(setback and self.warning_active) or safe)
             return
         min_t = self._read_float(d.get(CONF_MIN_TEMP_ENTITY)) or 50.0
         desired = self._planned_setpoint(eid) or min_t
+        if safe:
+            desired = self._read_float(d.get(CONF_NOMINAL_TEMP_ENTITY)) or 65.0
         if setback:
             desired = min_t
         await self._set_climate(now, eid, entity, desired, force=setback and self.warning_active)
@@ -2258,9 +2333,9 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             d = self.device_cfg(eid)
             if d.get(CONF_DEVICE_TYPE) != DeviceType.CLIMATE_HOTWATER:
                 continue
-            water = self._read_float(d.get(CONF_WATER_TEMP_SENSOR))
-            # hot-water model learns when the tank has a temperature AND a power sensor
-            if d.get(CONF_WATER_TEMP_SENSOR) and d.get(CONF_POWER_SENSOR):
+            water = self.water_temp_c(d, HOTWATER_SENSOR_WARN_S)   # stale readings neither teach nor count
+            # hot-water model learns when the tank has a (fresh) temperature AND a power sensor
+            if water is not None and d.get(CONF_POWER_SENSOR):
                 tank = self.tanks.get(eid)
                 if tank is None:
                     nominal = float(d.get(CONF_NOMINAL_POWER_KW) or 2.0)
@@ -2271,8 +2346,8 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 tank.update(now, water, self._read_float(d.get(CONF_POWER_SENSOR)),
                             self.is_workday(now.date()))
             reserved = self.plan_result.legionella_hours.get(eid) or []
-            if water is not None:
-                hot = water >= HOTWATER_LEGIONELLA_C
+            if d.get(CONF_WATER_TEMP_SENSOR):
+                hot = water is not None and water >= HOTWATER_LEGIONELLA_C
             else:
                 # No sensor: count the reserved cycle as done when the element actually ran at power
                 hot = 0 in reserved and self.get_device_live_power_kw(eid) > 0.5 * float((d.get(CONF_NOMINAL_POWER_KW) or 2.0))
@@ -2343,7 +2418,9 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         elif dtype == DeviceType.CLIMATE_HOTWATER:
             extra = {"current_temp": cfg_value(CONF_WATER_TEMP_SENSOR), "nominal_temp": cfg_value(CONF_NOMINAL_TEMP_ENTITY),
                      "min_temp": cfg_value(CONF_MIN_TEMP_ENTITY),
-                     "legionella_last_ok": self.store.data.get("legionella_last_ok", {}).get(eid)}
+                     "legionella_last_ok": self.store.data.get("legionella_last_ok", {}).get(eid),
+                     "sensor_health": self.hotwater_health(eid),
+                     "device_warnings": self.hotwater_warnings(eid)}
         elif dtype == DeviceType.EV_CHARGER:
             fin = self.finish_by.get(eid)
             dl_on = self.ev_deadline_enabled.get(eid, True)
