@@ -1,5 +1,32 @@
 # Changelog
 
+## 2.14.1
+
+Fixes after the owner's review of 2.14.0.
+
+### Panel and cards
+- **Live flow:** the lines to waiting devices were black / invisible in dark themes – they now use the
+  theme's text colour.
+- **Devices page:** the groups (Heating, EV charging, Appliances, Hot water, Switches) run in one
+  compact flow – a group no longer starts a new row with empty space before it.
+- **Devices page no longer jumps** when values update: a card put the focus back on the last tapped
+  button after every update, which scrolled the page (now without scrolling), and the cards are
+  rebuilt only when the list of devices changes.
+
+### Grid tariff
+- Public holidays are visible where they matter: each period's description says whether it applies
+  on public holidays ("Not on public holidays – they are priced as Sunday"), the setting has a help
+  text, and the next public holidays are listed under the price list.
+
+### Simple appliance
+- A smart plug is always on: with a power sensor, **only the measured power** decides whether the
+  appliance is in use (more than 30 % of the power per run). The on/off entity is used only when
+  there is no power reading.
+
+### Notifications
+- Large icon in the expanded notification on Android (`icon_url`, one PNG per category: alarm, error,
+  irregular, early warning, decision, info). `notification_icon` only sets the small status-bar icon.
+
 ## 2.14.0
 
 Improvements from the first 24 hours in operation (items 1–17 of the owner's list).
@@ -49,8 +76,7 @@ Improvements from the first 24 hours in operation (items 1–17 of the owner's l
 
 ### Devices and appliances
 - **Simple appliance** (new type): coffee maker, kettle … – power per run, energy per run, runs per
-  day, power sensor (a plug is always on – only the measured power counts) or, without one, an
-  on/off entity. Planned as a small forecast; while a **short run**
+  day, optional power sensor or on/off entity. Planned as a small forecast; while a **short run**
   (≤ 1 h) is in progress the hour projection counts only its remaining energy, so it no longer
   triggers capacity warnings or shedding (phase limits still use the measured current).
 - Washing machines: program register **per temperature** ("Cotton 40 °C"), with a new
@@ -69,15 +95,9 @@ Improvements from the first 24 hours in operation (items 1–17 of the owner's l
   `items`, `alarm`.
 
 ### Panel and notifications
-- Devices page grouped by type (Heating, EV charging, Appliances, Hot water, Switches) in one
-  compact flow – a group does not start a new row. The page no longer jumps when values update
-  (a card's focus restore scrolled the page; the cards are rebuilt only when the device list changes).
-- Live flow: lines to waiting devices are visible in dark themes.
-- Grid tariff: each period says whether it applies on public holidays; the next public holidays are
-  listed under the price list.
+- Devices page grouped by type (Heating, EV charging, Appliances, Hot water, Switches).
 - Notifications carry an icon and colour per category (alarm, error, irregular, early warning,
-  decision, info): the small status-bar icon (`notification_icon`) and a large icon in the
-  expanded notification (`icon_url`, Android), and in the message log.
+  decision, info) in the companion app and in the message log.
 - Help texts brought up to date for production; no entity ids on device cards (still on the Settings
   page and in the configuration).
 

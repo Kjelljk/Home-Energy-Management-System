@@ -32,3 +32,13 @@ stored values are only additions.
 
 ## Phone width
 - [ ] Settings → Grid tariff and the Schedules grid are usable at phone width (HA app).
+
+## 2.14.1 (review fixes)
+- [ ] Distribution page in a dark theme: the dashed lines to waiting devices are visible.
+- [ ] Devices page: the groups run in one compact flow (no empty space before a new group), and the
+      page stays where you scrolled while values update.
+- [ ] Settings → Grid tariff: a Mon–Fri period says "Not on public holidays – they are priced as
+      Sunday"; the next public holidays are listed under the price list.
+- [ ] Coffee maker on a smart plug: *Off* while the plug is on but idle, *Running* only while it draws power.
+- [ ] Send a test notification / wait for a warning: the expanded notification on the phone shows the
+      coloured category icon.
