@@ -208,7 +208,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._appl_last: dict[str, tuple] = {}
         self.zone_cfg: dict[str, dict] = {}            # name, area, insulation, window sensor
         self._zones_without_seed: set[str] = set()
-        self.zone_windows: dict[str, str | None] = {}
+        self.zone_windows: dict[str, list[str]] = {}
         self.device_entries: dict[str, ConfigEntry] = {}
 
         # user/runtime state (persisted)
@@ -383,7 +383,8 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.zone_cfg.setdefault(zid, {"name": cfg.get(CONF_ZONE_NAME, "Main Living Zone"),
                                        "area": cfg.get(CONF_ZONE_AREA_M2, 40.0),
                                        "insulation": cfg.get(CONF_INSULATION_CLASS, InsulationClass.STANDARD),
-                                       "window": cfg.get(CONF_WINDOW_SENSOR)})
+                                       "window": window_list(cfg.get(CONF_WINDOW_SENSOR))})
+        self.zone_windows.setdefault(zid, window_list(cfg.get(CONF_WINDOW_SENSOR)))
         if zid not in self.zones:  # the hub's own initial zone
             alpha, beta = seed_thermal_parameters(
                 cfg.get(CONF_ZONE_AREA_M2, 40.0), cfg.get(CONF_INSULATION_CLASS, InsulationClass.STANDARD)
@@ -654,10 +655,10 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         etype = data.get("entry_type")
         if etype == ENTRY_TYPE_ZONE:
             zid = data.get(CONF_ZONE_ID, entry.entry_id)
-            self.zone_windows[zid] = data.get(CONF_WINDOW_SENSOR)
+            self.zone_windows[zid] = window_list(data.get(CONF_WINDOW_SENSOR))
             self.zone_cfg[zid] = {"name": data.get(CONF_ZONE_NAME, entry.title), "area": data.get(CONF_ZONE_AREA_M2, 30.0),
                                   "insulation": data.get(CONF_INSULATION_CLASS, InsulationClass.STANDARD),
-                                  "window": data.get(CONF_WINDOW_SENSOR)}
+                                  "window": window_list(data.get(CONF_WINDOW_SENSOR))}
             if zid not in self.zones:
                 alpha, beta = seed_thermal_parameters(
                     data.get(CONF_ZONE_AREA_M2, 30.0), data.get(CONF_INSULATION_CLASS, InsulationClass.STANDARD)
@@ -834,6 +835,15 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     def hotwater_safe_mode(self, eid: str, now: datetime | None = None) -> bool:
         return bool(self.hotwater_health(eid, now).get("safe_mode"))
+
+    def open_windows(self, entities: list[str] | None) -> list[str]:
+        """Names of the door/window sensors that are open now (2.14: several per zone)."""
+        out = []
+        for ent in entities or []:
+            st = self.hass.states.get(ent)
+            if st is not None and st.state == "on":
+                out.append(str(st.attributes.get("friendly_name") or ent))
+        return out
 
     def _hvac_action_kw(self, d: dict[str, Any]) -> float | None:
         """Live power of an on/off climate device from its ``hvac_action`` attribute: *heating* =
@@ -2000,8 +2010,8 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     and (self.device_cfg(eid).get(CONF_ZONE_ID) or "") == zid]
             temps = [self._read_float(self.device_cfg(e).get(CONF_ROOM_TEMP_SENSOR)) for e in devs]
             temps = [t for t in temps if t is not None]
-            win = cfg.get("window")
-            wst = self.hass.states.get(win) if win else None
+            wins = window_list(cfg.get("window"))
+            open_wins = self.open_windows(wins)
             pred = None
             for e in devs:
                 p = self.plan_result.predicted_temps.get(e)
@@ -2015,7 +2025,8 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                              "heating_coefficient": float(self.device_cfg(e).get(CONF_HEATING_COEFFICIENT, 1.0)),
                              "heater_kind": self.device_cfg(e).get(CONF_HEATER_KIND, HEATER_ON_OFF)} for e in devs],
                 "room_temp": round(sum(temps) / len(temps), 2) if temps else None,
-                "window_sensor": win, "window_open": bool(wst and wst.state == "on"),
+                "window_sensor": wins[0] if wins else None, "window_sensors": wins,
+                "window_open": bool(open_wins), "windows_open": open_wins,
                 "predicted_24h": pred,
                 **zone.summary(),
             })
@@ -2484,8 +2495,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if not temps:
                 continue
             t_curr = sum(temps) / len(temps)
-            win = self.zone_windows.get(zid)
-            window_open = bool(win and self.hass.states.get(win) and self.hass.states.get(win).state == "on")
+            window_open = bool(self.open_windows(self.zone_windows.get(zid)))
             prev = self._last_zone_sample.get(zid)
             if prev is None or window_open:
                 if window_open:
@@ -2978,6 +2988,15 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 def async_track_interval(hass: HomeAssistant, action, interval: timedelta):
     """Small alias kept for readability in async_initialize."""
     return async_track_time_interval(hass, action, interval)
+
+
+def window_list(value: Any) -> list[str]:
+    """Door/window sensors of a zone as a list (one entity id before 2.14, a list since)."""
+    if not value:
+        return []
+    if isinstance(value, str):
+        return [value]
+    return [str(v) for v in value if v]
 
 
 def get_hub_coordinator(hass: HomeAssistant) -> PowerControllerCoordinator | None:

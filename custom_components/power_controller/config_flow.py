@@ -237,8 +237,10 @@ def _zone_schema(defaults: dict[str, Any] | None = None) -> vol.Schema:
             ): selector.SelectSelector(
                 selector.SelectSelectorConfig(options=[c.value for c in InsulationClass], mode="dropdown")
             ),
-            _opt(CONF_WINDOW_SENSOR, d): selector.EntitySelector(
-                selector.EntitySelectorConfig(domain="binary_sensor")
+            # several door/window sensors per zone (2.14); a single stored id becomes a list
+            _opt(CONF_WINDOW_SENSOR, {CONF_WINDOW_SENSOR: ([d[CONF_WINDOW_SENSOR]] if isinstance(d.get(CONF_WINDOW_SENSOR), str)
+                                                           else d.get(CONF_WINDOW_SENSOR))}): selector.EntitySelector(
+                selector.EntitySelectorConfig(domain="binary_sensor", multiple=True)
             ),
         }
     )

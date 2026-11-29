@@ -43,7 +43,7 @@
           "zone_name": "Zone Name",
           "zone_area_m2": "Floor Area [m²]",
           "insulation_class": "Insulation Class",
-          "window_sensor": "Window/Door sensor (optional – pauses thermal learning when open)"
+          "window_sensor": "Window and door sensors (optional, one or more – learning pauses while any is open)"
         }
       },
       "device_details": {
@@ -141,7 +141,7 @@
           "zone_name": "Zone Name",
           "zone_area_m2": "Floor Area [m²]",
           "insulation_class": "Insulation Class",
-          "window_sensor": "Window/Door sensor (optional – pauses thermal learning when open)",
+          "window_sensor": "Window and door sensors (optional, one or more – learning pauses while any is open)",
           "room_type": "Room type",
           "comfort_during": "Comfort temperature during",
           "heater_kind": "Heater type",

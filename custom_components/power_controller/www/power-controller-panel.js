@@ -1390,7 +1390,7 @@ class PowerControllerPanel extends HTMLElement {
       const seed = z.seed || {};
       const chg = (cur, base) => { const c = pN(cur), b = pN(base); if (c === null || !b) return ""; const p = (c / b - 1) * 100; return Math.abs(p) < 1 ? "= start value" : `${p > 0 ? "+" : ""}${p.toFixed(0)} % vs. start`; };
       return `<div class="card tz" data-zone="${pE(z.zone_id)}">
-        <div class="hd"><div><h2>${pE(z.name)}</h2><div class="hint">${pE(z.zone_id)} · ${pF(z.area_m2, 0)} m² · ${pE(z.insulation)}${z.window_sensor ? ` · window ${z.window_open ? "<b>open – learning paused</b>" : "closed"}` : " · no window sensor"}</div></div>
+        <div class="hd"><div><h2>${pE(z.name)}</h2><div class="hint">${pE(z.zone_id)} · ${pF(z.area_m2, 0)} m² · ${pE(z.insulation)}${(z.window_sensors || []).length ? ` · ${z.window_sensors.length} window/door sensor${z.window_sensors.length > 1 ? "s" : ""}: ${z.window_open ? `<b>${pE((z.windows_open || []).join(", "))} open – learning paused</b>` : "all closed"}` : " · no window sensor"}</div></div>
           <span class="chip c-${st[1]}">${st[0]}</span></div>
         <div class="hint" style="margin-bottom:10px">Heating: ${devs}</div>
         <div class="tfs">

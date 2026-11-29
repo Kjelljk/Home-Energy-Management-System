@@ -732,3 +732,22 @@ def test_v2140_tariff_actions_reload_only_when_entities_change(coordinator):
     with pytest.raises(ValueError, match="in use"):
         asyncio.run(c.async_tariff_action("delete_version", {"version_id": active}))
     assert all(g["title"] != "Grid tariff (active price list)" for g in c._settings_entities())
+
+
+def test_v2140_several_window_sensors_per_zone(coordinator):
+    from custom_components.power_controller.coordinator import window_list
+    c = coordinator
+    assert window_list(None) == [] and window_list("binary_sensor.a") == ["binary_sensor.a"]
+    assert window_list(["binary_sensor.a", "", "binary_sensor.b"]) == ["binary_sensor.a", "binary_sensor.b"]
+    st = {"binary_sensor.a": _State("off", {"friendly_name": "Kitchen window"}),
+          "binary_sensor.b": _State("on", {"friendly_name": "Terrace door"})}
+    old_get = c.hass.states.get
+    c.hass.states = type("S", (), {"get": staticmethod(lambda e: st.get(e) or old_get(e))})()
+    c.register_subentry(_Entry("Z1", "Stue", {"entry_type": "thermal_zone", "zone_id": "z1", "zone_name": "Stue",
+                                             "window_sensor": ["binary_sensor.a", "binary_sensor.b"]}))
+    assert c.zone_windows["z1"] == ["binary_sensor.a", "binary_sensor.b"]
+    assert c.open_windows(c.zone_windows["z1"]) == ["Terrace door"]
+    z = next(x for x in c.thermal_zones_payload() if x["zone_id"] == "z1")
+    assert z["window_open"] and z["windows_open"] == ["Terrace door"] and len(z["window_sensors"]) == 2
+    st["binary_sensor.b"] = _State("off")
+    assert not c.open_windows(c.zone_windows["z1"])
