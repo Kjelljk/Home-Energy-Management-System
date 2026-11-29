@@ -22,6 +22,7 @@ from .const import (
     ENTRY_TYPE_HUB,
     power_kw_to_it_phase_amps,
 )
+from .status_text import summarize
 from .coordinator import PowerControllerCoordinator, get_hub_coordinator
 
 
@@ -57,6 +58,7 @@ async def async_setup_entry(
                 HubOccupancySensor(coordinator),
                 HubNorgesprisRemainingSensor(coordinator),
                 HubMetricSensor(coordinator, "capacity_charge", "Capacity Charge This Month", "capacity_charge_nok", "NOK", SensorDeviceClass.MONETARY),
+                HubStatusTextSensor(coordinator),
             ]
         )
     elif etype == ENTRY_TYPE_DEVICE:
@@ -414,3 +416,35 @@ class HubNorgesprisRemainingSensor(CoordinatorEntity[PowerControllerCoordinator]
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
         return self._status()
+
+
+class HubStatusTextSensor(CoordinatorEntity[PowerControllerCoordinator], SensorEntity):
+    """What is going on in the house, in plain words, for an everyday dashboard (2.14.0):
+    e.g. 'Elbil is charging at 7.2 kW, done in 2 h 10 min (at 06:40). Washing machine is running
+    (Cotton 40 °C) – done in 1 h 5 min (at 14:25).' Only what the household notices; the full
+    text and one entry per line are attributes (the state is limited to 255 characters)."""
+
+    _attr_icon = "mdi:home-lightning-bolt-outline"
+
+    def __init__(self, coordinator: PowerControllerCoordinator) -> None:
+        super().__init__(coordinator)
+        self._attr_unique_id = f"{coordinator.hub_entry.entry_id}_status_text"
+        self._attr_name = "Power Controller Status"
+        self._attr_device_info = _hub_device_info(coordinator)
+
+    def _lines(self) -> list[dict]:
+        try:
+            return self.coordinator.status_lines()
+        except Exception:  # noqa: BLE001
+            return []
+
+    @property
+    def native_value(self) -> str:
+        return summarize(self._lines())
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        lines = self._lines()
+        return {"text": " ".join(x["text"] for x in lines) or "All normal.",
+                "lines": [x["text"] for x in lines], "items": lines,
+                "alarm": any(x["level"] == "alarm" for x in lines)}

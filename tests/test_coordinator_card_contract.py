@@ -794,3 +794,11 @@ def test_v2140_simple_appliance_forecast_in_plan(base_timestamp):
     assert plan["cm"][0] == pytest.approx(0.1)                       # rest of the run now
     assert plan["cm"][6] == pytest.approx(0.6 / 18, abs=1e-3)        # spread over awake hours
     assert sum(plan["cm"][24:48]) == pytest.approx(0.6, abs=0.01)
+
+
+def test_v2140_status_text_from_coordinator(coordinator):
+    c = coordinator
+    lines = c.status_lines(NOW)
+    ev = [x for x in lines if x["text"].startswith("Elbillader")]
+    assert ev and "plugged in" in ev[0]["text"]        # fixture: plugged in, charging planned later
+    assert c.planned_next_start("EV", NOW) == c.plan_start + timedelta(hours=12)

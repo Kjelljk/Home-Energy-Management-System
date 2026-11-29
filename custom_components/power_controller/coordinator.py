@@ -175,6 +175,7 @@ from .appliance_model import (
     ApplianceModel, classify as appl_classify, detect_roles, parse_duration_h, parse_timestamp, program_key,
 )
 from .shadow import ShadowEvaluator
+from .status_text import build_status
 from .storage import PowerControllerStore
 from .thermodynamics import ThermalZoneModel, seed_thermal_parameters
 
@@ -1528,6 +1529,54 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if last is None:
             return None, 0.0
         return self.plan_start + timedelta(seconds=(last + 1) * slot_s), round(kwh, 2)
+
+    def planned_next_start(self, eid: str, now: datetime | None = None) -> datetime | None:
+        """Start of the next planned slot with energy (now or later)."""
+        now = now or dt_util.now()
+        plan = self.plans_15m.get(eid) or []
+        if self.plan_start is None:
+            return None
+        slot_s = 3600 / max(1, self.plan_spp)
+        for i in range(self.slot_idx(now), len(plan)):
+            if float(plan[i] or 0.0) > 0.05:
+                return max(now, self.plan_start + timedelta(seconds=i * slot_s))
+        return None
+
+    def status_lines(self, now: datetime | None = None) -> list[dict]:
+        """Household status text (2.14.0) – see status_text.build_status."""
+        now = now or dt_util.now()
+        facts: dict[str, Any] = {"safe_mode": self.safe_mode_active and not self.startup_wait,
+                                 "limiting": bool(self.warning_active),
+                                 "step_pending_kw": self.price_engine.pending_tariff_kw or None,
+                                 "mode": self.mode.value, "arrival": self.arrival_time,
+                                 "evs": [], "appliances": [], "simple": [], "hotwater": []}
+        for eid, entry in self.device_entries.items():
+            d = self.device_cfg(eid)
+            dtype = d.get(CONF_DEVICE_TYPE)
+            try:
+                if dtype == DeviceType.EV_CHARGER:
+                    plugged = self.ev_plugged_in(d)
+                    if not plugged:
+                        continue
+                    fin, _ = self.planned_finish(eid, now)
+                    facts["evs"].append({"name": entry.title, "plugged": True, "charging": self.ev_is_charging(eid, d),
+                                         "kw": self.get_device_live_power_kw(eid), "finish": fin,
+                                         "next_start": self.planned_next_start(eid, now),
+                                         "target_reached": float(self.plan_result.unmet.get(eid) or 0.0) <= 0.5})
+                elif dtype == DeviceType.APPLIANCE:
+                    s_ = self.appliance_status(eid, now)
+                    facts["appliances"].append({"name": entry.title, "state_class": s_["state_class"],
+                                                "program": s_["program_name"], "start_at": s_["start_at"],
+                                                "finish_at": s_["finish_at"]})
+                elif dtype == DeviceType.SIMPLE_APPLIANCE:
+                    st = self.simple_status(eid, now)
+                    facts["simple"].append({"name": entry.title, "running": st["running"],
+                                            "remaining_min": round(st["remaining_h"] * 60) if st["running"] else None})
+                elif dtype == DeviceType.CLIMATE_HOTWATER:
+                    facts["hotwater"].append({"name": entry.title, "safe_mode": self.hotwater_safe_mode(eid, now)})
+            except Exception:  # noqa: BLE001 – the status text must never break the loop
+                _LOGGER.debug("Status text: %s skipped", eid, exc_info=True)
+        return build_status(facts, now)
 
     def _ev_finish_attrs(self, eid: str, now: datetime) -> dict[str, Any]:
         fin, kwh = self.planned_finish(eid, now) if self.ev_plugged_in(self.device_cfg(eid)) else (None, 0.0)

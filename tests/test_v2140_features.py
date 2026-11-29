@@ -213,3 +213,38 @@ def test_washer_program_register_per_temperature():
                           ("sensor.washer_operation_state", "Operation state"),
                           ("select.washer_active_program", "Active program")])
     assert roles["temperature"] == "select.washer_laundrycare_washer_option_temperature"
+
+
+# ---------------------------------------------------------------- #16 status text
+def test_status_text_tells_what_the_household_notices():
+    from custom_components.power_controller.status_text import build_status, fmt_duration, summarize
+    now = datetime(2026, 11, 29, 4, 30, tzinfo=timezone.utc)
+    assert fmt_duration(0.04) == "2 min" and fmt_duration(2 + 10 / 60) == "2 h 10 min" and fmt_duration(1) == "1 h"
+    assert summarize(build_status({"mode": "Home"}, now)) == "All normal."
+    lines = build_status({
+        "mode": "Home", "step_pending_kw": 10.0,
+        "evs": [{"name": "Elbil", "plugged": True, "charging": True, "kw": 7.2,
+                 "finish": now + timedelta(hours=2, minutes=10), "target_reached": True}],
+        "appliances": [{"name": "Vaskemaskin", "state_class": "running", "program": "Cotton 40 °C",
+                        "finish_at": now + timedelta(minutes=65)},
+                       {"name": "Oppvask", "state_class": "delayed", "program": "Eco 50",
+                        "start_at": now + timedelta(days=1, hours=-2)},
+                       {"name": "Ovn", "state_class": "idle"}],
+        "simple": [{"name": "Kaffetrakter", "running": True, "remaining_min": 3}],
+    }, now)
+    texts = [x["text"] for x in lines]
+    assert texts[0].startswith("Capacity step: your approval")          # decisions before the rest
+    assert "Elbil is charging at 7.2 kW, done in 2 h 10 min (at 06:40)." in texts
+    assert "Vaskemaskin is running (Cotton 40 °C) – done in 1 h 5 min (at 05:35)." in texts
+    assert "Oppvask starts at Mon 02:30 (Eco 50)." in texts
+    assert not any("Ovn" in t for t in texts)                            # idle: nothing to tell
+    assert "Kaffetrakter is on (about 3 min left)." in texts
+    state = summarize(lines)
+    assert len(state) <= 255 and state.endswith(".")
+    waiting = build_status({"evs": [{"name": "Elbil", "plugged": True, "charging": False,
+                                     "next_start": now.replace(hour=23, minute=0), "finish": now + timedelta(hours=24),
+                                     "target_reached": False}]}, now)
+    assert waiting[0]["text"] == ("Elbil is plugged in – charging starts at 23:00, done at Mon 04:30"
+                                  " – the target will not be reached in time.")
+    alarm = build_status({"safe_mode": True, "hotwater": [{"name": "VVB", "safe_mode": True}]}, now)
+    assert [x["level"] for x in alarm] == ["alarm", "alarm"]
