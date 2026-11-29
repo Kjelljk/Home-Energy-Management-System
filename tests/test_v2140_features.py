@@ -176,3 +176,16 @@ def test_default_price_list_is_neutral_and_this_year():
     assert "BKK" not in v.name and "BKK" not in PRESETS[DEFAULT_PRESET]
     assert v.valid_from == date.today().replace(month=1, day=1).isoformat()
     assert preset("bkk_2026").name == v.name        # old key still accepted
+
+
+# ---------------------------------------------------------------- #11 notification icons
+def test_notifications_carry_icon_and_colour_by_category():
+    from custom_components.power_controller.notifier import EVENTS, EVENT_STYLE, event_style
+    assert set(EVENTS) <= set(EVENT_STYLE)                      # every event has a style
+    n = Notifier(NotifySettings(service="notify.phone"))
+    msg = n.evaluate({"hw_safe_mode:HW": {"message": "m"}}, ts(26, 12))[0]
+    assert msg["category"] == "alarm" and msg["icon"] == "mdi:water-boiler-alert"
+    _, _, data = n.service_call(msg)
+    assert data["data"]["notification_icon"] == "mdi:water-boiler-alert" and data["data"]["color"].startswith("#")
+    assert event_style("step_pending")["category"] == "decision"
+    assert event_style("unknown_kind", "error")["category"] == "error"

@@ -1283,7 +1283,8 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     async def async_test_notification(self) -> None:
         msg = {"key": "test", "level": "warning", "title": "Power Controller: test",
                "message": "Notifications from Power Controller reach this device.",
-               "actions": [{"action": f"{ACTION_IGNORE}|test", "title": "Ignore today"}], "ts": dt_util.now().isoformat()}
+               "actions": [{"action": f"{ACTION_IGNORE}|test", "title": "Ignore today"}], "ts": dt_util.now().isoformat(),
+               "category": "info", "icon": "mdi:bell-check-outline", "color": "#039be5"}
         call = self.notifier.service_call(msg)
         if call is None:
             raise ValueError("No notify service configured (Configure → Sensors and general settings)")
