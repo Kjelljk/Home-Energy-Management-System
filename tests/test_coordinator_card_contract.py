@@ -988,7 +988,8 @@ def test_v2144_only_tx_profiles_are_sent(coordinator):
     for k in range(3):                                                         # later changes
         c.allocations["EV"] = DeviceAllocation("EV", 2.0 + k, 9.0 + 4 * k, DistStatus.PRIORITIZED)
         run(NOW + timedelta(minutes=10 * (k + 1)))
-    c.allocations["EV"] = DeviceAllocation("EV", 0.0, 0.0, DistStatus.PRIORITIZED)   # stop
+    c.allocations["EV"] = DeviceAllocation("EV", 0.0, 0.0, DistStatus.PRIORITIZED)   # stop: charging done
+    c.plans_15m["EV"] = []
     run(NOW + timedelta(hours=1))
     rates = [x[2] for x in calls if x[1] == "set_charge_rate"]
     assert rates and all("limit_amps" not in r and "limit_watts" not in r for r in rates)
@@ -1066,3 +1067,72 @@ def test_v2145_own_schedule_comfort_does_not_count_while_the_bedroom_sleeps(coor
     spec = c._device_spec("HP", {})
     eco, tg = spec["eco_temp"], spec["target_temps_72h"]
     assert tg[:3] == [eco] * 3 and tg[3] > eco          # comfort only once the bedroom is awake
+
+
+def test_v2145_ev_pause_keeps_charge_control_on_until_done(coordinator):
+    """Owner: a pause between charging slots is 0 A on the session – Charge Control stays on (the
+    session energy keeps counting). Charge Control goes off only when no more charging is planned."""
+    import asyncio
+    import json
+    from custom_components.power_controller.const import DeviceAllocation, DistStatus
+
+    calls = []
+
+    class Services:
+        def has_service(self, d, s):
+            return True
+
+        async def async_call(self, d, s, data, blocking=False, return_response=False):
+            calls.append((d, s, data))
+
+    class _St:
+        def __init__(self, s): self.state, self.attributes = s, {}
+    c = coordinator
+    st = {"switch.charge": _St("on"), "sensor.tx": _St("812"), "sensor.status": _St("Charging")}
+    old_get = c.hass.states.get
+    c.hass.states = type("S", (), {"get": staticmethod(lambda e: st.get(e) or old_get(e))})()
+    c.hass.services = Services()
+    c.hass.async_create_task = lambda co: co.close()
+    c.schedule_save = lambda: None
+    c.device_entries["EV"].data.update(ev_charge_switch="switch.charge", ev_transaction_sensor="sensor.tx",
+                                       ev_status_sensor="sensor.status", ev_min_current_a=6, nominal_current_a=32)
+    c.plan_start, c.plan_spp = NOW, 4
+    c.plans_15m["EV"] = [0.0] * 8 + [7.0] * 8 + [0.0] * 272               # charging again in 2 h
+    c.allocations["EV"] = DeviceAllocation("EV", 0.0, 0.0, DistStatus.HOLD)
+    c._last_ev_target_a["EV"] = 16
+    c._last_switch_ts.pop("EV", None)
+    d = c.device_cfg("EV")
+    run = lambda t: asyncio.run(c._actuate_ev_charger(t, "EV", d, {"L1": 32.0, "L2": 32.0, "L3": 32.0}, 10.0))  # noqa: E731
+    run(NOW)
+    assert len(calls) == 1 and calls[0][1] == "set_charge_rate"
+    assert json.loads(calls[0][2]["custom_profile"])["chargingSchedule"]["chargingSchedulePeriod"][0]["limit"] == 0
+    assert "pause" in c._ev_last_action["EV"]
+    st["sensor.status"] = _St("SuspendedEVSE")
+    calls.clear()
+    run(NOW + timedelta(minutes=30))                                       # still paused: nothing more
+    assert calls == []
+    # the plan is done (no more charging): 0 A already, Charge Control off
+    c.plans_15m["EV"] = [0.0] * 288
+    run(NOW + timedelta(minutes=45))
+    assert calls == [("switch", "turn_off", {"entity_id": "switch.charge"})]
+
+
+def test_v2145_occupancy_change_skips_command_patience(coordinator):
+    """Owner: house set to sleep -> the heat pump goes 26 -> 21 at once, not after the 30 min wait."""
+    import asyncio
+    c = coordinator
+    c.schedule_save = lambda: None
+    c.device_entries["HP"].data["enable_pi_governor"] = True
+    c._started_at = NOW - timedelta(hours=2)
+    c._last_switch_ts["HP"] = NOW - timedelta(minutes=5)
+    assert c.command_interval_s("HP", NOW) == 1800.0
+
+    async def _noop(*_a, **_k):
+        return None
+    c.async_run_price_update = _noop
+    c.async_run_planner = _noop
+    c.async_request_refresh = _noop
+    asyncio.run(c.async_set_occupancy("sleep"))
+    assert c.command_interval_s("HP", NOW) == 0.0                         # first command after the change
+    c._last_switch_ts["HP"] = c._user_change_ts + timedelta(seconds=10)  # that command went out
+    assert c.command_interval_s("HP", NOW) == 1800.0

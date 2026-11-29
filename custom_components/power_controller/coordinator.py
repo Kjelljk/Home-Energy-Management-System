@@ -325,7 +325,8 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.notifier = Notifier()
         self._setpoint_mismatch_since: dict[str, datetime] = {}
         self.last_call_error: str | None = None
-        self._climate_error: dict[str, str] = {}             # eid -> "HH:MM error" of the last rejected setpoint
+        self._climate_error: dict[str, str] = {}
+        self._user_change_ts: datetime | None = None         # occupancy / bedroom / mode changed (2.14.5)             # eid -> "HH:MM error" of the last rejected setpoint
         self._ocpp_rejected: dict[str, datetime] = {}
         # EV start sequence (2.14.2): Charge Control on -> wait for the session -> then the current
         self._ev_start: dict[str, dict[str, Any]] = {}      # eid -> {"since", "last_try", "tries"}
@@ -712,13 +713,20 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._collect_store_data()
         await self.store.async_save()
 
-    async def async_settings_changed(self, reprice: bool = True, replan: bool = True) -> None:
-        """Call from entities after any user change: persist + recompute."""
+    async def async_settings_changed(self, reprice: bool = True, replan: bool = True, immediate: bool = False) -> None:
+        """Call from entities after any user change: persist + recompute.
+
+        ``immediate`` (occupancy, bedroom state, mode): the household changed what it needs, so
+        every device may get its new setpoint at once – command patience is skipped for the first
+        command after the new plan (2.14.5). Set only after the replan, so the old plan's value
+        cannot use up that exception."""
         self.schedule_save()
         if reprice:
             await self.async_run_price_update()
         if replan:
             await self.async_run_planner()
+        if immediate:
+            self._user_change_ts = dt_util.now()
         await self.async_request_refresh()
 
     def register_subentry(self, entry: ConfigEntry) -> None:
@@ -1097,13 +1105,13 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self.room_state.pop(eid, None)
         else:
             self.room_state[eid] = {"state": state, "since": dt_util.now().isoformat()}
-        await self.async_settings_changed(reprice=False)
+        await self.async_settings_changed(reprice=False, immediate=True)
 
     async def async_set_occupancy(self, state: str) -> None:
         if state not in OCC_SELECT_OPTIONS:
             raise ValueError(state)
         self.occupancy_selected = state
-        await self.async_settings_changed()
+        await self.async_settings_changed(immediate=True)
 
     async def async_set_home_office(self, day, enabled: bool) -> None:
         """Quick override: e.g. 'tomorrow I work from home'. Replans immediately."""
@@ -2451,6 +2459,9 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         avoid wearing the compressor with frequent setpoint changes – except in the commit
         grace period, when a few corrections may follow at the normal interval."""
         d = self.device_cfg(eid) if eid in self.device_entries else {}
+        last = self._last_switch_ts.get(eid)
+        if self._user_change_ts is not None and last is not None and last < self._user_change_ts:
+            return 0.0                    # first command after an occupancy / bedroom / mode change
         if d.get(CONF_DEVICE_TYPE) == DeviceType.CLIMATE_HEATING and d.get(CONF_ENABLE_PI_GOVERNOR):
             if self.in_commit_grace(eid, now):
                 return self.control.min_interval_s
@@ -2569,9 +2580,23 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         active = self.ev_session_active(d)
         pnow = self.priority_now.get(eid, False)
         if target_a == 0:
-            # stop: 0 A on the running transaction first, then Charge Control off
             self._ev_start.pop(eid, None)
-            if (active or switch_on) and (self._can_switch(eid, now, MIN_EV_PAUSE_SECONDS) or self.urgent_now()):
+            may = self._can_switch(eid, now, MIN_EV_PAUSE_SECONDS) or self.urgent_now()
+            # pause (2.14.5): more charging is planned for this plug-in -> 0 A on the running session,
+            # Charge Control stays on (the session and its energy counter continue). Only when no
+            # more charging is planned is the session ended. Without a transaction id 0 A cannot be
+            # sent, so the session is ended instead (the car must not keep charging).
+            more = self.ev_plugged_in(d) and self.planned_next_start(eid, now) is not None
+            if active and more and self.ev_transaction_id(d) is not None:
+                if self._last_ev_target_a.get(eid) != 0 and may:
+                    if await self._send_ev_limit(eid, d, 0, now):
+                        self._last_switch_ts[eid] = now
+                        nxt = self.planned_next_start(eid, now)
+                        self._ev_last_action[eid] = f"pause {now:%H:%M} (0 A, Charge Control stays on" + (
+                            f", next {nxt:%H:%M})" if nxt else ")")
+                return
+            # done (or no session to pause): 0 A on the running transaction first, then Charge Control off
+            if (active or switch_on) and may:
                 if self._last_ev_target_a.get(eid) != 0 and self.ev_transaction_id(d) is not None:
                     await self._send_ev_limit(eid, d, 0, now)
                 if charge_sw and await self._safe_call("switch", "turn_off", {"entity_id": charge_sw}, blocking=True):

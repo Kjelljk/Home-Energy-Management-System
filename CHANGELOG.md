@@ -3,6 +3,10 @@
 ## 2.14.5
 
 ### Heating
+- **New setpoints at once after a household change.** When the house is set to *Sleeping* (or another
+  occupancy state), a bedroom is set to *Sleeping / Awake*, or the mode changes, every device gets its
+  new setpoint right after the new plan – command patience (e.g. 30 min for a heat pump) is skipped for
+  that first command. Example: the heat pump goes from 26 to 21 °C at once instead of at 14:10.
 - **A sleeping bedroom is not heated above eco.** While the bedroom sleeps, the planner neither
   pre-heats it because power is cheap (e.g. 21 °C from 04:15 in a bedroom whose own schedule only asks
   for comfort 15–18) nor warms it up for a comfort period that starts later: comfort from 07:00 in a
@@ -21,6 +25,13 @@
     eco/away preset, window detection, or another automation.
   - Setpoints are kept within the device's own `min_temp`/`max_temp` and rounded to its
     `target_temp_step`, so a device with 1 °C steps is not counted as "not following".
+
+### EV / OCPP
+- **Charge Control stays on during pauses.** A pause between planned charging slots is now a 0 A
+  TxProfile on the running session; the session (and the charger's energy counter since plug-in)
+  continues. Charge Control is switched off only when no more charging is planned for this plug-in
+  (or there is no transaction id to send 0 A to). The card shows *pause hh:mm (0 A, Charge Control stays
+  on, next hh:mm)*.
 
 ## 2.14.4
 
