@@ -1,5 +1,83 @@
 # Changelog
 
+## 2.14.0
+
+Improvements from the first 24 hours in operation (items 1–17 of the owner's list).
+
+### Capacity step needs your approval
+- A higher step that the month's top-3 points to is **pending** – it is never taken by itself (a
+  measurement error can fake a high peak). Notification with **Accept X kW step** / **Keep current
+  step** (reminder once a day), a banner and header pill on the panel, and the new action
+  `power_controller.capacity_step` (`accept` / `keep`). While a step is pending the hour allowance
+  stays inside the step in use. An accepted step is kept for the month (also across restarts and
+  meter-statistics rebuilds). *After updating:* a step that 2.13 raised by itself this month shows as
+  pending – check the peaks in the grid operator's app and accept it if it is right.
+
+### Heating
+- **Cold mornings fixed.** The occupancy select (still *Sleeping*) overrode the first two plan
+  hours, so the plan solved the hour before wake-up dropped the pre-heating. The select now applies
+  only until the next scheduled change.
+- **Room type** per heater: *Living room* – comfort temperature reached when the comfort period
+  starts, starting 60 min earlier while the zone's thermal model is learning (30 min while settling);
+  *Bedroom* – lowered temperature while sleeping, comfort when everyone is up.
+- **Bedroom select** `select.pc_<room>_bedroom_state`: Follow the house / Sleeping / Awake (also as
+  buttons on the object card). Falls back to Follow the house when the house reaches the same state,
+  or after 12 h. Changing a heater's room type reloads that device.
+- On/off climate devices without a power sensor: live power from `hvac_action` (heating = nominal
+  power, idle = 0 W) when the device has reported within 5 minutes.
+- Heat pumps (external room sensor): in the first 30 minutes after commit or start-up, up to 3
+  setpoint corrections at the 5-minute interval; then the 30-minute rule again.
+
+### Hot water
+- Warning when the switch or the tank temperature sensor has not reported for 30 minutes (also for
+  uncommitted heaters). After **2 hours without a temperature: hot-water safe mode** – the heater is
+  switched on (climate: nominal temperature) regardless of the last reading; only an overload can
+  hold it back. Old readings are ignored by the planner, the learning tank model and legionella.
+
+### EV
+- "Done ≈ hh:mm" from the plan (card contract `planned_finish`, `planned_kwh`, `planned_target_reached`).
+
+### Grid tariff on the Settings page
+- Price lists with valid from / to and status (in use, upcoming, past). Create a new list as a copy
+  starting on a date of your choice (e.g. next year's prices from 1 January), delete lists that are
+  not in use, edit name, valid from, price for other hours, energy fee, VAT, holidays and capacity
+  steps, and add / delete / reorder / edit all periods. New websocket `power_controller/tariff`; the
+  hub reloads only when the list in use gets new periods or steps.
+- No hard-coded grid operator or year: the default list is a neutral template valid from 1 January
+  of the current year; the Price page names the price list in use. (A stored list keeps its name –
+  rename it in the editor.)
+
+### Devices and appliances
+- **Simple appliance** (new type): coffee maker, kettle … – power per run, energy per run, runs per
+  day, optional power sensor or on/off entity. Planned as a small forecast; while a **short run**
+  (≤ 1 h) is in progress the hour projection counts only its remaining energy, so it no longer
+  triggers capacity warnings or shedding (phase limits still use the measured current).
+- Washing machines: program register **per temperature** ("Cotton 40 °C"), with a new
+  *temperature* role (auto-detected for Home Connect). Until a temperature is learned the program's
+  overall values are used.
+- Thermal zones: **several door/window sensors**; learning pauses while any is open.
+
+### New
+- **Own schedules** – a *Schedules* page in the panel: a week grid (tap or drag 30-minute blocks,
+  copy Monday to weekdays / all days), assigned to heating, hot-water and switch devices. A device's
+  own schedule wins over a Home Assistant schedule helper and over occupancy. Websocket
+  `power_controller/schedule`.
+- **Status text** `sensor.power_controller_status` for everyday dashboards: what the household
+  notices (EV charging and when it is done, appliances running / starting / finished, safe mode,
+  power being limited, a step waiting for approval, Away / Arriving). Attributes `text`, `lines`,
+  `items`, `alarm`.
+
+### Panel and notifications
+- Devices page grouped by type (Heating, EV charging, Appliances, Hot water, Switches).
+- Notifications carry an icon and colour per category (alarm, error, irregular, early warning,
+  decision, info) in the companion app and in the message log.
+- Help texts brought up to date for production; no entity ids on device cards (still on the Settings
+  page and in the configuration).
+
+### Tests
+- 26 new tests (154 total). Frontend syntax checked with `node --check`; not yet run in Chromium for
+  this release.
+
 ## 2.13.1
 
 ### Live power flow (Distribution page)

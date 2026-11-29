@@ -39,10 +39,15 @@ records **plan vs. actual** and runs the **Norgespris vs. spot** shadow evaluati
 - **Price model:** Norgespris (fixed price up to the monthly volume, spot above it), spot with
   electricity support (strømstøtte) or plain spot. Missing spot hours are forecast from the same
   weekday last week, scaled to today's level.
-- **Grid tariff:** fully editable in the UI – price-list versions with a valid-from date,
-  time-of-use periods (weekdays, hours, months), fees, VAT and capacity steps.
+- **Grid tariff:** fully editable on the panel's Settings page – price lists with a valid-from date
+  (enter next year's list in advance; it takes over on its date), time-of-use periods (weekdays,
+  hours, months), fees, VAT and capacity steps.
 - **Capacity charge:** the average of the three highest hourly peaks on three different days.
   The hour allowance uses peaks that are already "paid for" this month.
+- **A higher capacity step is never taken by itself.** When the month's top-3 points to a higher
+  step you get a notification (and a banner on the panel) to **accept** it for the rest of the month
+  or **keep** the current step, e.g. after a measurement error. Until then the house stays inside
+  the step in use.
 - **Norgespris remaining:** used/remaining volume this month and the projected date it runs out.
 - **Shadow evaluation:** prices the same consumption on spot, and what an optimiser planning for
   spot would have paid – so you can see whether Norgespris is actually cheaper for you.
@@ -56,18 +61,29 @@ records **plan vs. actual** and runs the **Norgespris vs. spot** shadow evaluati
 - **EV:** charge to the target by a deadline, or with *no deadline* (cheapest within 72 h with a
   small cost per hour of delay). Optional **minimum state of charge** (default 30 %) within 24 h of
   plugging in – fixed per session.
-- **Heater type:** stepless (modulating, e.g. heat pump) or on/off (panel heater, cable).
+- **Heater type:** stepless (modulating, e.g. heat pump) or on/off (panel heater, cable). An on/off
+  climate device without a power sensor reports its power from `hvac_action` (heating = nominal).
+- **Room type:** *Living room* – comfort temperature is reached when the comfort period starts
+  (with an extra start margin while the room's thermal model is still learning). *Bedroom* – lowered
+  temperature while sleeping, with its own **Sleeping / Awake / Follow the house** select.
+- **Hot water safety:** a warning when the switch or tank sensor has been silent for 30 minutes;
+  after 2 hours without a temperature the heater goes into hot-water safe mode and heats.
+- **Household appliances** (dishwasher, washer, oven) are read only: a learned energy register per
+  program – for washers per program **and temperature**. **Simple appliances** (coffee maker,
+  kettle) only need power, energy per run and runs per day; a short run does not trigger the
+  capacity protection.
 - **All controllable devices are included.** Devices that are *not committed* (not controlled) are
   added as a flat, never-shifted forecast so the plan and limits reflect the real consumption:
   heating holds its own setpoint, hot water/switches use their daily amount spread over the day,
   and an EV only counts when it is connected **and** actually charging.
 - **When are we home?** The times on the Power Controller device (wake, leave, return, bedtime)
-  build the schedule. A device can optionally use its own *schedule* helper instead.
+  build the schedule. A device can instead follow one of Power Controller's **own schedules**
+  (made on the panel's Schedules page) or a Home Assistant *schedule* helper.
 - **Mode** (Home / Away / Arriving) is the long-term picture: Away uses out-of-town temperatures,
   Arriving pre-heats to the arrival time.
 - **Occupancy** (select) is the situation *now*: Home and awake, Sleeping, Away (work),
-  Home office. Set it yourself or from your own automation. It decides the current hour(s);
-  the schedule decides the later hours. Rules:
+  Home office. Set it yourself or from your own automation. It decides the current hour until the
+  next scheduled change (e.g. the wake-up time); the schedule decides the later hours. Rules:
   - while the selector says *Home and awake*, rooms that need comfort are never lowered, even if
     the schedule says bedtime;
   - *Away (work)* after the scheduled return keeps the house warm (you may arrive any minute);
@@ -78,7 +94,8 @@ records **plan vs. actual** and runs the **Norgespris vs. spot** shadow evaluati
 
 **Command patience:** new setpoints/currents are only sent when the change is meaningful
 (EV ≥ 2 A, setpoint ≥ 0.5 °C) and at most every 5 minutes – every 30 minutes for heaters regulated by
-an external room sensor (heat pumps), whose regulator also has hysteresis. Reductions go out at once only when the
+an external room sensor (heat pumps), whose regulator also has hysteresis. In the first 30 minutes
+after a device is committed, up to 3 corrections may follow at the 5-minute interval. Reductions go out at once only when the
 hour allowance or a phase is at risk. All three values are adjustable.
 
 Every 10 seconds: **grid limiter** (main fuse, internal/external per phase) → **tariff limiter**
@@ -99,8 +116,9 @@ One page per module so it is clear what each part does:
 | **Price** | price split (energy/grid), 72 h price, Norgespris volume and projection, grid tariff, Norgespris vs. spot |
 | **Plan** | 72 h plan (incl. forecast for uncommitted devices), occupancy selector and 7-day schedule, plan vs. actual |
 | **Distribution** | live flow grid → limiters → distribution → devices (baseload and devices that are not controlled are fed straight from the grid, at the top of the right half), incl. lending arrows, phases and the decision per device |
-| **Devices / Priorities** | object cards and drag-and-drop priority order |
-| **Settings** | the values you change often, each with a "?" explanation; **grid tariff periods** (hours, days, months, price); **thermal models** per zone (what has been learned, manual adjustment, reset); hot-water models; appliance program registers (with your own program names) |
+| **Devices / Priorities** | object cards grouped by type (Heating, EV charging, Appliances, Hot water, Switches) and drag-and-drop priority order |
+| **Schedules** | own schedules: a week grid (tap or drag 30-minute blocks), assigned to heating, hot-water and switch devices; shows what each device follows |
+| **Settings** | the values you change often, each with a "?" explanation; **grid tariff** (price lists with valid-from dates, settings, capacity steps and all periods); **thermal models** per zone (what has been learned, manual adjustment, reset); hot-water models; appliance program registers (with your own program names); notification log |
 
 History comes from the Home Assistant recorder (no extra storage). Plan vs. actual keeps 7 days.
 Every chart has a full-screen button.
@@ -120,13 +138,24 @@ show_targets: true                    # comfort/eco, nominal temp, runtime, EV t
   *Priority now*, and – when an external room sensor regulates the device – an expandable
   **Regulator** section (room temp, target, error, P and I terms, offset, setpoint sent).
 - **Uncommitted:** normal controls for the entity and the *forecast* the plan uses for it.
+- **EV:** "done ≈ hh:mm" according to the plan. **Bedroom:** Sleeping / Awake / Follow the house.
+
+### Status text (for everyone)
+`sensor.power_controller_status` tells in plain words what is going on that the household notices –
+e.g. *"Elbil is charging at 7.2 kW, done in 2 h 10 min (at 06:40). Washing machine is running
+(Cotton 40 °C) – done in 1 h 5 min (at 14:25)."* Put it on a dashboard (entity or markdown card).
+The full text and one line per item are attributes.
+
+### Notifications
+Errors, early warnings and decisions go to one notify service, each with its own icon and colour
+(alarm, error, irregular, early warning, decision), with buttons such as *Accept 10 kW step*.
 
 ## Installation
 1. HACS → add this repository (category *Integration*) → install, restart Home Assistant.
 2. *Settings → Devices & services → Add integration → Power Controller.* The first entry is the
    hub (grid meter, phase currents, Nord Pool, outdoor temperature; optional: weather, external
-   limiter, phase voltages). Then add thermal zones (window sensor optional) and one entry per load.
-3. *Configure → Grid tariff:* check prices and capacity steps against your grid operator.
+   limiter, phase voltages). Then add thermal zones (window/door sensors optional) and one entry per load.
+3. Panel → *Settings → Grid tariff:* check prices and capacity steps against your grid operator.
 4. Set the times on the Power Controller device and connect your own presence/sleep logic to the
    **Occupancy** select.
 
