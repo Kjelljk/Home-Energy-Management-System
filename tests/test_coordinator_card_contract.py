@@ -802,3 +802,30 @@ def test_v2140_status_text_from_coordinator(coordinator):
     ev = [x for x in lines if x["text"].startswith("Elbillader")]
     assert ev and "plugged in" in ev[0]["text"]        # fixture: plugged in, charging planned later
     assert c.planned_next_start("EV", NOW) == c.plan_start + timedelta(hours=12)
+
+
+def test_v2140_own_schedule_wins_and_is_saved(coordinator):
+    import asyncio
+    c = coordinator
+
+    async def _changed(**_k):
+        return None
+    c.async_settings_changed = _changed
+    res = asyncio.run(c.async_schedule_action("save", {"name": "Stue", "devices": ["HP", "EV"],
+                                                       "days": {d: [[18 * 60, 20 * 60]] for d in
+                                                                ("mon", "tue", "wed", "thu", "fri", "sat", "sun")}}))
+    sid = res["new_id"]
+    sch = next(s for s in res["schedules"] if s["id"] == sid)
+    assert sch["devices"] == ["HP"]                       # EV chargers do not use schedules
+    assert next(x for x in res["devices"] if x["entry_id"] == "HP")["source"] == "own"
+    spec = c._device_spec("HP", {})
+    start = c.occ_start
+    expect = [(start + timedelta(hours=t)).hour in (18, 19) for t in range(72)]
+    comfort = 21.5
+    assert [t >= comfort - 1e-6 for t in spec["target_temps_72h"]] == expect
+    assert c._collect_store_data()["settings"]["schedules"]["assignments"] == {"HP": sid}
+    asyncio.run(c.async_schedule_action("assign", {"device_id": "HP", "schedule_id": None}))
+    assert c.schedules.for_device("HP") is None
+    with pytest.raises(ValueError):
+        asyncio.run(c.async_schedule_action("delete", {"id": "missing"}))
+    assert "schedules" in json.loads(json.dumps(c.overview_payload(), default=str))

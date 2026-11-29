@@ -23,8 +23,8 @@ const PCP_OCC = {
   home_awake: ["Home & awake", "var(--success-color, #43a047)"], home_office: ["Home office", "#8b5cf6"],
   away_work: ["Away (work)", "var(--divider-color, #ccc)"], sleep: ["Sleeping", "#3b4a8a"], out_of_town: ["Out of town", "#888"],
 };
-const PCP_TYPE = { climate_heating: "Heating", climate_hotwater: "Hot water", ev_charger: "EV charger", switch: "Switch", appliance: "Appliance" };
-const PCP_TABS = [["ov", "Overview"], ["pr", "Price"], ["pl", "Plan"], ["di", "Distribution"], ["dv", "Devices"], ["po", "Priorities"], ["se", "Settings"]];
+const PCP_TYPE = { climate_heating: "Heating", climate_hotwater: "Hot water", ev_charger: "EV charger", switch: "Switch", appliance: "Appliance", simple_appliance: "Simple appliance" };
+const PCP_TABS = [["ov", "Overview"], ["pr", "Price"], ["pl", "Plan"], ["di", "Distribution"], ["dv", "Devices"], ["po", "Priorities"], ["sc", "Schedules"], ["se", "Settings"]];
 const PCP_CAT = { alarm: "Alarm", error: "Error", irregular: "Irregular", prewarning: "Early warning", decision: "Decision", info: "Info" };
 /* ---- help texts for the Settings page (key = entity key) ---- */
 const PCP_HELP = {
@@ -449,6 +449,7 @@ class PowerControllerPanel extends HTMLElement {
           </div>
         </section>
 
+        <section id="v-sc" hidden><div class="setg tzg" id="schb"></div></section>
         <section id="v-se" hidden>
           <div class="card mb"><div class="hd"><div><h2>Settings</h2><div class="hint">The values you change most often. Changes are saved and the plan is recalculated at once.
             Sensors, devices and zones are under Settings → Devices &amp; services.</div></div>
@@ -580,6 +581,7 @@ class PowerControllerPanel extends HTMLElement {
     this._applyLive();
     if (this._tab === "dv") this._renderCards(d);
     if (this._tab === "po") this._renderPrio();
+    if (this._tab === "sc") this._renderSchedules(d);
     if (this._tab === "se") this._renderSettings(d);
   }
 
@@ -1242,6 +1244,147 @@ class PowerControllerPanel extends HTMLElement {
     this._bindHelp(box);
   }
 
+  // ------------------------------------------------------------------ SCHEDULES (2.14.0)
+  /* Own schedules: a week grid of 30-minute cells (tap or drag to paint), assigned to devices.
+     A device's own schedule wins over a Home Assistant schedule helper and over occupancy. */
+  _renderSchedules(d) {
+    const box = this.shadowRoot.getElementById("schb");
+    if (!box) return;
+    const sp = d.schedules || { schedules: [], devices: [] };
+    const DAYS = [["mon", "Mon"], ["tue", "Tue"], ["wed", "Wed"], ["thu", "Thu"], ["fri", "Fri"], ["sat", "Sat"], ["sun", "Sun"]];
+    const N = 48;
+    const sig = JSON.stringify(sp) + (this._sch ? this._sch.id || "new" : "");
+    if (this._schDirty || sig === this._schSig) return;
+    this._schSig = sig;
+    const byId = Object.fromEntries(sp.schedules.map((s) => [s.id, s]));
+    const devName = Object.fromEntries(sp.devices.map((x) => [x.entry_id, x.name]));
+    const toCells = (s) => Object.fromEntries(DAYS.map(([k]) => {
+      const cells = Array(N).fill(false);
+      ((s && s.days && s.days[k]) || []).forEach(([a, z]) => { for (let i = 0; i < N; i++) { const mid = i * 30 + 15; if (mid >= a && mid < z) cells[i] = true; } });
+      return [k, cells];
+    }));
+    const toBlocks = (cells) => Object.fromEntries(DAYS.map(([k]) => {
+      const out = []; let st = null;
+      cells[k].forEach((on, i) => { if (on && st === null) st = i; if (!on && st !== null) { out.push([st * 30, i * 30]); st = null; } });
+      if (st !== null) out.push([st * 30, N * 30]);
+      return [k, out];
+    }));
+    if (this._sch && this._sch.id && !byId[this._sch.id]) this._sch = null;
+    if (!this._sch && sp.schedules.length) {
+      const s0 = sp.schedules[0];
+      this._sch = { id: s0.id, name: s0.name, cells: toCells(s0), devices: new Set(s0.devices) };
+    }
+    const SRC = { own: "own schedule", ha_schedule: "Home Assistant schedule", occupancy: "occupancy (Power Controller times)" };
+    const list = `<div class="card"><div class="hd"><h2>Schedules</h2><button type="button" class="btn pri" id="schnew">New schedule</button></div>
+      <div class="hint" style="margin-bottom:8px">Heating: comfort temperature inside the blocks · hot water: nominal temperature · switch: the hours it may run. A device's own schedule wins over a Home Assistant schedule and over occupancy.</div>
+      ${sp.schedules.length ? `<div class="tvl">${sp.schedules.map((s) => `<button type="button" class="tvr" data-sid="${pE(s.id)}" aria-pressed="${this._sch && this._sch.id === s.id}">
+        <b>${pE(s.name)}</b><span class="hint">${pE(s.summary)}</span>
+        <span class="hint">${s.devices.length ? pE(s.devices.map((e) => devName[e] || e).join(", ")) : "not used by any device"}</span></button>`).join("")}</div>`
+        : `<div class="hint">No schedules yet. Devices follow occupancy (the Power Controller times) or a Home Assistant schedule chosen in their configuration.</div>`}
+      <div class="tpl" style="margin-top:12px">What each device follows now</div>
+      <div class="kv">${sp.devices.map((x) => `<span>${pE(x.name)}</span><b>${x.source === "own" ? pE(byId[x.schedule_id]?.name || "own schedule") : x.source === "ha_schedule" ? pE(x.ha_schedule) : SRC.occupancy}</b>`).join("") || "<span>No devices that use schedules.</span>"}</div></div>`;
+    let editor = `<div class="card"><div class="hint">Select a schedule or create a new one.</div></div>`;
+    if (this._sch) {
+      const S = this._sch;
+      const hours = [...Array(8).keys()].map((i) => `<span style="grid-column:${2 + i * 6} / span 6">${String(i * 3).padStart(2, "0")}</span>`).join("");
+      editor = `<div class="card tp${this._schDirty ? " dirty" : ""}" id="sched"><div class="hd"><label class="tpn"><span class="sr">Name</span><input type="text" id="schname" value="${pE(S.name)}" maxlength="40" placeholder="e.g. Living room weekdays" aria-label="Schedule name"></label></div>
+        <div class="hint" style="margin-bottom:6px">Tap or drag across the cells to switch 30-minute blocks on or off.</div>
+        <div class="scw"><div class="scg" id="scg" role="grid" aria-label="Week schedule">
+          <span></span>${hours}
+          ${DAYS.map(([k, l]) => `<span class="scd">${l}</span>${S.cells[k].map((on, i) => `<i data-d="${k}" data-i="${i}" class="${on ? "on" : ""}${i % 2 === 0 ? " hh" : ""}" title="${l} ${String(Math.floor(i / 2)).padStart(2, "0")}:${i % 2 ? "30" : "00"}"></i>`).join("")}`).join("")}
+        </div></div>
+        <div class="tzb"><button type="button" class="btn" data-c="wd">Copy Mon to Tue–Fri</button><button type="button" class="btn" data-c="all">Copy Mon to all days</button><button type="button" class="btn" data-c="clr">Clear</button></div>
+        <div class="tps hint" id="schsum" aria-live="polite"></div>
+        <div class="tpl">Used by</div>
+        <div class="chips2">${sp.devices.map((x) => `<button type="button" class="chip3" data-dev="${pE(x.entry_id)}" aria-pressed="${S.devices.has(x.entry_id)}" title="${x.source === "own" && x.schedule_id !== S.id ? `now: ${pE(byId[x.schedule_id]?.name || "")}` : ""}">${pE(x.name)}</button>`).join("") || `<span class="hint">No heating, hot-water or switch devices.</span>`}</div>
+        <div class="tzb"><button type="button" class="btn pri" id="schsave">Save</button><button type="button" class="btn" id="schundo">Undo changes</button>
+          ${S.id ? `<button type="button" class="btn" id="schdel">Delete</button>` : ""}<span class="tpm hint" role="status" id="schmsg"></span></div></div>`;
+    }
+    box.innerHTML = list + editor;
+    const msg = () => box.querySelector("#schmsg");
+    const summary = () => {
+      const el = box.querySelector("#schsum"); if (!el || !this._sch) return;
+      const parts = DAYS.map(([k, l]) => {
+        const b = toBlocks(this._sch.cells)[k];
+        return b.length ? `${l} ${b.map(([a, z]) => `${String(Math.floor(a / 60)).padStart(2, "0")}:${String(a % 60).padStart(2, "0")}–${String(Math.floor(z / 60)).padStart(2, "0")}:${String(z % 60).padStart(2, "0")}`).join(", ")}` : null;
+      }).filter(Boolean);
+      el.textContent = parts.length ? parts.join(" · ") : "No time blocks – the devices would never be at comfort temperature.";
+    };
+    const dirty = () => { this._schDirty = true; box.querySelector("#sched")?.classList.add("dirty"); const m = msg(); if (m) m.textContent = "Not saved"; summary(); };
+    const reset = () => { this._schDirty = false; this._schSig = null; };
+    box.querySelectorAll("[data-sid]").forEach((b) => b.addEventListener("click", () => {
+      const s = byId[b.dataset.sid];
+      this._sch = { id: s.id, name: s.name, cells: toCells(s), devices: new Set(s.devices) };
+      reset(); this._renderSchedules(this._data);
+    }));
+    box.querySelector("#schnew").addEventListener("click", () => {
+      this._sch = { id: null, name: "", cells: toCells(null), devices: new Set() };
+      reset(); this._renderSchedules(this._data); this._schDirty = true;
+      box.querySelector("#schname")?.focus();
+    });
+    if (!this._sch) return;
+    summary();
+    box.querySelector("#schname").addEventListener("input", (ev) => { this._sch.name = ev.target.value; dirty(); });
+    // paint: the first cell decides on/off for the whole stroke
+    const grid = box.querySelector("#scg");
+    let paint = null;
+    const setCell = (el) => {
+      if (!el || el.tagName !== "I" || !el.dataset.d) return;
+      const k = el.dataset.d, i = Number(el.dataset.i);
+      if (this._sch.cells[k][i] === paint) return;
+      this._sch.cells[k][i] = paint; el.classList.toggle("on", paint); dirty();
+    };
+    grid.addEventListener("pointerdown", (ev) => {
+      const el = ev.target; if (el.tagName !== "I") return;
+      ev.preventDefault();
+      paint = !this._sch.cells[el.dataset.d][Number(el.dataset.i)];
+      setCell(el);
+    });
+    grid.addEventListener("pointermove", (ev) => { if (paint === null) return; setCell(this.shadowRoot.elementFromPoint(ev.clientX, ev.clientY)); });
+    const end = () => { paint = null; };
+    grid.addEventListener("pointerup", end); grid.addEventListener("pointerleave", end); grid.addEventListener("pointercancel", end);
+    box.querySelectorAll("[data-c]").forEach((b) => b.addEventListener("click", () => {
+      const c = this._sch.cells, mon = c.mon.slice();
+      if (b.dataset.c === "clr") DAYS.forEach(([k]) => { c[k] = Array(N).fill(false); });
+      else DAYS.forEach(([k]) => { if (k !== "mon" && (b.dataset.c === "all" || !["sat", "sun"].includes(k))) c[k] = mon.slice(); });
+      grid.querySelectorAll("i[data-d]").forEach((el) => el.classList.toggle("on", c[el.dataset.d][Number(el.dataset.i)]));
+      dirty();
+    }));
+    box.querySelectorAll("[data-dev]").forEach((b) => b.addEventListener("click", () => {
+      const on = b.getAttribute("aria-pressed") !== "true";
+      b.setAttribute("aria-pressed", on);
+      if (on) this._sch.devices.add(b.dataset.dev); else this._sch.devices.delete(b.dataset.dev);
+      dirty();
+    }));
+    box.querySelector("#schundo").addEventListener("click", () => {
+      const s = this._sch.id ? byId[this._sch.id] : null;
+      this._sch = s ? { id: s.id, name: s.name, cells: toCells(s), devices: new Set(s.devices) } : null;
+      reset(); this._renderSchedules(this._data);
+    });
+    const call = async (payload, done) => {
+      const m = msg(); if (m) m.textContent = "Saving…";
+      try {
+        const res = await this._hass.callWS({ type: "power_controller/schedule", ...payload });
+        this._data.schedules = res;
+        if (payload.action === "save" && res.new_id) this._sch.id = res.new_id;
+        if (payload.action === "delete") this._sch = null;
+        reset(); this._say(done); this._renderSchedules(this._data);
+        setTimeout(() => this._fetch(), 1500);
+      } catch (err) { const m2 = msg(); if (m2) m2.textContent = `Not saved: ${err?.message || err}`; }
+    };
+    box.querySelector("#schsave").addEventListener("click", () => {
+      const name = (this._sch.name || "").trim();
+      if (!name) { msg().textContent = "Give the schedule a name."; return; }
+      call({ action: "save", ...(this._sch.id ? { schedule_id: this._sch.id } : {}), name, days: toBlocks(this._sch.cells), devices: [...this._sch.devices] },
+        `Schedule ${name} saved. Replanning.`);
+    });
+    box.querySelector("#schdel")?.addEventListener("click", (ev) => {
+      const b = ev.currentTarget;
+      if (b.dataset.sure !== "1") { b.dataset.sure = "1"; b.textContent = "Really delete?"; msg().textContent = "The devices go back to their Home Assistant schedule or occupancy."; return; }
+      call({ action: "delete", schedule_id: this._sch.id }, "Schedule deleted.");
+    });
+  }
+
   // ------------------------------------------------------------------ APPLIANCES
   _renderAppliances(d, box) {
     const list = d.appliances || [];
@@ -1826,6 +1969,13 @@ class PowerControllerPanel extends HTMLElement {
     .ladder div.on{background:var(--primary-color);color:var(--text-primary-color, #fff);font-weight:700}
     .ll{display:flex;gap:4px;font-size:10.5px;color:var(--secondary-text-color);margin-top:4px}.ll span{flex:1;text-align:center}
     .dcs{columns:340px auto;column-gap:14px}
+    .scw{overflow-x:auto;margin:4px 0 8px}
+    .scg{display:grid;grid-template-columns:34px repeat(48,minmax(6px,1fr));row-gap:2px;user-select:none;-webkit-user-select:none;touch-action:none;min-width:320px}
+    .scg span{font-size:11px;color:var(--secondary-text-color);line-height:18px}
+    .scg .scd{line-height:26px}
+    .scg i{display:block;height:26px;background:var(--pc-soft);cursor:pointer}
+    .scg i.hh{border-left:1px solid var(--divider-color)}
+    .scg i.on{background:var(--primary-color)}
     .dgr h3{font-size:15px;font-weight:650;margin:16px 0 8px;color:var(--secondary-text-color)}
     .dgr:first-child h3{margin-top:4px}
     .dcs>*{break-inside:avoid;display:block;margin:0 0 14px}

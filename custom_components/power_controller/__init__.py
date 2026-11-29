@@ -180,6 +180,38 @@ def _register_websocket(hass: HomeAssistant) -> None:
         connection.send_result(msg["id"], result)
 
     websocket_api.async_register_command(hass, ws_tariff)
+
+    @websocket_api.require_admin
+    @websocket_api.websocket_command({
+        vol.Required("type"): "power_controller/schedule",
+        vol.Required("action"): vol.In(["save", "delete", "assign"]),
+        vol.Optional("name"): str,
+        vol.Optional("days"): {vol.In(["mon", "tue", "wed", "thu", "fri", "sat", "sun"]): [[vol.Coerce(int)]]},
+        vol.Optional("devices"): [str],
+        vol.Optional("device_id"): str,
+        vol.Optional("schedule_id"): vol.Any(None, str),
+    })
+    @websocket_api.async_response
+    async def ws_schedule(hass: HomeAssistant, connection, msg: dict) -> None:
+        """Own schedules from the panel's Schedules page (2.14.0)."""
+        coordinator = get_hub_coordinator(hass)
+        if coordinator is None:
+            connection.send_error(msg["id"], "not_loaded", "Power Controller hub is not loaded")
+            return
+        # the message's own "id" is the websocket message number: the schedule travels as schedule_id
+        data = {k: v for k, v in msg.items() if k not in ("type", "action", "id", "schedule_id")}
+        if msg["action"] == "assign":
+            data["schedule_id"] = msg.get("schedule_id")
+        else:
+            data["id"] = msg.get("schedule_id")
+        try:
+            result = await coordinator.async_schedule_action(msg["action"], data)
+        except ValueError as err:
+            connection.send_error(msg["id"], "invalid", str(err))
+            return
+        connection.send_result(msg["id"], result)
+
+    websocket_api.async_register_command(hass, ws_schedule)
     hass.data[f"{DOMAIN}_ws"] = True
 
 

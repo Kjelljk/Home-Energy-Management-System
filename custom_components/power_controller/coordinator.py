@@ -176,6 +176,7 @@ from .appliance_model import (
 )
 from .shadow import ShadowEvaluator
 from .status_text import build_status
+from .schedules import ERRORS as SCHEDULE_ERRORS, ScheduleStore
 from .storage import PowerControllerStore
 from .thermodynamics import ThermalZoneModel, seed_thermal_parameters
 
@@ -231,6 +232,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # None until first set -> initialised from the schedule at start-up
         self.occupancy_selected: str | None = None
         self.room_state: dict[str, dict[str, str]] = {}
+        self.schedules = ScheduleStore()                  # own schedules (2.14.0)
         self._sa_started: dict[str, datetime] = {}       # simple appliance -> start of the run in progress   # bedroom -> {"state", "since"} (own sleep selector)
         # plan vs. actual per finished hour (7 days)
         self.plan_history: list[dict] = []
@@ -482,6 +484,50 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             raise ValueError(" ".join(PERIOD_EDIT_ERRORS.get(e, e) for e in errors))
         await self.async_settings_changed()
 
+    # ------------------------------------------------------------------ own schedules (2.14.0)
+    def schedules_payload(self) -> dict[str, Any]:
+        """Schedules with their devices, and every device that can use one (Schedules page)."""
+        devices = []
+        for eid, entry in self.device_entries.items():
+            d = self.device_cfg(eid)
+            if d.get(CONF_DEVICE_TYPE) not in SCHEDULE_TYPES:
+                continue
+            own = self.schedules.assignments.get(eid)
+            ha = d.get(CONF_SCHEDULE_ENTITY)
+            devices.append({"entry_id": eid, "name": entry.title, "device_type": d.get(CONF_DEVICE_TYPE),
+                            "schedule_id": own, "ha_schedule": ha,
+                            "source": "own" if own else "ha_schedule" if ha else "occupancy"})
+        return {"schedules": [{**s.to_dict(), "summary": s.summary(),
+                               "devices": [e for e, sid in self.schedules.assignments.items() if sid == s.id]}
+                              for s in self.schedules.schedules.values()],
+                "devices": devices}
+
+    async def async_schedule_action(self, action: str, data: dict[str, Any]) -> dict[str, Any]:
+        """save (create/update) | delete | assign – from the panel's Schedules page."""
+        new_id = None
+        if action == "save":
+            new_id, errors = self.schedules.save(data)
+            if not errors and "devices" in data:
+                sid = new_id
+                for eid in list(self.schedules.assignments):
+                    if self.schedules.assignments[eid] == sid and eid not in data["devices"]:
+                        self.schedules.assign(eid, None)
+                for eid in data["devices"] or []:
+                    if eid in self.device_entries and self.device_cfg(eid).get(CONF_DEVICE_TYPE) in SCHEDULE_TYPES:
+                        self.schedules.assign(eid, sid)
+        elif action == "delete":
+            errors = self.schedules.delete(str(data.get("id") or ""))
+        elif action == "assign":
+            eid = str(data.get("device_id") or "")
+            errors = ["unknown_device"] if eid not in self.device_entries else \
+                self.schedules.assign(eid, data.get("schedule_id") or None)
+        else:
+            raise ValueError(f"Unknown action {action!r}")
+        if errors:
+            raise ValueError(" ".join(SCHEDULE_ERRORS.get(e, e) for e in errors))
+        await self.async_settings_changed(reprice=False)
+        return {**self.schedules_payload(), "new_id": new_id}
+
     def _tariff_signature(self) -> tuple:
         """What the hub's tariff ENTITIES depend on: the active list, its periods and its steps."""
         v = self.price_engine.tariff_version(dt_util.now().date())
@@ -565,6 +611,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if "priority_profile" in settings:
             self.priority_profile = PriorityProfile(settings["priority_profile"])
         self.occupancy = OccupancyProfile.from_dict(settings.get("occupancy"))
+        self.schedules = ScheduleStore.from_dict(settings.get("schedules"))
         self.control = ControlSettings.from_dict(settings.get("control"))
 
     def _restore_runtime(self, rt: dict[str, Any]) -> None:
@@ -615,6 +662,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "grid_tariff": pe.grid_tariff.to_list(),
             "occupancy": self.occupancy.to_dict(),
             "control": self.control.to_dict(),
+            "schedules": self.schedules.to_dict(),
         }
         iso = lambda v: v.isoformat() if v else None  # noqa: E731
         d["runtime"] = {
@@ -1587,8 +1635,11 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         d = self.device_cfg(eid)
         dtype = DeviceType(d[CONF_DEVICE_TYPE])
         sched = d.get(CONF_SCHEDULE_ENTITY)
-        if sched and sched in masks:
-            mask = masks[sched]                      # explicit schedule helper wins
+        own = self.schedules.for_device(eid) if dtype in SCHEDULE_TYPES else None
+        if own is not None:
+            mask = own.mask(self.occ_start or dt_util.now(), PLANNING_HORIZON_HOURS)   # own schedule wins
+        elif sched and sched in masks:
+            mask = masks[sched]                      # then a Home Assistant schedule helper
         elif dtype in (DeviceType.CLIMATE_HEATING, DeviceType.CLIMATE_HOTWATER) and self.occ_hour_states:
             during = d.get(CONF_COMFORT_DURING) if dtype == DeviceType.CLIMATE_HEATING else None
             if dtype == DeviceType.CLIMATE_HOTWATER:
@@ -3058,6 +3109,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "hotwater_models": self.hotwater_models_payload(),
             "appliances": self.appliances_payload(),
             "tariff_editor": self.tariff_editor_payload(),
+            "schedules": self.schedules_payload(),
             "kpi": {
                 "grid_power_kw": round(self.grid_power_kw, 3),
                 "limit_now_kw": self.limit_now_kw,
@@ -3124,6 +3176,9 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 def async_track_interval(hass: HomeAssistant, action, interval: timedelta):
     """Small alias kept for readability in async_initialize."""
     return async_track_time_interval(hass, action, interval)
+
+
+SCHEDULE_TYPES = (DeviceType.CLIMATE_HEATING, DeviceType.CLIMATE_HOTWATER, DeviceType.SWITCH)
 
 
 def window_list(value: Any) -> list[str]:

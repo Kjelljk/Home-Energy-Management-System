@@ -248,3 +248,28 @@ def test_status_text_tells_what_the_household_notices():
                                   " – the target will not be reached in time.")
     alarm = build_status({"safe_mode": True, "hotwater": [{"name": "VVB", "safe_mode": True}]}, now)
     assert [x["level"] for x in alarm] == ["alarm", "alarm"]
+
+
+# ---------------------------------------------------------------- #17 own schedules
+def test_own_schedule_blocks_mask_and_summary():
+    from custom_components.power_controller.schedules import Schedule, ScheduleStore, normalize_blocks
+    assert normalize_blocks([[360, 480], [420, 540], [1320, 1440]]) == [[360, 540], [1320, 1440]]
+    assert normalize_blocks([[480, 360]]) is None and normalize_blocks([[0, 1500]]) is None
+    store = ScheduleStore()
+    wd = [[390, 480], [960, 1320]]                       # 06:30–08:00, 16:00–22:00
+    sid, err = store.save({"name": "Stue", "days": {k: wd for k in ("mon", "tue", "wed", "thu", "fri")}
+                           | {"sat": [[480, 1380]], "sun": [[480, 1380]]}})
+    assert err == [] and sid
+    s = store.schedules[sid]
+    assert s.summary() == "Mon–Fri 06:30–08:00, 16:00–22:00 · Sat–Sun 08:00–23:00"
+    mon = datetime(2026, 11, 30, 0, 0, tzinfo=timezone.utc)   # a Monday
+    m = s.mask(mon, 48)
+    assert m[6] and m[7] and not m[8] and m[16] and m[21] and not m[22]    # 06:30 -> the 06 hour is on
+    assert store.save({"name": "", "days": {}})[1] == ["empty_name"]
+    assert store.save({"id": "nope", "name": "x"})[1] == ["unknown_schedule"]
+    assert store.assign("HP", sid) == [] and store.for_device("HP") is s
+    again = ScheduleStore.from_dict(store.to_dict())
+    assert again.for_device("HP").summary() == s.summary()
+    assert store.delete(sid) == [] and store.for_device("HP") is None      # assignment removed too
+    late = Schedule(name="x", days={"mon": [[1410, 1440]], "tue": [[0, 30]]})
+    assert late.covers(datetime(2026, 11, 30, 23, 30, tzinfo=timezone.utc), 60)
