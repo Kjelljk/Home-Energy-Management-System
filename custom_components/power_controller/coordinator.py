@@ -1696,11 +1696,12 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             comfort = self._read_float(d.get(CONF_COMFORT_TEMP_ENTITY)) or 22.0
             eco = self._read_float(d.get(CONF_ECO_TEMP_ENTITY)) or 18.0
             sleep_72h = None
-            if self.room_type(eid) == ROOM_BEDROOM and self.occ_hour_states:
-                states = self.occ_hour_states
-                if self.mode != GridMode.AWAY:
-                    states = apply_room_state(states, self.bedroom_state(eid))
-                sleep_72h = [STATE_SLEEP in st for st in states]       # no cheap pre-heat while sleeping
+            if self.room_type(eid) == ROOM_BEDROOM and self.occ_hour_states and self.mode != GridMode.AWAY:
+                states = apply_room_state(self.occ_hour_states, self.bedroom_state(eid))
+                sleep_72h = [STATE_SLEEP in st for st in states]
+                # while the bedroom sleeps it is never heated above eco – not even for a comfort period
+                # that an own / HA schedule starts at the same time (owner: heat only once awake)
+                mask = [m and not (i < len(sleep_72h) and sleep_72h[i]) for i, m in enumerate(mask)]
             spec.update(
                 room_type=self.room_type(eid),
                 sleep_72h=sleep_72h,
@@ -2499,6 +2500,8 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             comfort = self._read_float(d.get(CONF_COMFORT_TEMP_ENTITY))
             if comfort is not None:
                 desired = max(desired, comfort)
+        if self.room_type(eid) == ROOM_BEDROOM and self.mode != GridMode.AWAY and self.room_state_now(eid) == STATE_SLEEP:
+            desired = min(desired, eco)   # a sleeping bedroom is not heated above eco (2.14.5)
         if setback:
             desired = min(desired, eco)   # capacity/phase protection still wins
         elif d.get(CONF_ENABLE_PI_GOVERNOR):

@@ -1052,3 +1052,17 @@ def test_v2145_bedroom_spec_carries_its_sleeping_hours(coordinator):
     assert c._device_spec("HP", {})["sleep_72h"][:3] == [True, True, False]   # selector covers the next 2 h
     c.device_entries["HP"].data["room_type"] = "living_room"
     assert c._device_spec("HP", {})["sleep_72h"] is None
+
+
+def test_v2145_own_schedule_comfort_does_not_count_while_the_bedroom_sleeps(coordinator):
+    from custom_components.power_controller.schedules import Schedule
+    c = coordinator
+    c.device_entries["HP"].data["room_type"] = "bedroom"
+    c.occ_hour_states = [{"sleep"}] * 3 + [{"home_awake"}] * 69
+    c.occupancy_selected = None
+    s = Schedule(name="all day", days={k: [[0, 1440]] for k in ("mon", "tue", "wed", "thu", "fri", "sat", "sun")})
+    c.schedules.schedules[s.id] = s
+    c.schedules.assign("HP", s.id)
+    spec = c._device_spec("HP", {})
+    eco, tg = spec["eco_temp"], spec["target_temps_72h"]
+    assert tg[:3] == [eco] * 3 and tg[3] > eco          # comfort only once the bedroom is awake
