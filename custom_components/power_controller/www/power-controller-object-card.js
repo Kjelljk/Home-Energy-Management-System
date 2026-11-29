@@ -252,8 +252,10 @@ class PowerControllerObjectCard extends HTMLElement {
     }
     if (t === "ev_charger") {
       const fin = a.deadline_enabled !== false && a.finish_by ? ` · ready <b>${pcHHMM(new Date(a.finish_by))}</b>` : " · no deadline (cheapest, as soon as sensible)";
+      const pf = a.planned_finish ? new Date(a.planned_finish) : null;
+      const done = pf ? ` · done ≈ <b>${pf.toDateString() === new Date().toDateString() ? "" : `${pf.toLocaleDateString(undefined, { weekday: "short" })} `}${pcHHMM(pf)}</b>${a.planned_target_reached === false ? " (target not reached)" : ""}` : "";
       if (!n) return `No charging planned${fin}`;
-      return `${n.running_now ? "Charging now until" : "Charging"} ${n.running_now ? `<b>${pcHHMM(new Date(n.end))}</b>` : span}${fin}`;
+      return `${n.running_now ? "Charging now until" : "Charging"} ${n.running_now ? `<b>${pcHHMM(new Date(n.end))}</b>` : span}${done}${fin}`;
     }
     let leg = "";
     if (t === "climate_hotwater" && Array.isArray(a.legionella_hours) && a.legionella_hours.length && a.plan_start) {

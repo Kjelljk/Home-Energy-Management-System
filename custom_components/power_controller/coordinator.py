@@ -1366,6 +1366,31 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return 0
         return max(0, int((now - self.plan_start).total_seconds() // (3600 / max(1, self.plan_spp))))
 
+    def planned_finish(self, eid: str, now: datetime | None = None) -> tuple[datetime | None, float]:
+        """(end of the last planned slot with energy, planned kWh from now) – e.g. when the EV
+        is done charging *according to the plan*, not extrapolated from the power right now."""
+        now = now or dt_util.now()
+        plan = self.plans_15m.get(eid) or []
+        if self.plan_start is None or not plan:
+            return None, 0.0
+        slot_s = 3600 / max(1, self.plan_spp)
+        i0 = self.slot_idx(now)
+        last = None
+        kwh = 0.0
+        for i in range(i0, len(plan)):
+            kw = float(plan[i] or 0.0)
+            if kw > 0.05:
+                last = i
+                kwh += kw * slot_s / 3600
+        if last is None:
+            return None, 0.0
+        return self.plan_start + timedelta(seconds=(last + 1) * slot_s), round(kwh, 2)
+
+    def _ev_finish_attrs(self, eid: str, now: datetime) -> dict[str, Any]:
+        fin, kwh = self.planned_finish(eid, now) if self.ev_plugged_in(self.device_cfg(eid)) else (None, 0.0)
+        return {"planned_finish": fin.isoformat() if fin else None, "planned_kwh": kwh,
+                "planned_target_reached": fin is not None and float(self.plan_result.unmet.get(eid) or 0.0) <= 0.5}
+
     def _device_spec(self, eid: str, masks: dict[str, list[bool]]) -> dict[str, Any]:
         d = self.device_cfg(eid)
         dtype = DeviceType(d[CONF_DEVICE_TYPE])
@@ -2485,6 +2510,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                      "car_current_limit_a": cfg_value(CONF_EV_CAR_LIMIT_ENTITY),
                      "max_current_a": self.ev_max_current_a(d),
                      "ev_warnings": list(self.ev_warnings.get(eid, {}).values()),
+                     **self._ev_finish_attrs(eid, now),
                      "commanded_current_a": self._last_ev_target_a.get(eid)}
         elif dtype == DeviceType.APPLIANCE:
             s_ = self.appliance_status(eid, now)

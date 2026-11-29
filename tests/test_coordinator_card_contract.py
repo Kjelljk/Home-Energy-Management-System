@@ -646,3 +646,14 @@ def test_v2140_commit_grace_for_regulated_heater(coordinator):
     assert c.command_interval_s("HP", t) == 1800.0
     c.mark_committed("HP")
     assert c.command_interval_s("HP", NOW + timedelta(minutes=31)) == 1800.0   # grace lasts 30 min
+
+
+def test_v2140_ev_finish_time_from_plan(coordinator):
+    c = coordinator
+    # fixture plan: EV charges 6 kW in hours 12..17 after plan_start (10:00) -> done at 04:00 tomorrow
+    fin, kwh = c.planned_finish("EV", NOW)
+    assert fin == c.plan_start + timedelta(hours=18) and kwh == 36.0
+    a = c.device_attributes("EV")
+    assert a["planned_finish"] == fin.isoformat() and a["planned_kwh"] == 36.0
+    c.plans_15m = {**c.plans_15m, "EV": [0.0] * 72}
+    assert c.planned_finish("EV", NOW) == (None, 0.0)
