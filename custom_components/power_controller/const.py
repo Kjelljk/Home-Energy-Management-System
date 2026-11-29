@@ -260,6 +260,7 @@ APPLIANCE_ROLE_CONF = {   # role -> config key (explicit choice overrides auto-d
     "operation_state": "appl_operation_state",
     "active_program": "appl_active_program",
     "selected_program": "appl_selected_program",
+    "temperature": "appl_temperature",
     "start_in": "appl_start_in",
     "finish_at": "appl_finish_at",
     "remaining": "appl_remaining",

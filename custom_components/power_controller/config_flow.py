@@ -412,7 +412,7 @@ def _device_schema(
     if device_type == DeviceType.APPLIANCE:
         roles = {}
         for role, key in APPLIANCE_ROLE_CONF.items():
-            domains = ["sensor", "select"] if role in ("active_program", "selected_program") else ["sensor"]
+            domains = ["sensor", "select"] if role in ("active_program", "selected_program", "temperature") else ["sensor"]
             roles[_opt(key, d)] = selector.EntitySelector(selector.EntitySelectorConfig(domain=domains))
         return vol.Schema(
             {

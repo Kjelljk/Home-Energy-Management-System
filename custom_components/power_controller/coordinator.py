@@ -171,7 +171,9 @@ from .occupancy import (
     room_effective_state,
 )
 from .hotwater_model import HotWaterModel
-from .appliance_model import ApplianceModel, classify as appl_classify, detect_roles, parse_duration_h, parse_timestamp
+from .appliance_model import (
+    ApplianceModel, classify as appl_classify, detect_roles, parse_duration_h, parse_timestamp, program_key,
+)
 from .shadow import ShadowEvaluator
 from .storage import PowerControllerStore
 from .thermodynamics import ThermalZoneModel, seed_thermal_parameters
@@ -2123,7 +2125,9 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         raw = op.state if op else None
         cls = appl_classify(raw, extra(CONF_APPL_RUNNING_STATES), extra(CONF_APPL_DELAYED_STATES))
         prog_st = st("active_program") or st("selected_program")
-        program = prog_st.state if prog_st else None
+        temp_st = st("temperature")
+        # 2.14.0: the register key includes the washing temperature (energy depends on it)
+        program = program_key(prog_st.state if prog_st else None, temp_st.state if temp_st else None)
         start_at = None
         s_in = st("start_in")
         if s_in is not None:

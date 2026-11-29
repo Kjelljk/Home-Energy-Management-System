@@ -189,3 +189,27 @@ def test_notifications_carry_icon_and_colour_by_category():
     assert data["data"]["notification_icon"] == "mdi:water-boiler-alert" and data["data"]["color"].startswith("#")
     assert event_style("step_pending")["category"] == "decision"
     assert event_style("unknown_kind", "error")["category"] == "error"
+
+
+# ---------------------------------------------------------------- #15 washing temperature
+def test_washer_program_register_per_temperature():
+    from custom_components.power_controller.appliance_model import (
+        ApplianceModel, detect_roles, pretty_temperature, program_key)
+    assert pretty_temperature("LaundryCare.Washer.EnumType.Temperature.GC40") == "40 °C"
+    assert pretty_temperature("60") == "60 °C" and pretty_temperature("Cold") == "Cold"
+    assert pretty_temperature("unavailable") is None
+    cotton = "LaundryCare.Washer.Program.Cotton"
+    k40, k60 = program_key(cotton, "LaundryCare.Washer.EnumType.Temperature.GC40"), program_key(cotton, "GC60")
+    assert k40 != k60 and program_key(cotton, None) == cotton
+    m = ApplianceModel(device_id="wm", default_kwh=1.0, default_duration_h=2.0)
+    assert m.label(k40) == "Cotton 40 °C"
+    m.set_manual(cotton, 0.9, 2.5)                     # learned before 2.14.0 without temperature
+    assert m.stats(k60).kwh == pytest.approx(0.9)      # falls back to the program as a whole
+    m.set_manual(k60, 1.6, 2.8)
+    assert m.stats(k60).kwh == pytest.approx(1.6) and m.stats(k40).kwh == pytest.approx(0.9)
+    m.set_name(cotton, "Bomull")
+    assert m.label(k40) == "Bomull 40 °C"
+    roles = detect_roles([("select.washer_laundrycare_washer_option_temperature", "Temperature"),
+                          ("sensor.washer_operation_state", "Operation state"),
+                          ("select.washer_active_program", "Active program")])
+    assert roles["temperature"] == "select.washer_laundrycare_washer_option_temperature"
