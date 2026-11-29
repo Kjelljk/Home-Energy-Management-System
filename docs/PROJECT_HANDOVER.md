@@ -17,7 +17,7 @@ without the earlier conversation. Read this first, then `README.md` (features) a
 - Home energy management (HEMS) as a HA custom integration (`power_controller`), HACS repo.
 - Owner: household in Bergen, Norway. **230 V IT grid** (single-phase loads sit between two phases).
   Grid operator BKK. Currently on **Norgespris**, but must work on spot (with/without strømstøtte).
-- Controls EV charger (OCPP), water heater, panel heaters/heat pumps (climate), generic switches.
+- Controls EV charger (OCPP, via the lbbrhzn/ocpp integration: `ocpp.set_charge_rate` – `limit_amps` = ChargePointMaxProfile on connector 0, `custom_profile` = any profile on the connector; Charge Control switch = RemoteStart/Stop, on while the connector is Charging/Suspended), water heater, panel heaters/heat pumps (climate), generic switches.
 - Objective: minimise electricity + grid tariff (energy charge + capacity charge) with comfort,
   within the capacity step and main fuse / phase currents.
 - Project language: **English only** (code, UI, docs).
