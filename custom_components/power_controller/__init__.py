@@ -146,6 +146,40 @@ def _register_websocket(hass: HomeAssistant) -> None:
         connection.send_result(msg["id"], coordinator.tariff_editor_payload())
 
     websocket_api.async_register_command(hass, ws_tariff_period)
+
+    @websocket_api.require_admin
+    @websocket_api.websocket_command({
+        vol.Required("type"): "power_controller/tariff",
+        vol.Required("action"): vol.In(["edit_version", "add_version", "delete_version",
+                                        "add_period", "delete_period", "move_period"]),
+        vol.Optional("version_id"): str,
+        vol.Optional("period_id"): str,
+        vol.Optional("delta"): vol.Coerce(int),
+        vol.Optional("name"): str,
+        vol.Optional("valid_from"): str,
+        vol.Optional("default_price"): vol.Coerce(float),
+        vol.Optional("energy_fee"): vol.Coerce(float),
+        vol.Optional("prices_include_vat"): bool,
+        vol.Optional("holidays_as"): vol.In(["sun", "none"]),
+        vol.Optional("capacity_steps"): [{vol.Required("upper_kw"): vol.Coerce(float),
+                                          vol.Required("monthly_nok"): vol.Coerce(float)}],
+    })
+    @websocket_api.async_response
+    async def ws_tariff(hass: HomeAssistant, connection, msg: dict) -> None:
+        """Price lists (profiles) and their periods from the panel's Settings page (2.14)."""
+        coordinator = get_hub_coordinator(hass)
+        if coordinator is None:
+            connection.send_error(msg["id"], "not_loaded", "Power Controller hub is not loaded")
+            return
+        data = {k: v for k, v in msg.items() if k not in ("type", "id", "action")}
+        try:
+            result = await coordinator.async_tariff_action(msg["action"], data)
+        except ValueError as err:
+            connection.send_error(msg["id"], "invalid", str(err))
+            return
+        connection.send_result(msg["id"], result)
+
+    websocket_api.async_register_command(hass, ws_tariff)
     hass.data[f"{DOMAIN}_ws"] = True
 
 

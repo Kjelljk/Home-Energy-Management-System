@@ -703,3 +703,32 @@ def test_v2140_bedroom_state_and_room_type(coordinator):
     c._last_switch_ts.clear()
     asyncio.run(c._actuate_climate_heating(NOW, "HP", c.device_cfg("HP"), "climate.heat_pump", False))
     assert sent[-1] == 21.5                                         # house awake -> comfort floor
+
+
+def test_v2140_tariff_actions_reload_only_when_entities_change(coordinator):
+    import asyncio
+    c = coordinator
+    reloads, changed = [], []
+
+    async def _apply(sched):
+        reloads.append(1)
+
+    async def _changed(**_k):
+        changed.append(1)
+    c.async_apply_grid_tariff = _apply
+    c.async_settings_changed = _changed
+    te = c.tariff_editor_payload()
+    active = te["active_id"]
+    assert te["versions"][0]["status"] == "in_use" and "capacity_steps" in te["versions"][0]
+    res = asyncio.run(c.async_tariff_action("add_version", {"version_id": active, "name": "Next year",
+                                                            "valid_from": "2027-01-01"}))
+    new_id = res["new_id"]
+    assert any(v["id"] == new_id and v["status"] == "upcoming" for v in res["versions"])
+    assert reloads == [] and changed == [1]             # an upcoming list changes no entity today
+    asyncio.run(c.async_tariff_action("add_period", {"version_id": new_id}))
+    assert reloads == []
+    asyncio.run(c.async_tariff_action("add_period", {"version_id": active}))
+    assert reloads == [1]                               # new period in the list in use -> new entity
+    with pytest.raises(ValueError, match="in use"):
+        asyncio.run(c.async_tariff_action("delete_version", {"version_id": active}))
+    assert all(g["title"] != "Grid tariff (active price list)" for g in c._settings_entities())

@@ -450,10 +450,10 @@ class PowerControllerPanel extends HTMLElement {
 
         <section id="v-se" hidden>
           <div class="card mb"><div class="hd"><div><h2>Settings</h2><div class="hint">The values you change most often. Changes are saved and the plan is recalculated at once.
-            Sensors, devices, zones, capacity steps, new price lists and adding or removing tariff periods are under Settings → Devices &amp; services.</div></div>
+            Sensors, devices and zones are under Settings → Devices &amp; services.</div></div>
             <a class="btn" href="/config/integrations/integration/power_controller">Open integration settings</a></div></div>
           <div class="setg" id="setg"></div>
-          <div class="hd" style="margin:18px 0 10px"><div><h2>Grid tariff periods</h2><div class="hint">The hours, days and months each grid-tariff price applies to. Periods are checked from the top – the first match decides the price; all other hours use the default price. Press Save on a period to store it; the plan is recalculated at once.</div></div><span id="tfsel"></span></div>
+          <div class="hd" style="margin:18px 0 10px"><div><h2>Grid tariff</h2><div class="hint">Price lists from your grid operator, each valid from a date: the price for other hours, the energy fee, the capacity steps and the periods (hours, days and months) with their own price. Enter next year's list in advance – it takes over on its date. Saving recalculates the plan at once.</div></div><span id="tfsel"></span></div>
           <div class="setg tzg" id="tfe"></div>
           <div class="hd" style="margin:18px 0 10px"><div><h2>Thermal models</h2><div class="hint">What Power Controller has learned about each zone (room). The planner uses this to pre-heat at the right time. Values improve over days to weeks.</div></div></div>
           <div class="setg tzg" id="thz"></div>
@@ -1057,7 +1057,10 @@ class PowerControllerPanel extends HTMLElement {
     }));
   }
 
-  // ------------------------------------------------------------------ GRID TARIFF PERIODS (2.13.1)
+  // ------------------------------------------------------------------ GRID TARIFF (2.14: price lists + periods)
+  /* Price lists (profiles) with a valid-from date, their settings and capacity steps, and ALL
+     their periods (add / delete / reorder / edit). A new list is a copy of the selected one, so
+     next year's prices can be entered in advance; it takes over on its date by itself. */
   _renderTariffEditor(d, box) {
     const te = d.tariff_editor;
     if (!te || !(te.versions || []).length) { box.innerHTML = `<div class="card"><div class="hint">No grid tariff loaded.</div></div>`; return; }
@@ -1068,18 +1071,56 @@ class PowerControllerPanel extends HTMLElement {
     this._tsig = sig;
     const v = te.versions.find((x) => x.id === this._tvid);
     const sel = this.shadowRoot.getElementById("tfsel");
-    sel.innerHTML = te.versions.length > 1 ? `<label class="sf" style="border:0;padding:0"><span>Price list</span><span class="sc2"><select id="tfv">${te.versions.map((x) =>
-      `<option value="${pE(x.id)}" ${x.id === this._tvid ? "selected" : ""}>${pE(x.name)} · from ${pE(x.valid_from)}${x.id === te.active_id ? " (in use)" : ""}</option>`).join("")}</select></span></label>` : "";
-    sel.querySelector("#tfv")?.addEventListener("change", (ev) => { this._tvid = ev.target.value; this._tdirty.clear(); this._tsig = null; this._renderTariffEditor(this._data, box); });
+    if (sel) sel.innerHTML = "";
     const DAYS = [["mon", "Mon"], ["tue", "Tue"], ["wed", "Wed"], ["thu", "Thu"], ["fri", "Fri"], ["sat", "Sat"], ["sun", "Sun"]];
     const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    const ST = { in_use: ["In use", "ok"], upcoming: ["Upcoming", "info"], past: ["Past", "mut"] };
     const hh = (h) => `${String(h).padStart(2, "0")}:00`;
     const vat = v.prices_include_vat ? "incl. VAT" : "excl. VAT";
-    if (!v.periods.length) {
-      box.innerHTML = `<div class="card"><div class="hint">${pE(v.name)} has no periods – every hour uses the default price ${pF(v.default_price, 4)} NOK/kWh (${vat}). Add periods under Configure → Grid tariff.</div></div>`;
-      return;
-    }
-    box.innerHTML = v.periods.map((p, i) => `<div class="card tp" data-pid="${pE(p.id)}">
+    const rerender = () => { this._tdirty.clear(); this._tsig = null; this._renderTariffEditor(this._data, box); };
+    const act = async (action, extra, msg, done) => {
+      if (msg) msg.textContent = "Saving…";
+      try {
+        const res = await this._hass.callWS({ type: "power_controller/tariff", action, version_id: this._tvid, ...extra });
+        this._data.tariff_editor = res;
+        if (action === "add_version" && res.new_id) this._tvid = res.new_id;
+        if (action === "delete_version") this._tvid = res.active_id;
+        if (done) this._say(done);
+        rerender();
+        setTimeout(() => this._fetch(), 1500);
+      } catch (err) { if (msg) msg.textContent = `Not saved: ${err?.message || err}`; }
+    };
+
+    // --- 1. price lists
+    const lists = `<div class="card"><div class="hd"><h2>Price lists</h2></div>
+      <div class="hint" style="margin-bottom:8px">Each price list applies from its date until the next one starts. Select a list to edit it.</div>
+      <div class="tvl" role="list">${te.versions.map((x) => `<button type="button" class="tvr" role="listitem" data-vid="${pE(x.id)}" aria-pressed="${x.id === this._tvid}">
+        <b>${pE(x.name)}</b><span class="hint">from ${pE(x.valid_from)}${x.valid_to ? ` to ${pE(x.valid_to)}` : ""}</span>
+        <span class="chip c-${ST[x.status]?.[1] || "mut"}">${ST[x.status]?.[0] || pE(x.status)}</span></button>`).join("")}</div>
+      <details class="tzm"><summary>New price list</summary>
+        <div class="hint" style="margin:6px 0">A copy of <b>${pE(v.name)}</b> (prices, periods and capacity steps) that starts on the date you choose – e.g. the grid operator's new prices from 1 January.</div>
+        <label class="sf"><span>Name</span><span class="sc2"><input type="text" id="tnn" maxlength="40" placeholder="e.g. Grid tariff 2027"></span></label>
+        <label class="sf"><span>Valid from</span><span class="sc2"><input type="date" id="tnd"></span></label>
+        <div class="tzb"><button type="button" class="btn pri" id="tnc">Create</button><span class="hint" role="status" id="tnm"></span></div></details>
+      ${te.versions.length > 1 && v.status !== "in_use" ? `<div class="tzb"><button type="button" class="btn" id="tvdel">Delete ${pE(v.name)}</button><span class="hint" role="status" id="tvdm"></span></div>` : ""}</div>`;
+
+    // --- 2. settings of the selected list
+    const steps = (v.capacity_steps || []).map((s_) => `<div class="tsr"><label><span class="sr">Up to kW</span><input type="number" data-s="upper" min="0" step="0.5" value="${pE(s_.upper_kw)}" inputmode="decimal" aria-label="Upper limit kW (0 = and above)"></label>
+        <label><span class="sr">NOK per month</span><input type="number" data-s="nok" min="0" step="1" value="${pE(s_.monthly_nok)}" inputmode="decimal" aria-label="NOK per month"></label>
+        <button type="button" class="lnk" data-s="del" aria-label="Remove step">Remove</button></div>`).join("");
+    const settings = `<div class="card tp" data-pid="__ver"><div class="hd"><label class="tpn"><span class="sr">Name</span><input type="text" data-v="name" value="${pE(v.name)}" maxlength="40" aria-label="Price list name"></label>
+        <span class="chip c-${ST[v.status]?.[1] || "mut"}">${ST[v.status]?.[0] || ""}</span></div>
+      <label class="sf"><span>Valid from${this._help("The first day this price list applies. It applies until the day before the next list starts.")}</span><span class="sc2"><input type="date" data-v="valid_from" value="${pE(v.valid_from)}"></span></label>
+      <label class="sf"><span>Price other hours${this._help(`Grid energy charge (energiledd) for all hours no period covers, entered ${vat}.`)}</span><span class="sc2"><input type="number" data-v="default_price" min="0" max="10" step="0.0001" value="${pE(v.default_price)}" inputmode="decimal"><span class="u">NOK/kWh</span></span></label>
+      <label class="sf"><span>Energy fee${this._help("Forbruksavgift + Enova per kWh, entered like the prices of this list.")}</span><span class="sc2"><input type="number" data-v="energy_fee" min="0" max="10" step="0.0001" value="${pE(v.energy_fee)}" inputmode="decimal"><span class="u">NOK/kWh</span></span></label>
+      <label class="sf"><span>Prices include VAT</span><span class="sc2"><input type="checkbox" data-v="prices_include_vat" ${v.prices_include_vat ? "checked" : ""}></span></label>
+      <label class="sf"><span>Public holidays priced as Sunday</span><span class="sc2"><input type="checkbox" data-v="holidays_as" ${v.holidays_as === "sun" ? "checked" : ""}></span></label>
+      <div class="tpl">Capacity steps <span class="hint">(upper limit in kW, 0 = and above · NOK per month)</span></div>
+      <div class="tst">${steps}</div><button type="button" class="lnk" data-s="add">Add step</button>
+      <div class="tzb"><button type="button" class="btn pri" data-a="vsave">Save price list</button><button type="button" class="btn" data-a="reset">Undo changes</button><span class="tpm hint" role="status"></span></div></div>`;
+
+    // --- 3. periods
+    const periods = v.periods.map((p, i) => `<div class="card tp" data-pid="${pE(p.id)}">
       <div class="hd"><label class="tpn"><span class="sr">Name</span><input type="text" data-f="name" value="${pE(p.name)}" maxlength="40" aria-label="Period name"></label>
         <span class="chip c-mut">#${i + 1}${i === 0 ? " · checked first" : ""}</span></div>
       <div class="tpg">
@@ -1095,8 +1136,59 @@ class PowerControllerPanel extends HTMLElement {
       <div class="tpl">Months <span class="hint">(none selected = all year)</span></div>
       <div class="chips2" role="group" aria-label="Months">${MON.map((l, j) => `<button type="button" class="chip3" data-mon="${j + 1}" aria-pressed="${p.months.includes(j + 1)}">${l}</button>`).join("")}</div>
       <div class="tps hint" aria-live="polite"></div>
-      <div class="tzb"><button type="button" class="btn pri" data-a="save">Save</button><button type="button" class="btn" data-a="reset">Undo changes</button><span class="tpm hint" role="status"></span></div>
+      <div class="tzb"><button type="button" class="btn pri" data-a="save">Save</button><button type="button" class="btn" data-a="reset">Undo changes</button>
+        <button type="button" class="btn" data-a="up" ${i === 0 ? "disabled" : ""} aria-label="Move up">↑</button><button type="button" class="btn" data-a="down" ${i === v.periods.length - 1 ? "disabled" : ""} aria-label="Move down">↓</button>
+        <button type="button" class="btn" data-a="del">Delete</button><span class="tpm hint" role="status"></span></div>
     </div>`).join("");
+    const addCard = `<div class="card"><div class="hint" style="margin-bottom:8px">${v.periods.length ? "Periods are checked from the top – the first match decides the price; all other hours use the price for other hours." : `${pE(v.name)} has no periods – every hour uses the price for other hours.`}</div>
+      <div class="tzb"><button type="button" class="btn pri" id="tpadd">Add period</button><span class="hint" role="status" id="tpam"></span></div></div>`;
+    box.innerHTML = lists + settings + periods + addCard;
+
+    // --- bindings: price lists
+    box.querySelectorAll(".tvr").forEach((b) => b.addEventListener("click", () => { this._tvid = b.dataset.vid; rerender(); }));
+    box.querySelector("#tnc")?.addEventListener("click", () => {
+      const name = box.querySelector("#tnn").value.trim(), from = box.querySelector("#tnd").value, m = box.querySelector("#tnm");
+      if (!name || !from) { m.textContent = "Give the new list a name and a date."; return; }
+      act("add_version", { name, valid_from: from }, m, `Price list ${name} created from ${from}.`);
+    });
+    box.querySelector("#tvdel")?.addEventListener("click", (ev) => {
+      const b = ev.currentTarget, m = box.querySelector("#tvdm");
+      if (b.dataset.sure !== "1") { b.dataset.sure = "1"; b.textContent = `Really delete ${v.name}?`; m.textContent = "Press again to delete."; return; }
+      act("delete_version", {}, m, `Price list ${v.name} deleted.`);
+    });
+    box.querySelector("#tpadd")?.addEventListener("click", () => act("add_period", {}, box.querySelector("#tpam"), "Period added."));
+
+    // --- bindings: list settings
+    const vc = box.querySelector('[data-pid="__ver"]'), vmsg = vc.querySelector(".tpm");
+    const vdirty = () => { this._tdirty.add("__ver"); vc.classList.add("dirty"); vmsg.textContent = "Not saved"; };
+    vc.querySelectorAll("input").forEach((el) => el.addEventListener("input", vdirty));
+    const bindStepRow = (row) => row.querySelector('[data-s="del"]').addEventListener("click", () => { row.remove(); vdirty(); });
+    vc.querySelectorAll(".tsr").forEach(bindStepRow);
+    vc.querySelector('[data-s="add"]').addEventListener("click", () => {
+      const row = document.createElement("div");
+      row.className = "tsr";
+      row.innerHTML = `<label><span class="sr">Up to kW</span><input type="number" data-s="upper" min="0" step="0.5" value="0" inputmode="decimal" aria-label="Upper limit kW (0 = and above)"></label>
+        <label><span class="sr">NOK per month</span><input type="number" data-s="nok" min="0" step="1" value="0" inputmode="decimal" aria-label="NOK per month"></label>
+        <button type="button" class="lnk" data-s="del" aria-label="Remove step">Remove</button>`;
+      vc.querySelector(".tst").appendChild(row);
+      row.querySelectorAll("input").forEach((el) => el.addEventListener("input", vdirty));
+      bindStepRow(row);
+      vdirty();
+    });
+    vc.querySelector("[data-a=reset]").addEventListener("click", rerender);
+    vc.querySelector("[data-a=vsave]").addEventListener("click", () => {
+      const val = (k) => vc.querySelector(`[data-v="${k}"]`);
+      const steps_ = [...vc.querySelectorAll(".tsr")].map((r) => ({ upper_kw: Number(r.querySelector('[data-s="upper"]').value), monthly_nok: Number(r.querySelector('[data-s="nok"]').value) }));
+      const name = val("name").value.trim();
+      if (!name) { vmsg.textContent = "The price list needs a name."; return; }
+      if (!val("valid_from").value) { vmsg.textContent = "Choose the date it is valid from."; return; }
+      if (!steps_.length || steps_.some((x) => !(x.upper_kw >= 0) || !(x.monthly_nok >= 0))) { vmsg.textContent = "Check the capacity steps (numbers ≥ 0)."; return; }
+      act("edit_version", { name, valid_from: val("valid_from").value, default_price: Number(val("default_price").value),
+        energy_fee: Number(val("energy_fee").value), prices_include_vat: val("prices_include_vat").checked,
+        holidays_as: val("holidays_as").checked ? "sun" : "none", capacity_steps: steps_ }, vmsg, `Price list ${name} saved. Replanning.`);
+    });
+
+    // --- bindings: periods
     const describe = (card) => {
       const days = [...card.querySelectorAll("[data-day][aria-pressed=true]")].map((b) => b.dataset.day);
       const mons = [...card.querySelectorAll("[data-mon][aria-pressed=true]")].map((b) => Number(b.dataset.mon));
@@ -1108,7 +1200,7 @@ class PowerControllerPanel extends HTMLElement {
       card.querySelector(".tps").textContent = `Applies ${dtxt}, ${span}, ${mtxt}.`;
       return { days, mons, a, b };
     };
-    box.querySelectorAll(".tp").forEach((card) => {
+    box.querySelectorAll('.tp:not([data-pid="__ver"])').forEach((card) => {
       const pid = card.dataset.pid, msg = card.querySelector(".tpm");
       const dirty = () => { this._tdirty.add(pid); card.classList.add("dirty"); msg.textContent = "Not saved"; describe(card); };
       describe(card);
@@ -1118,7 +1210,14 @@ class PowerControllerPanel extends HTMLElement {
         card.querySelectorAll("[data-day]").forEach((x) => x.setAttribute("aria-pressed", b.dataset.q === "all" || !["sat", "sun"].includes(x.dataset.day)));
         dirty(); }));
       card.querySelectorAll("input,select").forEach((el) => el.addEventListener("input", dirty));
-      card.querySelector("[data-a=reset]").addEventListener("click", () => { this._tdirty.clear(); this._tsig = null; this._renderTariffEditor(this._data, box); });
+      card.querySelector("[data-a=reset]").addEventListener("click", rerender);
+      card.querySelector("[data-a=up]").addEventListener("click", () => act("move_period", { period_id: pid, delta: -1 }, msg));
+      card.querySelector("[data-a=down]").addEventListener("click", () => act("move_period", { period_id: pid, delta: 1 }, msg));
+      card.querySelector("[data-a=del]").addEventListener("click", (ev) => {
+        const b = ev.currentTarget;
+        if (b.dataset.sure !== "1") { b.dataset.sure = "1"; b.textContent = "Really delete?"; return; }
+        act("delete_period", { period_id: pid }, msg, "Period deleted.");
+      });
       card.querySelector("[data-a=save]").addEventListener("click", async () => {
         const { days, mons, a, b } = describe(card);
         const name = card.querySelector("[data-f=name]").value.trim(), price = Number(card.querySelector("[data-f=price]").value);
@@ -1133,7 +1232,7 @@ class PowerControllerPanel extends HTMLElement {
           this._tdirty.delete(pid);
           card.classList.remove("dirty");
           this._say(`Grid tariff period ${name} saved. Replanning.`);
-          if (!this._tdirty.size) { this._tsig = null; this._renderTariffEditor(this._data, box); }
+          if (!this._tdirty.size) rerender();
           else msg.textContent = "Saved";
           setTimeout(() => this._fetch(), 1200);
         } catch (err) { msg.textContent = `Not saved: ${err?.message || err}`; }
@@ -1786,6 +1885,14 @@ class PowerControllerPanel extends HTMLElement {
     .aptab .pname{font:inherit;font-size:12.5px;color:var(--primary-text-color);background:var(--card-background-color);border:1px solid var(--divider-color);border-radius:7px;padding:3px 6px;width:100%;max-width:190px}
     .aptab .pcode{display:block;font-size:10.5px;color:var(--secondary-text-color);font-family:ui-monospace,Consolas,monospace;overflow-wrap:anywhere;margin-top:2px}
     .tp.dirty{border-color:var(--warning-color)}
+    .tvl{display:flex;flex-direction:column;gap:6px;margin-bottom:8px}
+    .tvr{font:inherit;display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;text-align:left;padding:8px 10px;border-radius:10px;cursor:pointer;
+      border:1px solid var(--divider-color);background:transparent;color:var(--primary-text-color);min-height:44px}
+    .tvr[aria-pressed=true]{border-color:var(--primary-color);background:color-mix(in srgb, var(--primary-color) 10%, transparent)}
+    .tvr .chip{margin-left:auto}
+    .tst{display:flex;flex-direction:column;gap:6px;margin:4px 0}
+    .tsr{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+    .tsr input{font:inherit;width:7em;padding:4px 6px;border-radius:8px;border:1px solid var(--divider-color);background:transparent;color:var(--primary-text-color)}
     .tpn input{font:inherit;font-size:14.5px;font-weight:650;color:var(--primary-text-color);background:transparent;border:1px solid transparent;border-radius:8px;padding:3px 6px;max-width:220px}
     .tpn input:hover,.tpn input:focus{border-color:var(--divider-color)}
     .tpg{display:flex;flex-direction:column}

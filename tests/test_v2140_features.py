@@ -119,3 +119,51 @@ def test_living_room_start_margin_while_model_learns(base_timestamp):
     assert late[3] >= 21.0 - 0.05            # comfort reached when the period starts (end of hour 3)
     assert late[2] < 21.0 - 0.3              # ... but not earlier
     assert early[2] >= 21.0 - 0.05           # 60 min margin: warm one hour before
+
+
+# ---------------------------------------------------------------- #8 price lists with valid-from dates
+from datetime import date  # noqa: E402
+
+from custom_components.power_controller.grid_tariff import (  # noqa: E402
+    GridTariffSchedule, add_period, add_version, delete_period, delete_version, edit_version, move_period,
+    preset, version_status, version_valid_to)
+
+
+def test_price_list_for_next_year_entered_in_advance():
+    sched = GridTariffSchedule([preset("day_night", "2026-01-01")])
+    cur = sched.versions[0]
+    today = date(2026, 11, 29)
+    new_id, err = add_version(sched, cur.id, "Grid tariff 2027", "2027-01-01")
+    assert err == [] and new_id
+    new = sched.get(new_id)
+    assert [p.name for p in new.periods] == [p.name for p in cur.periods]
+    assert {p.id for p in new.periods}.isdisjoint({p.id for p in cur.periods})   # own entities later
+    assert version_status(sched, cur, today) == "in_use" and version_status(sched, new, today) == "upcoming"
+    assert version_valid_to(sched, cur) == "2026-12-31" and version_valid_to(sched, new) is None
+    assert sched.version_for(date(2027, 1, 1)).id == new_id                       # takes over by itself
+    assert add_version(sched, cur.id, "x", "2027-01-01")[1] == ["duplicate_date"]
+    assert edit_version(sched, new_id, {"default_price": 0.31, "capacity_steps": [
+        {"upper_kw": 5, "monthly_nok": 300}, {"upper_kw": 0, "monthly_nok": 900}, {"upper_kw": 2, "monthly_nok": 150}]}) == []
+    assert new.default_price == 0.31 and new.step_uppers() == [2.0, 5.0]
+    assert [s.upper_kw for s in new.capacity_steps] == [2.0, 5.0, 0.0]          # "and above" last
+    assert edit_version(sched, new_id, {"capacity_steps": [{"upper_kw": 5, "monthly_nok": 1}, {"upper_kw": 5, "monthly_nok": 2}]}) == ["duplicate_steps"]
+    assert edit_version(sched, new_id, {"valid_from": "2026-01-01"}) == ["duplicate_date"]
+    assert edit_version(sched, new_id, {"valid_from": "1.1.2027"}) == ["invalid_date"]
+    assert new.default_price == 0.31                                             # nothing changed on error
+    # the list in use and the only list cannot be deleted
+    assert delete_version(sched, cur.id, today) == ["in_use"]
+    assert delete_version(sched, new_id, today) == [] and len(sched.versions) == 1
+    assert delete_version(sched, cur.id, today) == ["last_version"]
+
+
+def test_periods_add_delete_and_order():
+    sched = GridTariffSchedule([preset("day_night", "2026-01-01")])
+    v = sched.versions[0]
+    n = len(v.periods)
+    pid, err = add_period(sched, v.id)
+    assert err == [] and len(v.periods) == n + 1 and v.periods[-1].id == pid
+    assert v.periods[-1].price == v.default_price
+    assert move_period(sched, v.id, pid, -1) == [] and v.periods[-2].id == pid
+    assert move_period(sched, v.id, v.periods[0].id, -1) == []                  # top stays top
+    assert delete_period(sched, v.id, pid) == [] and len(v.periods) == n
+    assert delete_period(sched, v.id, pid) == ["unknown_period"]

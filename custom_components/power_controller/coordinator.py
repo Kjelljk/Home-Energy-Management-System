@@ -129,7 +129,19 @@ from .actuation import (
     parse_transaction_id,
     should_send_command,
 )
-from .grid_tariff import PERIOD_EDIT_ERRORS, GridTariffSchedule, edit_period
+from .grid_tariff import (
+    PERIOD_EDIT_ERRORS,
+    GridTariffSchedule,
+    add_period,
+    add_version,
+    delete_period,
+    delete_version,
+    edit_period,
+    edit_version,
+    move_period,
+    version_status,
+    version_valid_to,
+)
 from .price_engine import EnergyPriceEngine, PriceSeries72h, build_workday_mask, is_norwegian_workday
 from .card_model import EV_CHECK_DELAY_S, ev_checks, next_action, plan_index, plan_window, ui_status, value_at
 from .energy_meter import ClosedHour, HourEnergyTracker, max_hour_kwh_for_fuse, rebuild_month
@@ -458,14 +470,55 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             raise ValueError(" ".join(PERIOD_EDIT_ERRORS.get(e, e) for e in errors))
         await self.async_settings_changed()
 
+    def _tariff_signature(self) -> tuple:
+        """What the hub's tariff ENTITIES depend on: the active list, its periods and its steps."""
+        v = self.price_engine.tariff_version(dt_util.now().date())
+        return v.id, tuple(p.id for p in v.periods), tuple(v.step_uppers())
+
+    async def async_tariff_action(self, action: str, data: dict[str, Any]) -> dict[str, Any]:
+        """Price-list editing from the Settings page (2.14): edit_version, add_version,
+        delete_version, add_period, delete_period, move_period. Reloads the hub only when the
+        active list's periods/steps (and so its entities) change; otherwise just replans."""
+        sched = self.price_engine.grid_tariff
+        before = self._tariff_signature()
+        today = dt_util.now().date()
+        vid = str(data.get("version_id") or "")
+        new_id = None
+        if action == "edit_version":
+            errors = edit_version(sched, vid, data)
+        elif action == "add_version":
+            new_id, errors = add_version(sched, vid or None, data.get("name", ""), data.get("valid_from", ""))
+        elif action == "delete_version":
+            errors = delete_version(sched, vid, today)
+        elif action == "add_period":
+            new_id, errors = add_period(sched, vid)
+        elif action == "delete_period":
+            errors = delete_period(sched, vid, str(data.get("period_id") or ""))
+        elif action == "move_period":
+            errors = move_period(sched, vid, str(data.get("period_id") or ""), int(data.get("delta") or 0))
+        else:
+            raise ValueError(f"Unknown action {action!r}")
+        if errors:
+            raise ValueError(" ".join(PERIOD_EDIT_ERRORS.get(e, e) for e in errors))
+        if self._tariff_signature() != before:
+            await self.async_apply_grid_tariff(sched)      # rebuilds the per-period price entities
+        else:
+            await self.async_settings_changed()
+        return {**self.tariff_editor_payload(), "new_id": new_id}
+
     def tariff_editor_payload(self) -> dict[str, Any]:
         """All price-list versions with their periods (for the Settings page editor)."""
         today = dt_util.now().date()
+        sched = self.price_engine.grid_tariff
         active = self.price_engine.tariff_version(today)
         return {
             "active_id": active.id,
             "versions": [{
                 "id": v.id, "name": v.name, "valid_from": v.valid_from, "prices_include_vat": v.prices_include_vat,
+                "valid_to": version_valid_to(sched, v), "status": version_status(sched, v, today),
+                "holidays_as": v.holidays_as,
+                "capacity_steps": [{"upper_kw": st.upper_kw, "monthly_nok": st.monthly_nok}
+                                   for st in sorted(v.capacity_steps, key=lambda x: (x.upper_kw <= 0, x.upper_kw))],
                 "default_price": v.default_price, "energy_fee": v.energy_fee,
                 "periods": [{"id": p.id, "name": p.name, "price": p.price, "days": list(p.days),
                              "start_hour": int(p.start_hour), "end_hour": int(p.end_hour), "months": list(p.months),
@@ -2669,7 +2722,6 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             ("Price", [("select", "price_model"), ("number", "norgespris"), ("number", "norgespris_volume"),
                        ("number", "supplier_markup"), ("number", "support_threshold"), ("number", "support_rate"),
                        ("number", "vat"), ("select", "tariff"), ("select", "shadow_model"), ("number", "shadow_extra_fee")]),
-            ("Grid tariff (active price list)", [("number", "grid_default"), ("number", "grid_fee")]),
             ("Times (schedule)", [("time", "workday_wake"), ("time", "workday_leave"), ("time", "workday_back"),
                                   ("time", "workday_sleep"), ("time", "free_day_wake"), ("time", "free_day_sleep")]),
             ("House", [("select", "mode"), ("select", "occupancy_select"), ("select", "priority_profile"),
@@ -2679,13 +2731,9 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                                            ("number", "ev_min_step"), ("number", "setpoint_min_step"),
                                            ("number", "ev_delay_penalty")]),
         ]
-        version = self.price_engine.tariff_version()
         out = []
         for title, items in groups:
             ids = [{"id": ent(dom, key), "key": key} for dom, key in items]
-            if title.startswith("Grid tariff"):
-                ids += [{"id": self.own_entity_id("number", f"{hub}_grid_period_{p.id}"), "key": "grid_period",
-                         "label": f"Grid price {p.name}"} for p in version.periods]
             out.append({"title": title, "entities": [i for i in ids if i["id"]]})
         return out
 
