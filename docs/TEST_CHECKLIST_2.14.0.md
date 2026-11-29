@@ -60,3 +60,10 @@ stored values are only additions.
 - [ ] EV start, OCPP log (`custom_components.ocpp: debug`): RemoteStartTransaction, then
       SetChargingProfile *TxProfile* with the transaction id – no *ChargePointMaxProfile*, no *TxDefaultProfile*.
 - [ ] *Current offered to car* follows Power Controller's command (no "charger offers … A" warning).
+
+## 2.14.5
+- [ ] Bedroom with its own schedule (comfort only in the afternoon): the card's plan shows no heating
+      above eco during the night, and no *Next heat … to 21 °C* in the early morning.
+- [ ] A living room may still show a short pre-heat in cheap hours.
+- [ ] *Device does not follow its setpoint*: the message now names the climate entity, and says either
+      *rejected the setpoint: <reason>* or that something else changes it back.

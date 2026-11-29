@@ -118,3 +118,22 @@ def ocpp_charge_rate_data(limit_a: int, conn_id: int, transaction_id: int | None
         },
     }
     return {"custom_profile": json.dumps(profile), "conn_id": int(conn_id or 1)}
+
+
+def climate_valid_temp(temp: float, min_t, max_t, step) -> float:
+    """A setpoint the climate entity accepts: within its min_temp..max_temp and on its
+    target_temp_step (0.5 °C when not reported). Home Assistant rejects values outside the range."""
+    t = float(temp)
+    try:
+        st = float(step) if step else 0.5
+    except (TypeError, ValueError):
+        st = 0.5
+    if st > 0:
+        t = round(round(t / st) * st, 2)
+    for bound, fn in ((min_t, max), (max_t, min)):
+        try:
+            if bound is not None:
+                t = fn(t, float(bound))
+        except (TypeError, ValueError):
+            pass
+    return t

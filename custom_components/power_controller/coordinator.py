@@ -133,6 +133,7 @@ from .planner import EnergyPlanner, PlanResult, aggregate_hourly
 from .actuation import (
     ControlSettings,
     ev_min_soc_deadline,
+    climate_valid_temp,
     ocpp_charge_rate_data,
     parse_transaction_id,
     should_send_command,
@@ -323,6 +324,8 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.own_hours: dict[str, float] = {}
         self.notifier = Notifier()
         self._setpoint_mismatch_since: dict[str, datetime] = {}
+        self.last_call_error: str | None = None
+        self._climate_error: dict[str, str] = {}             # eid -> "HH:MM error" of the last rejected setpoint
         self._ocpp_rejected: dict[str, datetime] = {}
         # EV start sequence (2.14.2): Charge Control on -> wait for the session -> then the current
         self._ev_start: dict[str, dict[str, Any]] = {}      # eid -> {"since", "last_try", "tries"}
@@ -939,11 +942,13 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if not self.hass.services.has_service(domain, service):
             _LOGGER.warning("Service %s.%s not available (integration not loaded?)", domain, service)
             return False
+        self.last_call_error = None
         try:
             await self.hass.services.async_call(domain, service, data, blocking=blocking)
             return True
         except Exception as err:  # noqa: BLE001
             _LOGGER.warning("Service %s.%s failed: %s", domain, service, err)
+            self.last_call_error = str(err)
             return False
 
     async def _call_with_response(self, domain: str, service: str, data: dict[str, Any]) -> dict | None:
@@ -1270,17 +1275,26 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 continue
             if dtype in (DeviceType.CLIMATE_HEATING, DeviceType.CLIMATE_HOTWATER):
                 cmd = self.commanded_setpoint.get(eid)
-                st = self.hass.states.get(d.get(CONF_TARGET_ENTITY) or "")
+                target_ent = d.get(CONF_TARGET_ENTITY) or ""
+                st = self.hass.states.get(target_ent)
                 cur = st.attributes.get("temperature") if st else None
                 try:
-                    bad = cmd is not None and cur is not None and abs(float(cur) - float(cmd)) > 0.6
+                    step = float((st.attributes.get("target_temp_step") if st else None) or 0.5)
+                    bad = cmd is not None and cur is not None and abs(float(cur) - float(cmd)) > max(0.6, step + 0.1)
                 except (TypeError, ValueError):
                     bad = False
-                if bad:
+                err = self._climate_error.get(eid)
+                if err:
+                    c[f"setpoint_ignored:{eid}"] = {"message": f"{name(eid)} ({target_ent}) rejected the setpoint: {err}"}
+                elif bad:
                     since = self._setpoint_mismatch_since.setdefault(eid, now)
                     if (now - since).total_seconds() >= 900:
-                        c[f"setpoint_ignored:{eid}"] = {"message": f"{name(eid)}: set to {float(cmd):.1f} °C but the device "
-                                                        f"reports {float(cur):.1f} °C for 15 min. Is it controlled elsewhere?"}
+                        mode = st.attributes.get("preset_mode") if st else None
+                        extra = f" Preset: {mode}." if mode and str(mode).lower() not in ("none", "manual", "comfort") else ""
+                        c[f"setpoint_ignored:{eid}"] = {"message": (
+                            f"{name(eid)} ({target_ent}): Power Controller set {float(cmd):.1f} °C and the device accepted "
+                            f"it, but it now reports {float(cur):.1f} °C (15 min).{extra} Something else changes it back – "
+                            "the device's own schedule or eco/away preset, window detection, or another automation.")}
                 else:
                     self._setpoint_mismatch_since.pop(eid, None)
             if dtype == DeviceType.EV_CHARGER and self.ev_plugged_in(d):
@@ -2443,18 +2457,25 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     async def _set_climate(self, now: datetime, eid: str, entity: str, temp: float, force: bool) -> None:
         st = self.hass.states.get(entity)
-        cur = st.attributes.get("temperature") if st else None
+        attrs = st.attributes if st else {}
+        cur = attrs.get("temperature")
         cur_f = float(cur) if cur is not None else None
+        temp = climate_valid_temp(temp, attrs.get("min_temp"), attrs.get("max_temp"), attrs.get("target_temp_step"))
         if not should_send_command(cur_f, temp, self._last_switch_ts.get(eid), now,
                                    self.control.temp_min_delta_c, self.command_interval_s(eid, now),
                                    urgent=force, lower_is_relief=True):
             return
         grace = self.in_commit_grace(eid, now)
-        if await self._safe_call("climate", "set_temperature", {"entity_id": entity, "temperature": temp}):
-            self._last_switch_ts[eid] = now
-            self.commanded_setpoint[eid] = temp
-            if grace:
-                self._grace_cmds[eid] = self._grace_cmds.get(eid, 0) + 1
+        # blocking: a rejected value (outside the device's range, wrong mode) is seen and reported
+        if not await self._safe_call("climate", "set_temperature", {"entity_id": entity, "temperature": temp}, blocking=True):
+            self._climate_error[eid] = f"{now:%H:%M} {temp:g} °C – {getattr(self, 'last_call_error', None) or 'service not available'}"
+            self._last_switch_ts[eid] = now          # do not hammer the device; retry after the interval
+            return
+        self._climate_error.pop(eid, None)
+        self._last_switch_ts[eid] = now
+        self.commanded_setpoint[eid] = temp
+        if grace:
+            self._grace_cmds[eid] = self._grace_cmds.get(eid, 0) + 1
 
     async def _actuate_climate_heating(self, now, eid, d, entity, setback: bool) -> None:
         eco = self._read_float(d.get(CONF_ECO_TEMP_ENTITY)) or 18.0

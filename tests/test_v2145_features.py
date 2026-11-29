@@ -1,0 +1,35 @@
+"""2.14.5: bedrooms stay cool outside comfort; climate setpoints the device accepts; rejected setpoints reported."""
+
+from custom_components.power_controller.actuation import climate_valid_temp
+from custom_components.power_controller.const import DeviceType, GridMode, PhasePair
+from custom_components.power_controller.planner import EnergyPlanner
+
+
+def _night_cheap(base_timestamp, room_type):
+    # eco 19 for 12 h, then comfort 22.5; very cheap power in hours 2-4, expensive later
+    dev = {"entry_id": "br", "device_type": DeviceType.CLIMATE_HEATING, "phase_pair": PhasePair.L1_L2,
+           "nominal_power_kw": 1.0, "plan_priority": 3, "committed": True, "alpha": 3.0, "beta": 0.02,
+           "current_temp": 19.0, "eco_temp": 19.0, "room_type": room_type,
+           "target_temps_72h": [19.0] * 12 + [22.5] * 3 + [19.0] * 57}
+    p = EnergyPlanner()
+    p.optimize_72h(now=base_timestamp, mode=GridMode.HOME, prices_72h=[1.0, 1.0, 0.05, 0.05, 0.05] + [3.0] * 67,
+                   outdoor_temps_72h=[0.0] * 72, baseload_72h=[0.3] * 72, tariff_limit_kw=10.0,
+                   phase_limit_a=63.0, devices=[dev])
+    return p.last_result.predicted_temps["br"]
+
+
+def test_bedroom_not_preheated_above_eco_at_night(base_timestamp):
+    bed = _night_cheap(base_timestamp, "bedroom")
+    assert max(bed[:10]) <= 19.0 + 0.1                  # cool all night, no cheap-price pre-heat
+    assert bed[11] >= 22.5 - 0.05                       # warm when the comfort period starts
+    living = _night_cheap(base_timestamp, "living")
+    assert max(living[:10]) > 19.5                      # living rooms may still store cheap heat
+
+
+def test_climate_value_within_device_range_and_step():
+    assert climate_valid_temp(19.0, 5, 35, 0.5) == 19.0
+    assert climate_valid_temp(19.3, 5, 35, 0.5) == 19.5
+    assert climate_valid_temp(19.3, 5, 35, 1) == 19.0
+    assert climate_valid_temp(25.0, 5, 22, 0.5) == 22.0
+    assert climate_valid_temp(3.0, 7, 30, None) == 7.0
+    assert climate_valid_temp(21.0, None, "x", "bad") == 21.0

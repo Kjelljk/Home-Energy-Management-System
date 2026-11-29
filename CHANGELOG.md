@@ -1,5 +1,22 @@
 # Changelog
 
+## 2.14.5
+
+### Heating
+- **Bedrooms stay cool outside their comfort hours.** The planner no longer pre-heats a bedroom above
+  its eco temperature just because power is cheap (e.g. 21 °C from 04:15 in a bedroom whose own
+  schedule only asks for comfort 15–18). Only the warm-up into a comfort period is planned. Living rooms
+  may still store cheap heat (up to 2 °C above the target).
+- **"Device does not follow its setpoint"** is now clearer:
+  - The setpoint is sent to the configured climate entity, as before, and Power Controller now waits for
+    the answer. If the device or Home Assistant rejects the value, the notification says so, with the
+    reason (e.g. outside the device's range).
+  - If the device accepted the value but reports another one 15 minutes later, the notification names the
+    entity and its preset, and says that something else changes it back: the device's own schedule,
+    eco/away preset, window detection, or another automation.
+  - Setpoints are kept within the device's own `min_temp`/`max_temp` and rounded to its
+    `target_temp_step`, so a device with 1 °C steps is not counted as "not following".
+
 ## 2.14.4
 
 ### EV / OCPP
