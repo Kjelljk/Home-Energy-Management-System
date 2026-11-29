@@ -116,7 +116,8 @@ const pHH = (d) => `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinut
 /* live power text for a device: controlled = live / granted, not controlled = measured only */
 const pEst = (x) => (["measured", "measured_current", "off", undefined].includes(x.power_source) ? "" : "*");
 const pLive = (x) => (x.committed ? `${pF(x.live_kw)}${pEst(x)} / ${pF(x.allocated_kw)} kW`
-  : (x.power_source === "measured" ? `${pF(x.live_kw)} kW measured` : "no power sensor"));
+  : (x.power_source === "measured" ? `${pF(x.live_kw)} kW measured`
+    : x.power_source === "hvac_action" ? `${pF(x.live_kw)} kW (from heating/idle)` : "no power sensor"));
 const pNok = (v) => (pN(v) === null ? "–" : Math.round(v).toLocaleString("nb-NO"));
 const pDay = (d) => d.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" });
 const pMs = (v) => (typeof v === "number" ? (v > 1e12 ? v : v * 1000) : Date.parse(v));

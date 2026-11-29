@@ -535,3 +535,26 @@ def test_v2140_capacity_step_waits_for_approval(coordinator):
     assert c._collect_store_data()["approved_tariff_kw"] == 10.0
     with pytest.raises(ValueError):
         asyncio.run(c.async_capacity_step("bogus"))
+
+
+def test_v2140_on_off_climate_power_from_hvac_action(coordinator):
+    c = coordinator
+    st = {}
+    old_get = c.hass.states.get
+    c.hass.states = type("S", (), {"get": staticmethod(lambda e: st.get(e) or old_get(e))})()
+    c.allocations.clear()
+    assert c.device_power("HP") == (0.0, "off")                     # no attribute: old behaviour
+    st["climate.heat_pump"] = _State("heat", {"hvac_action": "heating", "temperature": 21})
+    assert c.device_power("HP") == (1.5, "hvac_action")             # heating = nominal power
+    st["climate.heat_pump"] = _State("heat", {"hvac_action": "idle"})
+    assert c.device_power("HP") == (0.0, "hvac_action")
+    st["climate.heat_pump"].last_updated = NOW - timedelta(minutes=6)  # nothing reported for 6 min
+    assert c.device_power("HP") == (0.0, "off")
+    st["climate.heat_pump"].last_reported = NOW - timedelta(minutes=1)  # same value re-reported
+    assert c.device_power("HP")[1] == "hvac_action"
+    st["climate.heat_pump"] = _State("heat", {"hvac_action": "heating"})
+    c.device_entries["HP"].data["heater_kind"] = "stepless"         # only for on/off devices
+    assert c.device_power("HP")[1] != "hvac_action"
+    st["sensor.hp_power"] = _State(800, {"unit_of_measurement": "W"})
+    c.device_entries["HP"].data.update(heater_kind="on_off", power_sensor="sensor.hp_power")
+    assert c.device_power("HP") == (0.8, "measured")                 # a power sensor always wins

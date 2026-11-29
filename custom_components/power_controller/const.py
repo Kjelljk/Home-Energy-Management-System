@@ -178,6 +178,7 @@ LEND_MARGIN_FRACTION = 0.15
 CONF_HEATER_KIND = "heater_kind"     # how the device delivers power (information for PC)
 HEATER_STEPLESS = "stepless"         # modulates its power (heat pump, inverter)
 HEATER_ON_OFF = "on_off"             # full power or nothing (panel heater, cable, element)
+HVAC_ACTION_MAX_AGE_S = 300          # hvac_action counts as live power only if reported within 5 min
 
 # Config keys - EV Charger
 CONF_EV_AVAILABILITY_SWITCH = "ev_availability_switch"

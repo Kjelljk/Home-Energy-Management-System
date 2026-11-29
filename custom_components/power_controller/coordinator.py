@@ -37,6 +37,7 @@ from .const import (
     CONF_ENABLE_PI_GOVERNOR,
     CONF_HEATER_KIND,
     HEATER_ON_OFF,
+    HVAC_ACTION_MAX_AGE_S,
     CONF_EV_AVAILABILITY_SWITCH,
     CONF_EV_BATTERY_KWH,
     CONF_EV_CHARGE_SWITCH,
@@ -657,7 +658,8 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def device_power(self, entry_id: str) -> tuple[float, str]:
         """(live kW, source). Sources: ``measured`` (power sensor), ``measured_current`` (EV current
         sensor × 230 V), ``offered_current`` (current offered to the EV × 230 V), ``commanded``
-        (current Power Controller sent × 230 V), ``assumed`` (nominal / granted), ``off``.
+        (current Power Controller sent × 230 V), ``hvac_action`` (on/off climate without a power
+        sensor: heating = nominal, idle/off = 0), ``assumed`` (nominal / granted), ``off``.
 
         Device power sensors have NO staleness gate: a value is valid until the sensor becomes
         unavailable (many integrations only report on change). Only the grid meter is gated."""
@@ -686,12 +688,32 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 if a is not None:
                     return round(max(0.0, a) * 230.0 / 1000.0, 3), src
             return round(float(self._last_ev_target_a.get(entry_id, 0)) * 230.0 / 1000.0, 3), "commanded"
+        if d.get(CONF_DEVICE_TYPE) == DeviceType.CLIMATE_HEATING and d.get(CONF_HEATER_KIND, HEATER_ON_OFF) == HEATER_ON_OFF:
+            kw = self._hvac_action_kw(d)
+            if kw is not None:
+                return kw, "hvac_action"
         alloc = self.allocations.get(entry_id)
         if alloc and alloc.allowed_kw > 0 and alloc.status != DistStatus.REDISTRIBUTING:
             if d.get(CONF_HEATER_KIND) == "stepless":
                 return float(alloc.allowed_kw), "assumed"
             return float((d.get(CONF_NOMINAL_POWER_KW) or 0.0)), "assumed"
         return 0.0, "off"
+
+    def _hvac_action_kw(self, d: dict[str, Any]) -> float | None:
+        """Live power of an on/off climate device from its ``hvac_action`` attribute: *heating* =
+        nominal power, *idle* / *off* = 0. None when the attribute is missing or the entity has
+        not reported anything for 5 minutes (then the old assumption is used)."""
+        st = self.hass.states.get(d.get(CONF_TARGET_ENTITY) or "")
+        if st is None or st.state in ("unknown", "unavailable"):
+            return None
+        action = str(st.attributes.get("hvac_action") or "").lower()
+        if not action:
+            return None
+        if (dt_util.utcnow() - self._last_seen(st)).total_seconds() > HVAC_ACTION_MAX_AGE_S:
+            return None
+        if action in ("heating", "preheating"):
+            return float(d.get(CONF_NOMINAL_POWER_KW) or 0.0)
+        return 0.0
 
     async def _safe_call(self, domain: str, service: str, data: dict[str, Any], blocking: bool = False) -> bool:
         """Service call that never takes the control loop down. ``blocking`` waits for the

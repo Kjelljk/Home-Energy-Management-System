@@ -106,7 +106,7 @@ class PowerControllerObjectCard extends HTMLElement {
     return v * ({ W: 0.001, MW: 1000 }[u] || 1);
   }
 
-  /* {kw, src}: src = measured | measured_current | offered_current | commanded | assumed | off */
+  /* {kw, src}: src = measured | measured_current | offered_current | commanded | hvac_action | assumed | off */
   _live(a) {
     const e = this._ents();
     const p = this._num(e.power, true);
@@ -122,7 +122,8 @@ class PowerControllerObjectCard extends HTMLElement {
 
   _srcText(src) {
     return { measured: "measured", measured_current: "from measured current", offered_current: "estimated from offered current",
-      commanded: "estimated from the current Power Controller set", assumed: "assumed (no power sensor)", off: "off" }[src] || src;
+      commanded: "estimated from the current Power Controller set", hvac_action: "from the device's action (heating = nominal power)",
+      assumed: "assumed (no power sensor)", off: "off" }[src] || src;
   }
 
   // ------------------------------------------------------------------ actions
