@@ -1,5 +1,27 @@
 # Changelog
 
+## 2.14.5
+
+### Heating
+- **A sleeping bedroom is not heated above eco.** While the bedroom sleeps, the planner neither
+  pre-heats it because power is cheap (e.g. 21 °C from 04:15 in a bedroom whose own schedule only asks
+  for comfort 15–18) nor warms it up for a comfort period that starts later: comfort from 07:00 in a
+  schedule starts the heating at 07:00 when the room is awake, not before. Comfort hours in an own or
+  Home Assistant schedule do not count while the bedroom sleeps, and a sleeping bedroom is never
+  commanded above eco.
+  - Sleeping comes from the house's occupancy times and the bedroom's own *Sleeping / Awake* selector.
+  - Once the bedroom is awake (follows an awake house, or *Awake*), it is treated like any room: warm-up
+    for comfort, and cheap heat may be stored before the next comfort period (up to 2 °C above the target).
+- **"Device does not follow its setpoint"** is now clearer:
+  - The setpoint is sent to the configured climate entity, as before, and Power Controller now waits for
+    the answer. If the device or Home Assistant rejects the value, the notification says so, with the
+    reason (e.g. outside the device's range).
+  - If the device accepted the value but reports another one 15 minutes later, the notification names the
+    entity and its preset, and says that something else changes it back: the device's own schedule,
+    eco/away preset, window detection, or another automation.
+  - Setpoints are kept within the device's own `min_temp`/`max_temp` and rounded to its
+    `target_temp_step`, so a device with 1 °C steps is not counted as "not following".
+
 ## 2.14.4
 
 ### EV / OCPP

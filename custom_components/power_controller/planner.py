@@ -497,10 +497,22 @@ class EnergyPlanner:
             # a young thermal model look further ahead (comfort_lead_min) as a safety margin.
             lead = int(math.ceil(max(float(d.get("comfort_lead_min", 0) or 0) for d in zdevs) / (60.0 / spp)))
             req_end = [max(req[t:min(H, t + 2 + lead)]) for t in range(H)]
+            # Bedrooms are not heated above their target while someone sleeps there (2.14.5): no
+            # cheap-price pre-heating and no warm-up into a comfort period that starts later – the
+            # heating starts when the room is awake. Awake hours (the bedroom follows the house or
+            # is set to Awake) may store cheap heat like any room (MAX_PREHEAT_C).
+            # sleep_72h: per hour, True = sleeping.
+            sleep = [False] * H
+            for d in zdevs:
+                if d.get("room_type") == "bedroom":
+                    ser = self._hourly_series([1.0 if x else 0.0 for x in (d.get("sleep_72h") or [])], H, spp, 0.0)
+                    sleep = [a or b > 0.5 for a, b in zip(sleep, ser)]
+            req_end = [req[t] if sleep[t] and not away[t] else req_end[t] for t in range(H)]
             w = max(self._weight(d, profile) for d in zdevs)
             T = V.add(H, lb=-np.inf)
             s_lo = V.add(H, cost=w * dt)
             s_hi = V.add(H, cost=20.0 * dt)
+            s_sleep = V.add(H, cost=1000.0 * dt) if any(sleep) else s_hi
             passive = self._simulate(temp0, decay, 0.0, cout, [0.0] * H, t_out)
             for t in range(H):
                 eq = {T + t: 1.0}
@@ -510,7 +522,12 @@ class EnergyPlanner:
                     eq[p_idx[d["entry_id"]] + t] = -gain * float(d.get("heating_coefficient", 1.0))
                 E.add(eq, cout * t_out[t] + (decay * temp0 if t == 0 else 0.0))
                 R.add({T + t: -1.0, s_lo + t: -1.0}, -req_end[t])
-                R.add({T + t: 1.0, s_hi + t: -1.0}, max(req[t], passive[t]) + MAX_PREHEAT_C)
+                if sleep[t] and not away[t]:
+                    # a firm limit: dearer than missing comfort, so the warm-up waits for the wake-up
+                    R.add({T + t: 1.0, s_hi + t: -1.0, s_sleep + t: -1.0}, max(req[t], passive[t]))
+                    R.add({s_hi + t: 1.0}, 0.0)
+                else:
+                    R.add({T + t: 1.0, s_hi + t: -1.0}, max(req[t], passive[t]) + MAX_PREHEAT_C)
             zone_meta[zid] = dict(decay=decay, gain=gain, cout=cout, temp0=temp0, req=req, s_lo=s_lo)
 
         # --- device specific constraints

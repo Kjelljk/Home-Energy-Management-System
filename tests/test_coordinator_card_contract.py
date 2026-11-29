@@ -997,3 +997,72 @@ def test_v2144_only_tx_profiles_are_sent(coordinator):
     assert profs[-1]["chargingSchedule"]["chargingSchedulePeriod"][0]["limit"] == 0      # stop: 0 A, then off
     assert calls[-1] == ("switch", "turn_off", {"entity_id": "switch.charge"})
     assert not any(x[0] == "number" for x in calls)                            # never a number entity
+
+
+def test_v2145_rejected_setpoint_is_reported_with_the_reason(coordinator):
+    import asyncio
+    from custom_components.power_controller.const import DeviceType
+    from datetime import timedelta
+
+    c = coordinator
+    now = c._started_at + timedelta(hours=2) if getattr(c, "_started_at", None) else None
+
+    class Services:
+        def has_service(self, d, s):
+            return True
+
+        async def async_call(self, d, s, data, blocking=False, return_response=False):
+            raise ValueError("Provided temperature 19.0 is not valid. Accepted range is 5 to 18")
+
+    class _St:
+        def __init__(self): self.state, self.attributes = "heat", {"temperature": 18.0}
+    old_get = c.hass.states.get
+    c.hass.states = type("S", (), {"get": staticmethod(lambda e: _St() if e == "climate.bed" else old_get(e))})()
+    c.hass.services = Services()
+    eid = next(e for e, en in c.device_entries.items() if en.data.get("device_type") == DeviceType.CLIMATE_HEATING)
+    c.device_entries[eid].data["target_entity"] = "climate.bed"
+    c.committed[eid] = True
+    from datetime import datetime, timezone
+    t = now or datetime(2026, 11, 29, 21, 0, tzinfo=timezone.utc)
+    asyncio.run(c._set_climate(t, eid, "climate.bed", 19.0, force=True))
+    assert eid in c._climate_error and "Accepted range" in c._climate_error[eid]
+    cond = c._notification_conditions(t)
+    msg = cond[f"setpoint_ignored:{eid}"]["message"]
+    assert "rejected the setpoint" in msg and "climate.bed" in msg
+
+
+def test_v2145_bedroom_spec_carries_its_sleeping_hours(coordinator):
+    """The planner learns per hour whether the bedroom sleeps (no cheap pre-heat then) – from the
+    house's occupancy plus the bedroom's own selector, also with an own schedule."""
+    import asyncio
+    c = coordinator
+    c.schedule_save = lambda: None
+
+    async def _changed(**_k):
+        return None
+    c.async_settings_changed = _changed
+    c.device_entries["HP"].data["room_type"] = "bedroom"
+    c.occ_hour_states = [{"sleep"}] * 3 + [{"home_awake"}] * 69
+    c.occupancy_selected = None
+    spec = c._device_spec("HP", {})
+    assert spec["sleep_72h"][:4] == [True, True, True, False]
+    c.occ_hour_states = [{"home_awake"}] * 72
+    c.occupancy_selected = "home_awake"
+    asyncio.run(c.async_set_bedroom_state("HP", "sleeping"))       # sleeps while the house is awake
+    assert c._device_spec("HP", {})["sleep_72h"][:3] == [True, True, False]   # selector covers the next 2 h
+    c.device_entries["HP"].data["room_type"] = "living_room"
+    assert c._device_spec("HP", {})["sleep_72h"] is None
+
+
+def test_v2145_own_schedule_comfort_does_not_count_while_the_bedroom_sleeps(coordinator):
+    from custom_components.power_controller.schedules import Schedule
+    c = coordinator
+    c.device_entries["HP"].data["room_type"] = "bedroom"
+    c.occ_hour_states = [{"sleep"}] * 3 + [{"home_awake"}] * 69
+    c.occupancy_selected = None
+    s = Schedule(name="all day", days={k: [[0, 1440]] for k in ("mon", "tue", "wed", "thu", "fri", "sat", "sun")})
+    c.schedules.schedules[s.id] = s
+    c.schedules.assign("HP", s.id)
+    spec = c._device_spec("HP", {})
+    eco, tg = spec["eco_temp"], spec["target_temps_72h"]
+    assert tg[:3] == [eco] * 3 and tg[3] > eco          # comfort only once the bedroom is awake
