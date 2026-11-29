@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.14.3
+
+### EV / OCPP
+- **Charge Control was still not switched on** (owner's report: "last command 12 A" while Charge
+  Control had been off for two hours). The OCPP integration keeps showing the last transaction id
+  after a session has ended, and some chargers keep reporting *SuspendedEVSE*. Power Controller took
+  that as a running session and only sent new currents to it. Now Charge Control **off** means there is
+  no session (unless the connector really reports *Charging*): Power Controller switches Charge Control
+  on first and sends the current when the new session exists.
+
 ## 2.14.2
 
 Fixes after the owner's review of 2.14.0. (The release tagged v2.14.1 contains the 2.14.0 code –
