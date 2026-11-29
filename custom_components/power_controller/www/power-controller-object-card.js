@@ -373,8 +373,8 @@ class PowerControllerObjectCard extends HTMLElement {
     };
     const rows = list.map(([lbl, id]) => {
       const [val, bad] = fmt(this._hass.states[id]);
-      return `<button type="button" class="sens" data-act="moreid" data-id="${pcEsc(id)}" title="Open ${pcEsc(id)}">
-        <span>${pcEsc(lbl)}<small>${pcEsc(id)}</small></span><b class="${bad ? "bad" : ""}">${pcEsc(val)}</b></button>`;
+      return `<button type="button" class="sens" data-act="moreid" data-id="${pcEsc(id)}" title="Open ${pcEsc(lbl)}">
+        <span>${pcEsc(lbl)}</span><b class="${bad ? "bad" : ""}">${pcEsc(val)}</b></button>`;
     }).join("");
     return `<div class="sensh">Sensors in the configuration · value now</div><div class="sensl">${rows}</div>`;
   }
@@ -450,7 +450,7 @@ class PowerControllerObjectCard extends HTMLElement {
     ] : [];
     return `<details class="gov" ${this._govOpen ? "open" : ""}><summary>Regulator · external room sensor${g ? ` <span class="hint">→ ${g.setpoint_out.toFixed(1)} °C</span>` : ""}</summary>
       ${g ? `<div class="gv">${rows.map(([k, v]) => `<span>${k}</span><b>${v}</b>`).join("")}</div>
-      <div class="hint">PI controller: setpoint = target + clamp(Kp·error + ∫Ki·error dt). Updated every 10 s while the device is allowed to heat.</div>`
+      <div class="hint">Power Controller corrects the device's setpoint from the external room sensor so the room reaches the target.</div>`
         : `<div class="hint">No regulator output yet (the device has not been allowed to heat since start-up).</div>`}</details>`;
   }
 

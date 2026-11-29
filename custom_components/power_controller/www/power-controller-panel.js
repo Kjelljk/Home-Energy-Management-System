@@ -34,20 +34,20 @@ const PCP_HELP = {
   support_threshold: "Strømstøtte: the state pays a share of the spot price above this level (NOK/kWh excl. VAT).",
   support_rate: "Strømstøtte: the share (%) of the spot price above the threshold that is covered, as set by the authorities.",
   vat: "VAT in percent. All prices you enter excl. VAT are multiplied by (1 + VAT).",
-  tariff: "Capacity step (kapasitetsledd) you aim to stay inside. The limiter keeps every hour below this step; if the month's top-3 hours already exceed it, the higher step is shown.",
+  tariff: "Capacity step (kapasitetsledd) you aim to stay inside. The limiter keeps every hour below this step. If the month's top-3 hours point to a higher step, you are asked to accept it – Power Controller never takes a higher step by itself.",
   shadow_model: "The price model the shadow evaluation compares your bill against. It never controls anything.",
   shadow_extra_fee: "A fixed monthly fee for the alternative agreement (e.g. a spot agreement's fee), added in the comparison.",
   grid_default: "Grid energy charge (energiledd) for all hours that are not covered by a period, e.g. nights and weekends.",
   grid_fee: "Consumption tax (forbruksavgift) + Enova fee per kWh. Added to every hour.",
-  grid_period: "Grid energy charge for this period of the active price list. Hours, days and months are edited below under Grid tariff periods.",
-  workday_wake: "Workday: when you usually get up. Comfort rooms are warm from this time.",
+  grid_period: "Grid energy charge for this period of the price list in use. Hours, days and months are edited below under Grid tariff.",
+  workday_wake: "Workday: when you usually get up. Living rooms are warm from this time.",
   workday_leave: "Workday: when you usually leave for work. After this the house counts as away (or home office).",
   workday_back: "Workday: when you usually come home. Rooms are pre-heated to be warm at this time.",
   workday_sleep: "Workday: when you usually go to bed. Night temperatures apply after this (may be after midnight).",
   free_day_wake: "Day off (weekend/holiday): when you usually get up.",
   free_day_sleep: "Day off: when you usually go to bed.",
   mode: "Where the household is in the coming days – used for the long-term plan.",
-  occupancy_select: "The situation right now. Set it yourself or from an automation; it stays until changed. It decides the current hour, the times above decide later hours.",
+  occupancy_select: "The situation right now. Set it yourself or from an automation; it stays until changed. It decides the current hour until the next scheduled change (e.g. wake-up time); the times above decide later hours.",
   priority_profile: "Temporarily shifts the weights of the plan priority list for groups of devices, without rearranging the list. Only affects planning, not real-time distribution.",
   arrival_time: "When you expect to be home again (with Mode Away/Arriving). Heating starts in time to be warm at arrival.",
   departure_time: "When you plan to leave (with Mode Home). Used for planning only – it never switches anything by itself.",
@@ -55,7 +55,7 @@ const PCP_HELP = {
   baseload_daytime: "Extra uncontrolled consumption while someone is home and awake (cooking, lights, TV), kW.",
   internal_limit: "Your main fuse per phase (A). The grid limiter never plans or distributes above it.",
   cmd_interval: "Minimum time between two commands to the same device (setpoint or charging current). Reductions that protect the tariff step or a phase are sent at once.",
-  regulated_interval: "Minimum time between setpoint changes for heaters regulated by an external room sensor (typically heat pumps). Longer than for other devices to avoid wearing the compressor with frequent up/down changes. Urgent reductions still go out at once.",
+  regulated_interval: "Minimum time between setpoint changes for heaters regulated by an external room sensor (typically heat pumps). Longer than for other devices to avoid wearing the compressor with frequent up/down changes. In the first 30 minutes after a device is committed, up to 3 corrections may follow at the normal interval. Urgent reductions still go out at once.",
   ev_min_step: "The EV charging current is only changed when the new value differs by at least this many amperes (start/stop always allowed).",
   setpoint_min_step: "A climate setpoint is only changed when the new value differs by at least this many degrees.",
   ev_delay_penalty: "For EVs without a deadline. Waiting is free for the first 24 hours (the cheapest hours tonight/tomorrow are simply used). Only waiting beyond 24 h costs this much per kWh and hour, so charging is not postponed for days to save a few øre. 2 øre/kWh/h: waiting 10 h beyond 24 h must save more than 20 øre/kWh.",
@@ -429,7 +429,7 @@ class PowerControllerPanel extends HTMLElement {
             <div class="legend" id="lg-pl"></div>
             <div class="chartw" id="cw-pl"><svg id="svg-pl" role="img" aria-label="72 hour energy plan"></svg><div class="tip" id="tip-pl"></div></div></div>
           <div class="row">
-            <div class="card"><div class="hd"><div><h2>Occupancy · 7 days</h2><div class="hint">Schedule from the Power Controller times. The selector decides the current hour(s).</div></div></div>
+            <div class="card"><div class="hd"><div><h2>Occupancy · 7 days</h2><div class="hint">Schedule from the Power Controller times. The selector decides the current hour until the next scheduled change.</div></div></div>
               <div id="occsel"></div><div id="occ"></div>
               <div class="keys">${["home_awake", "home_office", "away_work", "sleep"].map((k) => `<span><i class="sw" style="background:${PCP_OCC[k][1]}"></i> ${PCP_OCC[k][0]}</span>`).join("")}</div></div>
             <div class="card"><div class="hd"><div><h2>Plan vs. actual · last 7 days</h2><div class="hint">kWh per hour. Bars: measured · line: what the plan expected</div></div><span class="hint" id="pva"></span></div>
@@ -466,7 +466,7 @@ class PowerControllerPanel extends HTMLElement {
           <div class="card" id="nlog"></div>
         </section>
 
-        <section id="v-dv" hidden><div class="hd"><div><h2>Devices</h2><div class="hint">The object cards for everyday dashboards (custom:power-controller-object-card)</div></div></div><div class="dcs" id="cards"></div></section>
+        <section id="v-dv" hidden><div class="hd"><div><h2>Devices</h2><div class="hint">The cards for everyday dashboards. Add one with the card type “Power Controller object”.</div></div></div><div class="dcs" id="cards"></div></section>
 
         <section id="v-po" hidden><div class="row">
           <div class="card"><div class="hd"><div><h2>Priority order</h2><div class="hint" id="prh"></div></div>

@@ -38,7 +38,7 @@
       },
       "thermal_zone": {
         "title": "Add Thermal Zone",
-        "description": "Define a 1R1C thermodynamic model for a room or heating zone.",
+        "description": "A room or group of rooms heated together. Area and insulation give the start values; Power Controller then learns how fast the zone heats up and cools down.",
         "data": {
           "zone_name": "Zone Name",
           "zone_area_m2": "Floor Area [m²]",
@@ -202,7 +202,7 @@
       },
       "grid_tariff": {
         "title": "Grid tariff",
-        "description": "Price list versions (the version valid on a date is used automatically):\n{versions}\n\nChanges are only stored when you choose **Save and close**.",
+        "description": "Price list versions (the version valid on a date is used automatically). Everything here can also be edited on the Power Controller panel → Settings → Grid tariff.\n{versions}\n\nChanges are only stored when you choose **Save and close**.",
         "menu_options": {
           "tariff_pick_version": "Edit a price list version",
           "tariff_new_version": "New price list version (e.g. next year)",
