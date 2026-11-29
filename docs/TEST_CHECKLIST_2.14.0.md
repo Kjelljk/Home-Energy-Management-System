@@ -63,7 +63,8 @@ stored values are only additions.
 
 ## 2.14.5
 - [ ] Bedroom with its own schedule (comfort only in the afternoon): the card's plan shows no heating
-      above eco during the night, and no *Next heat … to 21 °C* in the early morning.
+      above eco during the sleeping hours, and no *Next heat … to 21 °C* in the early morning. After the
+      wake-up time a pre-heat before the afternoon comfort period is fine.
 - [ ] A living room may still show a short pre-heat in cheap hours.
 - [ ] *Device does not follow its setpoint*: the message now names the climate entity, and says either
       *rejected the setpoint: <reason>* or that something else changes it back.

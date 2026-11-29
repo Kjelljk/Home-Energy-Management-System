@@ -1029,3 +1029,26 @@ def test_v2145_rejected_setpoint_is_reported_with_the_reason(coordinator):
     cond = c._notification_conditions(t)
     msg = cond[f"setpoint_ignored:{eid}"]["message"]
     assert "rejected the setpoint" in msg and "climate.bed" in msg
+
+
+def test_v2145_bedroom_spec_carries_its_sleeping_hours(coordinator):
+    """The planner learns per hour whether the bedroom sleeps (no cheap pre-heat then) – from the
+    house's occupancy plus the bedroom's own selector, also with an own schedule."""
+    import asyncio
+    c = coordinator
+    c.schedule_save = lambda: None
+
+    async def _changed(**_k):
+        return None
+    c.async_settings_changed = _changed
+    c.device_entries["HP"].data["room_type"] = "bedroom"
+    c.occ_hour_states = [{"sleep"}] * 3 + [{"home_awake"}] * 69
+    c.occupancy_selected = None
+    spec = c._device_spec("HP", {})
+    assert spec["sleep_72h"][:4] == [True, True, True, False]
+    c.occ_hour_states = [{"home_awake"}] * 72
+    c.occupancy_selected = "home_awake"
+    asyncio.run(c.async_set_bedroom_state("HP", "sleeping"))       # sleeps while the house is awake
+    assert c._device_spec("HP", {})["sleep_72h"][:3] == [True, True, False]   # selector covers the next 2 h
+    c.device_entries["HP"].data["room_type"] = "living_room"
+    assert c._device_spec("HP", {})["sleep_72h"] is None

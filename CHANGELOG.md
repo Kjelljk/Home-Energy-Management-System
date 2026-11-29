@@ -3,10 +3,12 @@
 ## 2.14.5
 
 ### Heating
-- **Bedrooms stay cool outside their comfort hours.** The planner no longer pre-heats a bedroom above
-  its eco temperature just because power is cheap (e.g. 21 °C from 04:15 in a bedroom whose own
-  schedule only asks for comfort 15–18). Only the warm-up into a comfort period is planned. Living rooms
-  may still store cheap heat (up to 2 °C above the target).
+- **Bedrooms stay cool while someone sleeps there.** The planner no longer pre-heats a bedroom above
+  its target in sleeping hours just because power is cheap (e.g. 21 °C from 04:15 in a bedroom whose own
+  schedule only asks for comfort 15–18). Sleeping hours come from the house's occupancy times and the
+  bedroom's own *Sleeping / Awake* selector – also when the bedroom has its own schedule. Once the bedroom
+  is awake (follows the house or *Awake*), cheap heat may be stored before the next comfort period, as
+  in any room (up to 2 °C above the target).
 - **"Device does not follow its setpoint"** is now clearer:
   - The setpoint is sent to the configured climate entity, as before, and Power Controller now waits for
     the answer. If the device or Home Assistant rejects the value, the notification says so, with the

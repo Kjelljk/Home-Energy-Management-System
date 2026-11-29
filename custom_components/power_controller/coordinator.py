@@ -1695,8 +1695,15 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             zone = self.zones.get(zid) or next(iter(self.zones.values()))
             comfort = self._read_float(d.get(CONF_COMFORT_TEMP_ENTITY)) or 22.0
             eco = self._read_float(d.get(CONF_ECO_TEMP_ENTITY)) or 18.0
+            sleep_72h = None
+            if self.room_type(eid) == ROOM_BEDROOM and self.occ_hour_states:
+                states = self.occ_hour_states
+                if self.mode != GridMode.AWAY:
+                    states = apply_room_state(states, self.bedroom_state(eid))
+                sleep_72h = [STATE_SLEEP in st for st in states]       # no cheap pre-heat while sleeping
             spec.update(
                 room_type=self.room_type(eid),
+                sleep_72h=sleep_72h,
                 comfort_lead_min=comfort_lead_minutes(zone.status) if self.room_type(eid) == ROOM_LIVING else 0,
                 zone_id=zid, alpha=zone.alpha, beta=zone.beta,
                 heating_coefficient=float(d.get(CONF_HEATING_COEFFICIENT, 1.0)),

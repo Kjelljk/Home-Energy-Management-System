@@ -1,15 +1,16 @@
-"""2.14.5: bedrooms stay cool outside comfort; climate setpoints the device accepts; rejected setpoints reported."""
+"""2.14.5: bedrooms stay cool while sleeping; climate setpoints the device accepts; rejected setpoints reported."""
 
 from custom_components.power_controller.actuation import climate_valid_temp
 from custom_components.power_controller.const import DeviceType, GridMode, PhasePair
 from custom_components.power_controller.planner import EnergyPlanner
 
 
-def _night_cheap(base_timestamp, room_type):
+def _night_cheap(base_timestamp, room_type, sleep_hours=0):
     # eco 19 for 12 h, then comfort 22.5; very cheap power in hours 2-4, expensive later
     dev = {"entry_id": "br", "device_type": DeviceType.CLIMATE_HEATING, "phase_pair": PhasePair.L1_L2,
            "nominal_power_kw": 1.0, "plan_priority": 3, "committed": True, "alpha": 3.0, "beta": 0.02,
            "current_temp": 19.0, "eco_temp": 19.0, "room_type": room_type,
+           "sleep_72h": [True] * sleep_hours + [False] * (72 - sleep_hours),
            "target_temps_72h": [19.0] * 12 + [22.5] * 3 + [19.0] * 57}
     p = EnergyPlanner()
     p.optimize_72h(now=base_timestamp, mode=GridMode.HOME, prices_72h=[1.0, 1.0, 0.05, 0.05, 0.05] + [3.0] * 67,
@@ -18,12 +19,19 @@ def _night_cheap(base_timestamp, room_type):
     return p.last_result.predicted_temps["br"]
 
 
-def test_bedroom_not_preheated_above_eco_at_night(base_timestamp):
-    bed = _night_cheap(base_timestamp, "bedroom")
-    assert max(bed[:10]) <= 19.0 + 0.1                  # cool all night, no cheap-price pre-heat
+def test_bedroom_not_preheated_while_sleeping(base_timestamp):
+    bed = _night_cheap(base_timestamp, "bedroom", sleep_hours=7)        # cheap hours 2-4 are sleeping hours
+    assert max(bed[:7]) <= 19.0 + 0.1                   # cool while sleeping, no cheap-price pre-heat
     assert bed[11] >= 22.5 - 0.05                       # warm when the comfort period starts
-    living = _night_cheap(base_timestamp, "living")
-    assert max(living[:10]) > 19.5                      # living rooms may still store cheap heat
+
+
+def test_bedroom_may_preheat_when_awake(base_timestamp):
+    # owner: awake (follow the house) from hour 2 – cheap heat may be stored before the comfort period
+    bed = _night_cheap(base_timestamp, "bedroom", sleep_hours=2)
+    assert max(bed[:2]) <= 19.0 + 0.1
+    assert max(bed[2:10]) > 19.5
+    living = _night_cheap(base_timestamp, "living_room")
+    assert max(living[:10]) > 19.5                      # living rooms: unchanged
 
 
 def test_climate_value_within_device_range_and_step():

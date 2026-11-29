@@ -502,11 +502,15 @@ class EnergyPlanner:
             s_lo = V.add(H, cost=w * dt)
             s_hi = V.add(H, cost=20.0 * dt)
             passive = self._simulate(temp0, decay, 0.0, cout, [0.0] * H, t_out)
-            # Bedrooms are kept cool outside their comfort hours (2.14.5): no pre-heating above the
-            # eco temperature just because the price is low – only the warm-up into a comfort
-            # period (req_end) is allowed. Living rooms may still store cheap heat (MAX_PREHEAT_C).
-            bedroom = any(d.get("room_type") == "bedroom" for d in zdevs)
-            eco_z = max(float(d.get("eco_temp", 18.0)) for d in zdevs)
+            # Bedrooms are kept cool while someone sleeps there (2.14.5): no pre-heating above the
+            # target just because the price is low – only the warm-up into a comfort period
+            # (req_end). Awake hours (the bedroom follows the house or is set to Awake) may store
+            # cheap heat like any room (MAX_PREHEAT_C). sleep_72h: per hour, True = sleeping.
+            sleep = [False] * H
+            for d in zdevs:
+                if d.get("room_type") == "bedroom":
+                    ser = self._hourly_series([1.0 if x else 0.0 for x in (d.get("sleep_72h") or [])], H, spp, 0.0)
+                    sleep = [a or b > 0.5 for a, b in zip(sleep, ser)]
             for t in range(H):
                 eq = {T + t: 1.0}
                 if t > 0:
@@ -515,7 +519,7 @@ class EnergyPlanner:
                     eq[p_idx[d["entry_id"]] + t] = -gain * float(d.get("heating_coefficient", 1.0))
                 E.add(eq, cout * t_out[t] + (decay * temp0 if t == 0 else 0.0))
                 R.add({T + t: -1.0, s_lo + t: -1.0}, -req_end[t])
-                if bedroom and not away[t] and req[t] <= eco_z + 0.01:
+                if sleep[t] and not away[t]:
                     hi = max(req_end[t], passive[t])
                 else:
                     hi = max(req[t], passive[t]) + MAX_PREHEAT_C
