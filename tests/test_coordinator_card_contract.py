@@ -295,8 +295,9 @@ def test_fast_loop_closes_hour_with_its_own_energy(coordinator):
     asyncio.run(rollovers[0])
     assert coordinator.price_engine.monthly_energy_kwh == pytest.approx(3.0, abs=0.01)
     assert coordinator.energy_this_hour_kwh == pytest.approx(3.0 * 60 / 3600, abs=0.005)
-    for t in tasks[1:]:
-        t.close()
+    for t in tasks:
+        if t is not rollovers[0]:
+            t.close()
 
 
 def test_safe_mode_is_held_to_end_of_hour_and_tariff_selector_fixed(coordinator):
