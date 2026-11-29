@@ -59,6 +59,12 @@ from .const import (
     CONF_APPLIANCE_DEVICE,
     CONF_APPL_DEFAULT_KWH,
     CONF_APPL_DEFAULT_H,
+    CONF_SA_RUN_KWH,
+    CONF_SA_RUNS_PER_DAY,
+    CONF_SA_STATE_ENTITY,
+    READ_ONLY_TYPES,
+    SA_RUNNING_FRACTION,
+    SA_SHORT_RUN_H,
     CONF_APPL_RUNNING_STATES,
     CONF_APPL_DELAYED_STATES,
     APPLIANCE_ROLE_CONF,
@@ -221,7 +227,8 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # current situation from the Occupancy select (set by the user/an automation);
         # None until first set -> initialised from the schedule at start-up
         self.occupancy_selected: str | None = None
-        self.room_state: dict[str, dict[str, str]] = {}   # bedroom -> {"state", "since"} (own sleep selector)
+        self.room_state: dict[str, dict[str, str]] = {}
+        self._sa_started: dict[str, datetime] = {}       # simple appliance -> start of the run in progress   # bedroom -> {"state", "since"} (own sleep selector)
         # plan vs. actual per finished hour (7 days)
         self.plan_history: list[dict] = []
         self.arrival_time: datetime | None = None
@@ -251,6 +258,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.energy_this_hour_kwh: float = 0.0
         self.hour_energy_source: str = "integrated"
         self.energy_projected_kwh: float = 0.0
+        self.short_run_kw: float = 0.0                 # part of grid power that is a short known run
         self.warning_active: bool = False
         self.safe_mode_active: bool = False
         self.safe_mode_sensor_ok: bool = True
@@ -678,8 +686,9 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self.ev_deadline_enabled.setdefault(eid, True)
             self.ev_min_soc_enabled.setdefault(eid, True)
             self.ev_min_soc.setdefault(eid, 30.0)
-            if data.get(CONF_DEVICE_TYPE) == DeviceType.APPLIANCE:
+            if data.get(CONF_DEVICE_TYPE) in READ_ONLY_TYPES:
                 self.committed[eid] = False          # read only – never controlled
+            if data.get(CONF_DEVICE_TYPE) == DeviceType.APPLIANCE:
                 self._appl_roles.pop(eid, None)      # re-detect after a configuration change
                 m = self.appliances.get(eid)
                 if m is None:
@@ -756,6 +765,9 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         live = self._read_float(d.get(CONF_POWER_SENSOR))
         if live is not None:
             return max(0.0, live), "measured"
+        if d.get(CONF_DEVICE_TYPE) == DeviceType.SIMPLE_APPLIANCE:
+            return (float(d.get(CONF_NOMINAL_POWER_KW) or 0.0), "assumed") if self.simple_status(entry_id)["running"] \
+                else (0.0, "off")
         if d.get(CONF_DEVICE_TYPE) == DeviceType.APPLIANCE:
             s_ = self.appliance_status(entry_id)
             if s_["state_class"] == "running" and s_["expected_duration_h"]:
@@ -1216,7 +1228,8 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             c["prices_missing"] = {"message": "Nord Pool prices for tomorrow are not available yet. The plan uses a forecast."}
         minutes = now.minute + now.second / 60.0
         committed_live = sum(self.get_device_live_power_kw(e) for e in self.device_entries if self.committed.get(e))
-        rest = self.energy_this_hour_kwh + max(0.0, self.grid_power_kw - committed_live) * (60.0 - minutes) / 60.0
+        rest = self.energy_this_hour_kwh + max(0.0, self.grid_power_kw - committed_live
+                                               - self.short_run_kw) * (60.0 - minutes) / 60.0
         if minutes >= 15 and rest > self.hour_allowance_kwh + 0.05:
             c["hour_over"] = {"message": f"Even with all controlled devices off this hour ends at ≈ {rest:.2f} kWh "
                               f"(allowed {self.hour_allowance_kwh:.2f}). Turn off something that is not controlled."}
@@ -1608,6 +1621,10 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         elif dtype == DeviceType.APPLIANCE:
             spec["committed"] = False
             spec["fixed_load_15m"] = self.appliance_expected_15m(eid)
+        elif dtype == DeviceType.SIMPLE_APPLIANCE:
+            st = self.simple_status(eid)
+            spec.update(committed=False, daily_kwh=st["daily_kwh"], running_rest_kwh=st["rest_kwh"],
+                        occupied_mask_72h=OccupancyProfile.occupied_mask(self.occ_hour_states))
         elif dtype == DeviceType.SWITCH:
             spec.update(
                 runtime_hours=self.runtime_hours.get(eid, 2.0),
@@ -1747,7 +1764,9 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.hour_energy_source = self.hour_meter.source
 
         minutes = now.minute + now.second / 60.0
-        self.energy_projected_kwh = round(self.energy_this_hour_kwh + self.grid_power_kw * (60.0 - minutes) / 60.0, 3)
+        self.short_run_kw = self.short_run_correction_kw(now)
+        self.energy_projected_kwh = round(self.energy_this_hour_kwh
+                                          + max(0.0, self.grid_power_kw - self.short_run_kw) * (60.0 - minutes) / 60.0, 3)
         self.p_avg_60m_kw = self.hour_meter.avg_60min_kw(now)
 
         self.limiters.external_limit_a = self._read_float(cfg.get(CONF_EXTERNAL_LIMIT_SENSOR), max_age_s=timeout)
@@ -1805,6 +1824,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._track_ev_sessions(now)
         self._update_ev_checks(now)
         self._update_appliances(now)
+        self._update_simple_appliances(now)
 
         dist_inputs = []
         for eid in self.device_entries:
@@ -2145,6 +2165,62 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         start = now.replace(minute=0, second=0, microsecond=0)
         return model.expected_load(now, start, PLANNING_HORIZON_HOURS * 4, 0.25, s_["state_class"], s_["program"],
                                    s_["start_at"], s_["remaining_h"], s_["progress"])
+
+    # ------------------------------------------------------------------ simple appliances (2.14.0)
+    def _sa_running_now(self, d: dict[str, Any]) -> bool:
+        """Running: the optional state entity is on (it wins when set), else the power sensor
+        shows more than 30 % of the power per run."""
+        st_ent = d.get(CONF_SA_STATE_ENTITY)
+        st = self.hass.states.get(st_ent) if st_ent else None
+        if st is not None and st.state not in ("unknown", "unavailable"):
+            return st.state.lower() in ("on", "running", "true", "heating", "brewing", "busy")
+        kw = self._read_float(d.get(CONF_POWER_SENSOR))
+        return kw is not None and kw > SA_RUNNING_FRACTION * float(d.get(CONF_NOMINAL_POWER_KW) or 1.0)
+
+    def _update_simple_appliances(self, now: datetime) -> None:
+        for eid in self.device_entries:
+            d = self.device_cfg(eid)
+            if d.get(CONF_DEVICE_TYPE) != DeviceType.SIMPLE_APPLIANCE:
+                continue
+            if self._sa_running_now(d):
+                self._sa_started.setdefault(eid, now)
+            else:
+                self._sa_started.pop(eid, None)
+
+    def simple_status(self, eid: str, now: datetime | None = None) -> dict[str, Any]:
+        """A simple appliance (coffee maker, kettle …): is it running, how long is a run and what
+        is left. Duration = energy per run / power per run."""
+        now = now or dt_util.now()
+        d = self.device_cfg(eid)
+        kw = max(0.05, float(d.get(CONF_NOMINAL_POWER_KW) or 1.0))
+        run_kwh = max(0.0, float(d.get(CONF_SA_RUN_KWH) or 0.0))
+        dur_h = run_kwh / kw
+        running = self._sa_running_now(d)
+        started = self._sa_started.get(eid) if running else None
+        elapsed_h = max(0.0, (now - started).total_seconds() / 3600) if started else 0.0
+        remaining_h = max(0.0, dur_h - elapsed_h) if running else 0.0
+        return {"running": running, "power_kw": kw, "run_kwh": run_kwh, "duration_h": round(dur_h, 3),
+                "runs_per_day": float(d.get(CONF_SA_RUNS_PER_DAY) or 0.0),
+                "daily_kwh": round(run_kwh * float(d.get(CONF_SA_RUNS_PER_DAY) or 0.0), 3),
+                "short": dur_h <= SA_SHORT_RUN_H, "started": started, "remaining_h": round(remaining_h, 3),
+                "rest_kwh": round(kw * remaining_h, 3)}
+
+    def short_run_correction_kw(self, now: datetime) -> float:
+        """How much of the grid power right now is a SHORT known run that ends soon (kettle,
+        coffee maker): the hour projection counts only its remaining energy instead of its power
+        until the end of the hour, so a 3-minute run does not trigger capacity protection."""
+        minutes_left = max(1.0, 60.0 - (now.minute + now.second / 60.0))
+        total = 0.0
+        for eid in self.device_entries:
+            if self.device_cfg(eid).get(CONF_DEVICE_TYPE) != DeviceType.SIMPLE_APPLIANCE:
+                continue
+            st = self.simple_status(eid, now)
+            if not (st["running"] and st["short"]):
+                continue
+            live = self.get_device_live_power_kw(eid)
+            rest_in_hour = live * min(st["remaining_h"], minutes_left / 60.0)
+            total += max(0.0, live - rest_in_hour / (minutes_left / 60.0))
+        return round(total, 3)
 
     def _update_appliances(self, now: datetime) -> None:
         """Learn the program register and replan when a program is set/started/ended."""
@@ -2651,6 +2727,13 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                      "ev_warnings": list(self.ev_warnings.get(eid, {}).values()),
                      **self._ev_finish_attrs(eid, now),
                      "commanded_current_a": self._last_ev_target_a.get(eid)}
+        elif dtype == DeviceType.SIMPLE_APPLIANCE:
+            st = self.simple_status(eid, now)
+            entities.update(committed=None, priority_now=None, state=d.get(CONF_SA_STATE_ENTITY))
+            extra = {"running": st["running"], "run_kwh": st["run_kwh"], "run_minutes": round(st["duration_h"] * 60),
+                     "runs_per_day": st["runs_per_day"], "daily_kwh": st["daily_kwh"],
+                     "remaining_min": round(st["remaining_h"] * 60) if st["running"] else None,
+                     "short_run": st["short"]}
         elif dtype == DeviceType.APPLIANCE:
             s_ = self.appliance_status(eid, now)
             entities.update(committed=None, priority_now=None, **{f"appl_{k}": v for k, v in s_["roles"].items()})

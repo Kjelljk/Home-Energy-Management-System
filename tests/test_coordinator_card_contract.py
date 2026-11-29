@@ -751,3 +751,46 @@ def test_v2140_several_window_sensors_per_zone(coordinator):
     assert z["window_open"] and z["windows_open"] == ["Terrace door"] and len(z["window_sensors"]) == 2
     st["binary_sensor.b"] = _State("off")
     assert not c.open_windows(c.zone_windows["z1"])
+
+
+def test_v2140_simple_appliance_short_run_does_not_trigger_protection(coordinator):
+    from custom_components.power_controller.const import DeviceType, PhasePair
+    c = coordinator
+    st = {}
+    old_get = c.hass.states.get
+    c.hass.states = type("S", (), {"get": staticmethod(lambda e: st.get(e) or old_get(e))})()
+    c.register_subentry(_Entry("CM", "Kaffetrakter", {
+        "entry_type": "device", "device_type": DeviceType.SIMPLE_APPLIANCE, "phase_pair": PhasePair.L1_L3,
+        "nominal_power_kw": 2.0, "simple_run_kwh": 0.2, "simple_runs_per_day": 3,
+        "power_sensor": "sensor.cm_power"}))
+    assert c.committed["CM"] is False                                  # read only
+    st["sensor.cm_power"] = _State(5, {"unit_of_measurement": "W"})
+    s0 = c.simple_status("CM", NOW)
+    assert not s0["running"] and s0["duration_h"] == pytest.approx(0.1) and s0["short"] and s0["daily_kwh"] == pytest.approx(0.6)
+    st["sensor.cm_power"] = _State(1950, {"unit_of_measurement": "W"})
+    c._update_simple_appliances(NOW - timedelta(minutes=2))            # started 2 min ago
+    s1 = c.simple_status("CM", NOW)
+    assert s1["running"] and s1["remaining_h"] == pytest.approx(0.1 - 2 / 60, abs=1e-3)
+    # 1.95 kW for 4 more minutes is ~0.13 kWh, not 1.95 kW x 40 min = 1.3 kWh
+    corr = c.short_run_correction_kw(NOW)
+    rest = 1.95 * (0.1 - 2 / 60)
+    assert corr == pytest.approx(1.95 - rest / (40 / 60), abs=0.01)
+    a = c.device_attributes("CM")
+    assert a["running"] and a["remaining_min"] == 4 and a["entities"]["committed"] is None
+    spec = c._device_spec("CM", {})
+    assert spec["committed"] is False and spec["daily_kwh"] == pytest.approx(0.6) and spec["running_rest_kwh"] > 0
+
+
+def test_v2140_simple_appliance_forecast_in_plan(base_timestamp):
+    from custom_components.power_controller.const import DeviceType, PhasePair
+    from custom_components.power_controller.planner import EnergyPlanner
+    dev = {"entry_id": "cm", "device_type": DeviceType.SIMPLE_APPLIANCE, "phase_pair": PhasePair.L1_L3,
+           "nominal_power_kw": 2.0, "committed": False, "daily_kwh": 0.6, "running_rest_kwh": 0.1,
+           "occupied_mask_72h": ([False] * 6 + [True] * 18) * 3}
+    p = EnergyPlanner()
+    plan = p.optimize_72h(now=base_timestamp, mode="Home", prices_72h=[1.0] * 72, outdoor_temps_72h=[5.0] * 72,
+                          baseload_72h=[0.3] * 72, tariff_limit_kw=10.0, phase_limit_a=63.0, devices=[dev])
+    assert "cm" in p.last_result.forecast_only
+    assert plan["cm"][0] == pytest.approx(0.1)                       # rest of the run now
+    assert plan["cm"][6] == pytest.approx(0.6 / 18, abs=1e-3)        # spread over awake hours
+    assert sum(plan["cm"][24:48]) == pytest.approx(0.6, abs=0.01)

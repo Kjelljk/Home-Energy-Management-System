@@ -37,6 +37,9 @@ from .const import (
     CONF_APPLIANCE_DEVICE,
     CONF_APPL_DEFAULT_KWH,
     CONF_APPL_DEFAULT_H,
+    CONF_SA_RUN_KWH,
+    CONF_SA_RUNS_PER_DAY,
+    CONF_SA_STATE_ENTITY,
     CONF_APPL_RUNNING_STATES,
     CONF_APPL_DELAYED_STATES,
     APPLIANCE_ROLE_CONF,
@@ -392,6 +395,20 @@ def _device_schema(
             }
         )
 
+    if device_type == DeviceType.SIMPLE_APPLIANCE:
+        return vol.Schema(
+            {
+                vol.Required("name", default=d.get("name", "Coffee maker")): str,
+                _opt(CONF_POWER_SENSOR, d): selector.EntitySelector(selector.EntitySelectorConfig(domain="sensor")),
+                _opt(CONF_SA_STATE_ENTITY, d): selector.EntitySelector(
+                    selector.EntitySelectorConfig(domain=["switch", "binary_sensor", "input_boolean", "sensor"])),
+                vol.Required(CONF_PHASE_PAIR, default=d.get(CONF_PHASE_PAIR, PhasePair.L1_L2)): phase_sel,
+                vol.Required(CONF_NOMINAL_POWER_KW, default=_dv(d, CONF_NOMINAL_POWER_KW, 1.5, float)): vol.Coerce(float),
+                vol.Required(CONF_SA_RUN_KWH, default=_dv(d, CONF_SA_RUN_KWH, 0.1, float)): vol.Coerce(float),
+                vol.Required(CONF_SA_RUNS_PER_DAY, default=_dv(d, CONF_SA_RUNS_PER_DAY, 2.0, float)): vol.Coerce(float),
+            }
+        )
+
     if device_type == DeviceType.APPLIANCE:
         roles = {}
         for role, key in APPLIANCE_ROLE_CONF.items():
@@ -477,6 +494,7 @@ class PowerControllerConfigFlow(ConfigFlow, domain=DOMAIN):
             {"value": DeviceType.CLIMATE_HOTWATER.value, "label": "Climate (Hotwater)"},
             {"value": DeviceType.SWITCH.value, "label": "Switch"},
             {"value": DeviceType.APPLIANCE.value, "label": "Household appliance (read only – dishwasher, oven, washer)"},
+            {"value": DeviceType.SIMPLE_APPLIANCE.value, "label": "Simple appliance (read only – coffee maker, kettle, toaster)"},
             {"value": ENTRY_TYPE_ZONE, "label": "Thermal Zone (Thermodynamic Model)"},
         ]
         schema = vol.Schema(

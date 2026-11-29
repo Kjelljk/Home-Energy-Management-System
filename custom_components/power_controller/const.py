@@ -94,6 +94,11 @@ class DeviceType(StrEnum):
     CLIMATE_HOTWATER = "climate_hotwater"
     SWITCH = "switch"
     APPLIANCE = "appliance"          # read-only household appliance (dishwasher, oven, washer …)
+    SIMPLE_APPLIANCE = "simple_appliance"   # 2.14.0: simple uncontrolled consumer (coffee maker, kettle …)
+
+
+# never controlled by Power Controller – only planned around (forecast) and shown
+READ_ONLY_TYPES = frozenset({DeviceType.APPLIANCE, DeviceType.SIMPLE_APPLIANCE})
 
 
 class PhasePair(StrEnum):
@@ -244,6 +249,11 @@ SERVICE_APPLIANCE_PROGRAM = "appliance_program"
 CONF_APPLIANCE_DEVICE = "appliance_device"          # HA device (e.g. Home Connect Alt) – roles auto-detected
 CONF_APPL_DEFAULT_KWH = "appliance_default_kwh"
 CONF_APPL_DEFAULT_H = "appliance_default_duration_h"
+CONF_SA_RUN_KWH = "simple_run_kwh"                   # simple appliance: energy per run
+CONF_SA_RUNS_PER_DAY = "simple_runs_per_day"         # simple appliance: expected runs per day
+CONF_SA_STATE_ENTITY = "simple_state_entity"         # optional: on while it runs (switch/plug/binary sensor)
+SA_SHORT_RUN_H = 1.0          # runs up to this long are "short": no reaction in the hour projection
+SA_RUNNING_FRACTION = 0.3     # running when the power sensor shows > 30 % of the power per run
 CONF_APPL_RUNNING_STATES = "appliance_running_states"   # extra state values meaning "running" (comma list)
 CONF_APPL_DELAYED_STATES = "appliance_delayed_states"   # extra state values meaning "delayed start"
 APPLIANCE_ROLE_CONF = {   # role -> config key (explicit choice overrides auto-detection)
