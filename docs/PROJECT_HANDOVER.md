@@ -4,10 +4,10 @@
 without the earlier conversation. Read this first, then `README.md` (features) and
 `CHANGELOG.md` (per version).
 
-**Current version:** 2.13.1. **Repository:** https://github.com/Kjelljk/Home-Energy-Management-System (public). **Status:**
-- Pure-Python engines: unit-tested (128 tests pass, ~7 s).
-- HA layer: syntax/undefined-name checked; options flow and the card contract/panel feed are
-  exercised with HA stubs. **Never run in a real Home Assistant instance yet.**
+**Current version:** 2.14.0. **Repository:** https://github.com/Kjelljk/Home-Energy-Management-System (public). **Status:**
+- Pure-Python engines: unit-tested (154 tests pass, ~2 s).
+- HA layer: options flow and the card contract/panel feed are exercised with HA stubs. Running in
+  the owner's Home Assistant since 2.13.1; 2.14.0 is not yet run in HA.
 - Frontend JS: exercised in Chromium with a mock `hass` (all buttons/steppers/selects, panel tabs,
   drag/arrow priorities, light/dark/custom themes, 390 px phone width). Not yet in real HA.
 
@@ -26,7 +26,7 @@ without the earlier conversation. Read this first, then `README.md` (features) a
 1. v1 spec by the owner → Gemini v2.1 spec + first code (MILP, untested, many critical bugs).
 2. 2.2 rewrite (LP planner, editable grid tariff, persistence, robustness) → 2.3 overload
    acceptance + English only → 2.4 shadow evaluation (Norgespris vs. spot) → 2.5 occupancy and
-   home office → 2.6 object card, overview panel, plan-index bug fix → 2.6.1 hassfest/HACS fixes and brand icon → (2.7.0 = owner's own upload) → 2.8.0 uncommitted devices in the plan, occupancy selector, Norgespris remaining, panel split per module with live flow and history, optional-field fix → 2.9.0 15-minute planning, command patience, EV no-deadline + minimum SoC, heater type, Settings page, full-screen charts → 2.10.0 partial lending, calmer heat pump (30 min, PI hysteresis, hourly setpoints), thermal-model view/reset/manual, help texts, priority-stacked plan → 2.10.1/2.10.2 OCPP TxProfile on the active transaction, EV start sequence fix (never below min current), car target SoC entity → 2.11.0 hourly energy rewrite (integrated grid power / hourly sensor, close-on-detect, month rebuilt from recorder statistics), no reload on config changes, notifications, EV delay only beyond 24 h → 2.11.1 plausibility check of statistics hours (fuse limit, spread over gaps, own measured hours trusted) so lumped hours cannot lock a high capacity step → 2.12.0 fixed tariff selector (in-use step internal), safe mode latched to end of hour, learning hot-water model, EV connector status / car current limiter, zoomable charts, dashboard layout fixes → 2.12.1 freshness via last_reported, no staleness gate on device power sensors, power_source labels, live values from HA states in card/panel, collapsible EV details, masonry Devices page → 2.13.0 start-up grace for safe mode (latch only after a real outage), read-only household appliance type with Home Connect auto-detection and a per-program energy register → 2.13.1 live flow: not-controlled devices under Baseload fed from Grid, collapsible appliance card, EV status/measurement warnings + configured-sensor overview, grid-tariff period editor on the Settings page (websocket power_controller/tariff_period), readable/own program names.
+   home office → 2.6 object card, overview panel, plan-index bug fix → 2.6.1 hassfest/HACS fixes and brand icon → (2.7.0 = owner's own upload) → 2.8.0 uncommitted devices in the plan, occupancy selector, Norgespris remaining, panel split per module with live flow and history, optional-field fix → 2.9.0 15-minute planning, command patience, EV no-deadline + minimum SoC, heater type, Settings page, full-screen charts → 2.10.0 partial lending, calmer heat pump (30 min, PI hysteresis, hourly setpoints), thermal-model view/reset/manual, help texts, priority-stacked plan → 2.10.1/2.10.2 OCPP TxProfile on the active transaction, EV start sequence fix (never below min current), car target SoC entity → 2.11.0 hourly energy rewrite (integrated grid power / hourly sensor, close-on-detect, month rebuilt from recorder statistics), no reload on config changes, notifications, EV delay only beyond 24 h → 2.11.1 plausibility check of statistics hours (fuse limit, spread over gaps, own measured hours trusted) so lumped hours cannot lock a high capacity step → 2.12.0 fixed tariff selector (in-use step internal), safe mode latched to end of hour, learning hot-water model, EV connector status / car current limiter, zoomable charts, dashboard layout fixes → 2.12.1 freshness via last_reported, no staleness gate on device power sensors, power_source labels, live values from HA states in card/panel, collapsible EV details, masonry Devices page → 2.13.0 start-up grace for safe mode (latch only after a real outage), read-only household appliance type with Home Connect auto-detection and a per-program energy register → 2.13.1 live flow: not-controlled devices under Baseload fed from Grid, collapsible appliance card, EV status/measurement warnings + configured-sensor overview, grid-tariff period editor on the Settings page (websocket power_controller/tariff_period), readable/own program names → 2.14.0 (owner's list after 24 h in operation): capacity step only with approval (pending step, accept/keep), occupancy select stops at the next scheduled change (cold-morning fix), room types living room/bedroom + bedroom select + learning start margin, hvac_action power, hot-water sensor watch + safe mode, heat-pump commit grace, EV finish from plan, price lists with valid-from on the Settings page, neutral tariff preset, production help texts, notification icons, Devices grouped, several window sensors, simple appliance type with short-run projection, washer register per temperature, status text sensor, own schedules with week-grid editor.
 
 ---
 
@@ -63,6 +63,8 @@ real-time loop); `plans_72h` / `plan_result` are the hourly view for UI, history
 | `hotwater_model.py` | learning tank model: standby loss, heat-up, hourly use profile (workday/day off) |
 | `appliance_model.py` | household appliances: state/time parsing, Home Connect role detection, program energy register, expected load |
 | `actuation.py` | command patience (`should_send_command`), control settings, EV minimum-SoC deadline |
+| `status_text.py` | household status text (what the household notices) for `sensor.power_controller_status` |
+| `schedules.py` | own schedules: blocks per weekday, 72-h mask, summary, store with device assignments |
 
 ### Home Assistant layer
 | Module | Responsibility |
@@ -73,7 +75,7 @@ real-time loop); `plans_72h` / `plan_result` are the hourly view for UI, history
 | `storage.py` | `Store` wrapper (settings, runtime, peaks, shadow, occupancy, thermal models) |
 | `sensor/number/select/switch/datetime/time/binary_sensor.py` | entities |
 | `www/power-controller-object-card.js` | object card + visual editor (vanilla web component) |
-| `www/power-controller-panel.js` | overview panel (Overview / Devices / Priorities) |
+| `www/power-controller-panel.js` | overview panel (Overview / Price / Plan / Distribution / Devices / Priorities / Schedules / Settings) |
 
 ### Frontend contracts
 - **Object card** reads only `sensor.pc_<device>_plan` attributes (`coordinator.device_attributes`):
@@ -126,6 +128,14 @@ real-time loop); `plans_72h` / `plan_result` are the hourly view for UI, history
 13. **Super-user vs. users:** overview panel is admin-only; object cards go on everyday dashboards.
 14. **Robustness:** service calls via `_safe_call`; one failing device never stops the loop.
 15. **Everything persists** across restarts.
+16. **(2.14.0) A higher capacity step needs the user's approval** (`price_engine.approved_tariff_kw`,
+    `pending_tariff_kw`); while pending, the hour allowance is only the step in use.
+17. **(2.14.0) The occupancy select applies until the next scheduled change**, not blindly for two
+    hours. Bedrooms have their own select (2 plan hours, real time), reset when the house matches or
+    after 12 h. Living rooms get `comfort_lead_min` (60/30/0 by model status).
+18. **(2.14.0) Mask precedence:** own schedule > HA schedule helper > occupancy.
+19. **(2.14.0) Short runs of simple appliances** are corrected out of the hour projection
+    (`short_run_kw`); phase limits are never corrected.
 
 ---
 
@@ -177,7 +187,9 @@ node --check custom_components/power_controller/www/*.js
 - Time: workday wake/leave/return/bedtime, day-off wake/bedtime. Datetime: arrival, departure, EV finish-by.
 - Binary sensor: warning (overload state per phase, safe mode).
 - Services: `set_priorities`, `recalculate_plan`, `reset_shadow_evaluation`, `set_home_office`.
-- Websocket (admin): `power_controller/overview`. Panel: `/power-controller`.
+- Sensor: `sensor.power_controller_status` (status text). Per bedroom: `select.pc_<room>_bedroom_state`.
+- Services: also `capacity_step` (accept/keep).
+- Websocket (admin): `power_controller/overview`, `tariff_period`, `tariff`, `schedule`. Panel: `/power-controller`.
 
 ---
 

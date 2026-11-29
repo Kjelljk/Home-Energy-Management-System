@@ -12,7 +12,7 @@ except ImportError:
 
 DOMAIN = "power_controller"
 
-VERSION = "2.13.1"  # keep in sync with manifest.json (used for frontend cache busting)
+VERSION = "2.14.0"  # keep in sync with manifest.json (used for frontend cache busting)
 
 
 PLATFORMS: list[str] = [
@@ -94,6 +94,11 @@ class DeviceType(StrEnum):
     CLIMATE_HOTWATER = "climate_hotwater"
     SWITCH = "switch"
     APPLIANCE = "appliance"          # read-only household appliance (dishwasher, oven, washer …)
+    SIMPLE_APPLIANCE = "simple_appliance"   # 2.14.0: simple uncontrolled consumer (coffee maker, kettle …)
+
+
+# never controlled by Power Controller – only planned around (forecast) and shown
+READ_ONLY_TYPES = frozenset({DeviceType.APPLIANCE, DeviceType.SIMPLE_APPLIANCE})
 
 
 class PhasePair(StrEnum):
@@ -178,6 +183,11 @@ LEND_MARGIN_FRACTION = 0.15
 CONF_HEATER_KIND = "heater_kind"     # how the device delivers power (information for PC)
 HEATER_STEPLESS = "stepless"         # modulates its power (heat pump, inverter)
 HEATER_ON_OFF = "on_off"             # full power or nothing (panel heater, cable, element)
+HOTWATER_SENSOR_WARN_S = 30 * 60     # switch / tank sensor silent this long -> warning
+HOTWATER_SAFE_MODE_S = 2 * 3600      # tank temperature silent this long -> hot-water safe mode (heat)
+HVAC_ACTION_MAX_AGE_S = 300
+COMMIT_GRACE_S = 30 * 60             # after commit / start-up: regulated heaters may be adjusted sooner ...
+COMMIT_GRACE_COMMANDS = 3            # ... up to this many commands at the normal (short) interval          # hvac_action counts as live power only if reported within 5 min
 
 # Config keys - EV Charger
 CONF_EV_AVAILABILITY_SWITCH = "ev_availability_switch"
@@ -220,12 +230,14 @@ CONF_MIN_TEMP_ENTITY = "min_temp_entity"
 CONF_ENABLE_PI_GOVERNOR = "enable_pi_governor"
 CONF_DAILY_QUOTA_HOURS = "daily_quota_hours"
 CONF_TANK_VOLUME_L = "tank_volume_l"
+CONF_ROOM_TYPE = "room_type"           # living_room | bedroom (heating, 2.14.0)
 CONF_COMFORT_DURING = "comfort_during"   # occupancy states needing comfort (heating)
 CONF_HOME_OFFICE_WEEKDAYS = "home_office_weekdays"
 
 # Service names
 SERVICE_SET_PRIORITIES = "set_priorities"
 SERVICE_RECALCULATE_PLAN = "recalculate_plan"
+SERVICE_CAPACITY_STEP = "capacity_step"
 SERVICE_RESET_SHADOW = "reset_shadow_evaluation"
 SERVICE_SET_HOME_OFFICE = "set_home_office"
 SERVICE_THERMAL_MODEL = "thermal_model"
@@ -237,12 +249,18 @@ SERVICE_APPLIANCE_PROGRAM = "appliance_program"
 CONF_APPLIANCE_DEVICE = "appliance_device"          # HA device (e.g. Home Connect Alt) – roles auto-detected
 CONF_APPL_DEFAULT_KWH = "appliance_default_kwh"
 CONF_APPL_DEFAULT_H = "appliance_default_duration_h"
+CONF_SA_RUN_KWH = "simple_run_kwh"                   # simple appliance: energy per run
+CONF_SA_RUNS_PER_DAY = "simple_runs_per_day"         # simple appliance: expected runs per day
+CONF_SA_STATE_ENTITY = "simple_state_entity"         # optional: on while it runs (switch/plug/binary sensor)
+SA_SHORT_RUN_H = 1.0          # runs up to this long are "short": no reaction in the hour projection
+SA_RUNNING_FRACTION = 0.3     # running when the power sensor shows > 30 % of the power per run
 CONF_APPL_RUNNING_STATES = "appliance_running_states"   # extra state values meaning "running" (comma list)
 CONF_APPL_DELAYED_STATES = "appliance_delayed_states"   # extra state values meaning "delayed start"
 APPLIANCE_ROLE_CONF = {   # role -> config key (explicit choice overrides auto-detection)
     "operation_state": "appl_operation_state",
     "active_program": "appl_active_program",
     "selected_program": "appl_selected_program",
+    "temperature": "appl_temperature",
     "start_in": "appl_start_in",
     "finish_at": "appl_finish_at",
     "remaining": "appl_remaining",

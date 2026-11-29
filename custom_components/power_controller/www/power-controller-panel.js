@@ -12,7 +12,7 @@
  * Data: websocket "power_controller/overview" every 10 s; recorder history/statistics every 60 s.
  * Styling: Home Assistant theme variables only. No external dependencies.
  */
-const PCP_VERSION = "2.13.1";
+const PCP_VERSION = "2.14.0";
 const PCP_IMG = "/power_controller_frontend/img";
 const PCP_COLORS = ["#f97316", "#8b5cf6", "#06b6d4", "#22c55e", "#ec4899", "#eab308", "#3b82f6", "#14b8a6", "#ef4444", "#a855f7"];
 const PCP_STATUS = {
@@ -23,31 +23,32 @@ const PCP_OCC = {
   home_awake: ["Home & awake", "var(--success-color, #43a047)"], home_office: ["Home office", "#8b5cf6"],
   away_work: ["Away (work)", "var(--divider-color, #ccc)"], sleep: ["Sleeping", "#3b4a8a"], out_of_town: ["Out of town", "#888"],
 };
-const PCP_TYPE = { climate_heating: "Heating", climate_hotwater: "Hot water", ev_charger: "EV charger", switch: "Switch", appliance: "Appliance" };
-const PCP_TABS = [["ov", "Overview"], ["pr", "Price"], ["pl", "Plan"], ["di", "Distribution"], ["dv", "Devices"], ["po", "Priorities"], ["se", "Settings"]];
+const PCP_TYPE = { climate_heating: "Heating", climate_hotwater: "Hot water", ev_charger: "EV charger", switch: "Switch", appliance: "Appliance", simple_appliance: "Simple appliance" };
+const PCP_TABS = [["ov", "Overview"], ["pr", "Price"], ["pl", "Plan"], ["di", "Distribution"], ["dv", "Devices"], ["po", "Priorities"], ["sc", "Schedules"], ["se", "Settings"]];
+const PCP_CAT = { alarm: "Alarm", error: "Error", irregular: "Irregular", prewarning: "Early warning", decision: "Decision", info: "Info" };
 /* ---- help texts for the Settings page (key = entity key) ---- */
 const PCP_HELP = {
   price_model: "Which energy price you pay. Decides the energy part of the hourly/15-minute price the planner optimises against. The grid tariff is added on top in all models.",
-  norgespris: "Fixed Norgespris energy price, NOK/kWh excl. VAT (0.40 in 2026). Used up to the monthly volume.",
+  norgespris: "Fixed Norgespris energy price, NOK/kWh excl. VAT, as set by the authorities. Used up to the monthly volume.",
   norgespris_volume: "Monthly volume (kWh) at Norgespris. Consumption above it is billed at spot price.",
   supplier_markup: "Your electricity supplier's mark-up per kWh excl. VAT (spot agreements). Added to the energy price.",
   support_threshold: "Strømstøtte: the state pays a share of the spot price above this level (NOK/kWh excl. VAT).",
-  support_rate: "Strømstøtte: the share (%) of the spot price above the threshold that is covered (90 % in 2026).",
+  support_rate: "Strømstøtte: the share (%) of the spot price above the threshold that is covered, as set by the authorities.",
   vat: "VAT in percent. All prices you enter excl. VAT are multiplied by (1 + VAT).",
-  tariff: "Capacity step (kapasitetsledd) you aim to stay inside. The limiter keeps every hour below this step; if the month's top-3 hours already exceed it, the higher step is shown.",
+  tariff: "Capacity step (kapasitetsledd) you aim to stay inside. The limiter keeps every hour below this step. If the month's top-3 hours point to a higher step, you are asked to accept it – Power Controller never takes a higher step by itself.",
   shadow_model: "The price model the shadow evaluation compares your bill against. It never controls anything.",
   shadow_extra_fee: "A fixed monthly fee for the alternative agreement (e.g. a spot agreement's fee), added in the comparison.",
   grid_default: "Grid energy charge (energiledd) for all hours that are not covered by a period, e.g. nights and weekends.",
   grid_fee: "Consumption tax (forbruksavgift) + Enova fee per kWh. Added to every hour.",
-  grid_period: "Grid energy charge for this period of the active price list. Hours, days and months are edited below under Grid tariff periods.",
-  workday_wake: "Workday: when you usually get up. Comfort rooms are warm from this time.",
+  grid_period: "Grid energy charge for this period of the price list in use. Hours, days and months are edited below under Grid tariff.",
+  workday_wake: "Workday: when you usually get up. Living rooms are warm from this time.",
   workday_leave: "Workday: when you usually leave for work. After this the house counts as away (or home office).",
   workday_back: "Workday: when you usually come home. Rooms are pre-heated to be warm at this time.",
   workday_sleep: "Workday: when you usually go to bed. Night temperatures apply after this (may be after midnight).",
   free_day_wake: "Day off (weekend/holiday): when you usually get up.",
   free_day_sleep: "Day off: when you usually go to bed.",
   mode: "Where the household is in the coming days – used for the long-term plan.",
-  occupancy_select: "The situation right now. Set it yourself or from an automation; it stays until changed. It decides the current hour, the times above decide later hours.",
+  occupancy_select: "The situation right now. Set it yourself or from an automation; it stays until changed. It decides the current hour until the next scheduled change (e.g. wake-up time); the times above decide later hours.",
   priority_profile: "Temporarily shifts the weights of the plan priority list for groups of devices, without rearranging the list. Only affects planning, not real-time distribution.",
   arrival_time: "When you expect to be home again (with Mode Away/Arriving). Heating starts in time to be warm at arrival.",
   departure_time: "When you plan to leave (with Mode Home). Used for planning only – it never switches anything by itself.",
@@ -55,7 +56,7 @@ const PCP_HELP = {
   baseload_daytime: "Extra uncontrolled consumption while someone is home and awake (cooking, lights, TV), kW.",
   internal_limit: "Your main fuse per phase (A). The grid limiter never plans or distributes above it.",
   cmd_interval: "Minimum time between two commands to the same device (setpoint or charging current). Reductions that protect the tariff step or a phase are sent at once.",
-  regulated_interval: "Minimum time between setpoint changes for heaters regulated by an external room sensor (typically heat pumps). Longer than for other devices to avoid wearing the compressor with frequent up/down changes. Urgent reductions still go out at once.",
+  regulated_interval: "Minimum time between setpoint changes for heaters regulated by an external room sensor (typically heat pumps). Longer than for other devices to avoid wearing the compressor with frequent up/down changes. In the first 30 minutes after a device is committed, up to 3 corrections may follow at the normal interval. Urgent reductions still go out at once.",
   ev_min_step: "The EV charging current is only changed when the new value differs by at least this many amperes (start/stop always allowed).",
   setpoint_min_step: "A climate setpoint is only changed when the new value differs by at least this many degrees.",
   ev_delay_penalty: "For EVs without a deadline. Waiting is free for the first 24 hours (the cheapest hours tonight/tomorrow are simply used). Only waiting beyond 24 h costs this much per kWh and hour, so charging is not postponed for days to save a few øre. 2 øre/kWh/h: waiting 10 h beyond 24 h must save more than 20 øre/kWh.",
@@ -116,7 +117,8 @@ const pHH = (d) => `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinut
 /* live power text for a device: controlled = live / granted, not controlled = measured only */
 const pEst = (x) => (["measured", "measured_current", "off", undefined].includes(x.power_source) ? "" : "*");
 const pLive = (x) => (x.committed ? `${pF(x.live_kw)}${pEst(x)} / ${pF(x.allocated_kw)} kW`
-  : (x.power_source === "measured" ? `${pF(x.live_kw)} kW measured` : "no power sensor"));
+  : (x.power_source === "measured" ? `${pF(x.live_kw)} kW measured`
+    : x.power_source === "hvac_action" ? `${pF(x.live_kw)} kW (from heating/idle)` : "no power sensor"));
 const pNok = (v) => (pN(v) === null ? "–" : Math.round(v).toLocaleString("nb-NO"));
 const pDay = (d) => d.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" });
 const pMs = (v) => (typeof v === "number" ? (v > 1e12 ? v : v * 1000) : Date.parse(v));
@@ -390,7 +392,7 @@ class PowerControllerPanel extends HTMLElement {
 
         <section id="v-ov">
           <h3 class="sec"><span>Now &amp; history</span><small>measured · updates every 10 s · charts: scroll/pinch to zoom, drag to pan, scroll on the left axis to stretch it, double-click to reset</small></h3>
-          <div id="safe"></div>
+          <div id="safe"></div><div id="steppend"></div>
           <div class="kpis" id="kpis"></div>
           <div class="row half">
             <div class="card"><div class="hd"><div><h2>Power per device · last hour</h2><div class="hint">kW, measured, stacked by plan priority (1 at the bottom). "Other" = grid − controllable devices. Live values in the legend.</div></div></div>
@@ -428,7 +430,7 @@ class PowerControllerPanel extends HTMLElement {
             <div class="legend" id="lg-pl"></div>
             <div class="chartw" id="cw-pl"><svg id="svg-pl" role="img" aria-label="72 hour energy plan"></svg><div class="tip" id="tip-pl"></div></div></div>
           <div class="row">
-            <div class="card"><div class="hd"><div><h2>Occupancy · 7 days</h2><div class="hint">Schedule from the Power Controller times. The selector decides the current hour(s).</div></div></div>
+            <div class="card"><div class="hd"><div><h2>Occupancy · 7 days</h2><div class="hint">Schedule from the Power Controller times. The selector decides the current hour until the next scheduled change.</div></div></div>
               <div id="occsel"></div><div id="occ"></div>
               <div class="keys">${["home_awake", "home_office", "away_work", "sleep"].map((k) => `<span><i class="sw" style="background:${PCP_OCC[k][1]}"></i> ${PCP_OCC[k][0]}</span>`).join("")}</div></div>
             <div class="card"><div class="hd"><div><h2>Plan vs. actual · last 7 days</h2><div class="hint">kWh per hour. Bars: measured · line: what the plan expected</div></div><span class="hint" id="pva"></span></div>
@@ -447,12 +449,13 @@ class PowerControllerPanel extends HTMLElement {
           </div>
         </section>
 
+        <section id="v-sc" hidden><div class="setg tzg" id="schb"></div></section>
         <section id="v-se" hidden>
           <div class="card mb"><div class="hd"><div><h2>Settings</h2><div class="hint">The values you change most often. Changes are saved and the plan is recalculated at once.
-            Sensors, devices, zones, capacity steps, new price lists and adding or removing tariff periods are under Settings → Devices &amp; services.</div></div>
+            Sensors, devices and zones are under Settings → Devices &amp; services.</div></div>
             <a class="btn" href="/config/integrations/integration/power_controller">Open integration settings</a></div></div>
           <div class="setg" id="setg"></div>
-          <div class="hd" style="margin:18px 0 10px"><div><h2>Grid tariff periods</h2><div class="hint">The hours, days and months each grid-tariff price applies to. Periods are checked from the top – the first match decides the price; all other hours use the default price. Press Save on a period to store it; the plan is recalculated at once.</div></div><span id="tfsel"></span></div>
+          <div class="hd" style="margin:18px 0 10px"><div><h2>Grid tariff</h2><div class="hint">Price lists from your grid operator, each valid from a date: the price for other hours, the energy fee, the capacity steps and the periods (hours, days and months) with their own price. Enter next year's list in advance – it takes over on its date. Saving recalculates the plan at once.</div></div><span id="tfsel"></span></div>
           <div class="setg tzg" id="tfe"></div>
           <div class="hd" style="margin:18px 0 10px"><div><h2>Thermal models</h2><div class="hint">What Power Controller has learned about each zone (room). The planner uses this to pre-heat at the right time. Values improve over days to weeks.</div></div></div>
           <div class="setg tzg" id="thz"></div>
@@ -465,7 +468,7 @@ class PowerControllerPanel extends HTMLElement {
           <div class="card" id="nlog"></div>
         </section>
 
-        <section id="v-dv" hidden><div class="hd"><div><h2>Devices</h2><div class="hint">The object cards for everyday dashboards (custom:power-controller-object-card)</div></div></div><div class="dcs" id="cards"></div></section>
+        <section id="v-dv" hidden><div class="hd"><div><h2>Devices</h2><div class="hint">The cards for everyday dashboards. Add one with the card type “Power Controller object”.</div></div></div><div id="cards"></div></section>
 
         <section id="v-po" hidden><div class="row">
           <div class="card"><div class="hd"><div><h2>Priority order</h2><div class="hint" id="prh"></div></div>
@@ -570,13 +573,15 @@ class PowerControllerPanel extends HTMLElement {
     const occ = PCP_OCC[d.occupancy] || [d.occupancy, ""];
     const solved = d.plan.solved ? pHH(new Date(d.plan.solved)) : "–";
     r.getElementById("pills").innerHTML = (d.kpi.startup_wait ? `<span class="pill warn">Waiting for grid meter</span>` : "") + (d.kpi.safe_mode ? `<span class="pill bad"><span class="dot" style="background:var(--error-color)"></span><b>SAFE MODE</b></span>` : "")
-      + (d.kpi.step_locked ? `<span class="pill warn">Step locked <b>${pF(d.kpi.active_step_kw, 0)} kW</b></span>` : "") + `<span class="pill"><span class="dot" style="background:${d.kpi.warning ? "var(--warning-color)" : "var(--success-color)"}"></span>Mode <b>${pE(d.mode)}</b></span>
+      + (d.kpi.pending_step_kw > 0 ? `<span class="pill bad">Step approval needed <b>${pF(d.kpi.pending_step_kw, 0)} kW</b></span>` : "")
+      + (d.kpi.step_locked ? `<span class="pill warn">Step accepted <b>${pF(d.kpi.active_step_kw, 0)} kW</b></span>` : "") + `<span class="pill"><span class="dot" style="background:${d.kpi.warning ? "var(--warning-color)" : "var(--success-color)"}"></span>Mode <b>${pE(d.mode)}</b></span>
       <span class="pill">Occupancy <b>${pE(occ[0])}</b></span><span class="pill">Price model <b>${pE(d.price_model)}</b></span>
       <span class="pill">Plan <b>${solved}</b> · ${pE((d.plan.solver || "").toUpperCase())} ${pF(d.plan.solve_ms, 0)} ms</span>`;
     this._redrawCharts();
     this._applyLive();
     if (this._tab === "dv") this._renderCards(d);
     if (this._tab === "po") this._renderPrio();
+    if (this._tab === "sc") this._renderSchedules(d);
     if (this._tab === "se") this._renderSettings(d);
   }
 
@@ -743,11 +748,12 @@ class PowerControllerPanel extends HTMLElement {
       ? `<div class="safe"><b>SAFE MODE</b> · budget limited to the safe value${k.safe_mode_latched ? ` until ${pHH(new Date(new Date(d.now).setMinutes(60, 0, 0)))}` : " while the grid reading is missing"}.
          ${k.safe_mode_sensor_ok ? "The grid sensor is back – safe mode is held to the end of the hour." : "The grid power sensor is not updating – check the meter / HAN reader."}
          ${k.safe_mode_since ? `Since ${pHH(new Date(k.safe_mode_since))}.` : ""}</div>` : "";
+    this._renderStepPending(k);
     r.getElementById("kpis").innerHTML = this._kpiHtml([
       ["Grid power", `<span data-live="grid">${pF(k.grid_power_kw)}</span>`, "kW", `whole house · limit now ${pF(k.limit_now_kw)} kW`, this._pct(k.grid_power_kw, k.limit_now_kw), k.grid_power_kw > k.limit_now_kw ? "var(--error-color)" : "var(--primary-color)"],
       ["This hour", pF(k.energy_this_hour_kwh), "kWh", `projected ${pF(k.energy_projected_kwh, 1)} of ${pF(k.hour_allowance_kwh)} kWh allowed · avg 60 min ${pF(k.p_avg_60m_kw)} kW · ${k.hour_energy_source === "hour_sensor" ? "hour sensor" : "integrated grid power"}`, this._pct(k.energy_projected_kwh, k.hour_allowance_kwh), k.energy_projected_kwh > k.hour_allowance_kwh ? "var(--warning-color)" : "var(--success-color)"],
       ["Capacity step", `${lower}–${pF(k.active_step_kw, 0)}`, "kW",
-        (k.step_locked ? `<span class="warnt">⚠ selected ${selLower}–${pF(k.selected_step_kw, 0)} kW · in use ${lower}–${pF(k.active_step_kw, 0)} kW (locked by this month's top-3)</span> · ` : `selected step · `)
+        (k.step_locked ? `<span class="warnt">⚠ selected ${selLower}–${pF(k.selected_step_kw, 0)} kW · in use ${lower}–${pF(k.active_step_kw, 0)} kW (accepted for this month)</span> · ` : `selected step · `)
         + `top-3 average ${pF(k.top3_mean_kw)} kWh/h · ${pNok(k.capacity_charge_nok)} NOK`, this._pct(k.top3_mean_kw, k.active_step_kw), k.step_locked ? "var(--error-color)" : "var(--warning-color)", k.step_locked ? "warnv" : ""],
       ["Price now", pF(pn.total), "NOK/kWh", `energy ${pF(pn.energy)} + grid ${pF(pn.grid)}${pn.period ? ` (${pE(pn.period)})` : ""}`],
       ["Month to date", pNok(k.month_cost_nok), "NOK", `${pNok(k.month_energy_kwh)} kWh · ${k.month_source?.source === "statistics" ? `from meter statistics${k.month_source.missing_hours ? ` (${k.month_source.missing_hours} h missing)` : ""}${k.month_source.corrected_hours ? ` · ${k.month_source.corrected_hours} implausible h corrected` : ""}` : "live (no meter statistics)"}`],
@@ -920,7 +926,7 @@ class PowerControllerPanel extends HTMLElement {
 
   _renderTariff(d) {
     const r = this.shadowRoot, t = d.tariff, k = d.kpi, nowD = new Date(d.now), nowMin = nowD.getHours() * 60 + nowD.getMinutes();
-    r.getElementById("tfn").textContent = `${t.name} · valid from ${t.valid_from}`;
+    r.getElementById("tfn").textContent = `Price list in use: ${t.name} · from ${t.valid_from}${t.valid_to ? ` to ${t.valid_to}` : ""}`;
     const names = [...new Set(t.today.map((x) => x.period))];
     const pc = ["#94a3b8", "#64748b", "#a8a29e", "#78716c", "#9ca3af"];
     const colOf = (n) => pc[names.indexOf(n) % pc.length];
@@ -962,7 +968,7 @@ class PowerControllerPanel extends HTMLElement {
     const nl = this.shadowRoot.getElementById("nlog"), nt = d.notifications || {};
     if (nl) {
       nl.innerHTML = `<div class="kv"><span>Service</span><b>${pE(nt.service || "not configured")}</b><span>Active conditions</span><b>${pE((nt.active || []).join(", ") || "none")}</b></div>`
-        + ((nt.log || []).slice().reverse().map((m) => `<div class="nrow"><span class="chip c-${m.level === "error" ? "bad" : "warn"}">${pE(m.level)}</span><b>${pE(m.title.replace("Power Controller: ", ""))}</b><span class="hint">${pE(m.message)}</span><small class="hint">${pDay(new Date(m.ts))} ${pHH(new Date(m.ts))}</small></div>`).join("")
+        + ((nt.log || []).slice().reverse().map((m) => `<div class="nrow"><span class="chip c-${m.level === "error" ? "bad" : m.category === "decision" ? "info" : "warn"}">${m.icon ? `<ha-icon icon="${pE(m.icon)}" style="--mdc-icon-size:16px"></ha-icon> ` : ""}${pE(PCP_CAT[m.category] || m.level)}</span><b>${pE(m.title.replace("Power Controller: ", ""))}</b><span class="hint">${pE(m.message)}</span><small class="hint">${pDay(new Date(m.ts))} ${pHH(new Date(m.ts))}</small></div>`).join("")
           || `<div class="hint">No messages sent yet.</div>`);
       const nb = this.shadowRoot.getElementById("ntest");
       if (nb && !nb._b) { nb._b = true; nb.addEventListener("click", () => { this._call("power_controller", "test_notification", {}); this._say("Test notification sent"); }); }
@@ -1028,7 +1034,36 @@ class PowerControllerPanel extends HTMLElement {
     });
   }
 
-  // ------------------------------------------------------------------ GRID TARIFF PERIODS (2.13.1)
+  // ------------------------------------------------------------------ CAPACITY STEP APPROVAL (2.14.0)
+  _renderStepPending(k) {
+    const box = this.shadowRoot.getElementById("steppend");
+    if (!box) return;
+    const kw = Number(k.pending_step_kw || 0);
+    const sig = kw > 0 ? `${kw}|${k.active_step_kw}|${pF(k.top3_mean_kw)}` : "";
+    if (sig === this._stepSig) return;
+    this._stepSig = sig;
+    if (!kw) { box.innerHTML = ""; return; }
+    box.innerHTML = `<div class="safe" style="border-color:var(--warning-color);background:color-mix(in srgb, var(--warning-color) 10%, transparent)">
+      <b style="color:var(--warning-color)">HIGHER CAPACITY STEP?</b> · The top-3 average is ${pF(k.top3_mean_kw)} kWh/h, which is in the
+      ${pF(kw, 0)} kW step. Power Controller still keeps the house inside the ${pF(k.active_step_kw, 0)} kW step.
+      Check the peaks in the grid operator's app: accept the new step for the rest of the month, or keep the current step if a measurement is wrong.
+      <div class="tzb" style="margin-top:8px"><button type="button" class="btn pri" data-step="accept">Accept ${pF(kw, 0)} kW step</button>
+      <button type="button" class="btn" data-step="keep">Keep current step</button><span class="hint" role="status" id="stepmsg"></span></div></div>`;
+    box.querySelectorAll("[data-step]").forEach((b) => b.addEventListener("click", async () => {
+      const msg = box.querySelector("#stepmsg");
+      msg.textContent = "Saving…";
+      try {
+        await this._hass.callService("power_controller", "capacity_step", { action: b.dataset.step });
+        msg.textContent = b.dataset.step === "accept" ? "Accepted. Replanning." : "Kept. Reminder silenced until tomorrow.";
+        setTimeout(() => this._fetch(), 1200);
+      } catch (err) { msg.textContent = `Not saved: ${err?.message || err}`; }
+    }));
+  }
+
+  // ------------------------------------------------------------------ GRID TARIFF (2.14.0: price lists + periods)
+  /* Price lists (profiles) with a valid-from date, their settings and capacity steps, and ALL
+     their periods (add / delete / reorder / edit). A new list is a copy of the selected one, so
+     next year's prices can be entered in advance; it takes over on its date by itself. */
   _renderTariffEditor(d, box) {
     const te = d.tariff_editor;
     if (!te || !(te.versions || []).length) { box.innerHTML = `<div class="card"><div class="hint">No grid tariff loaded.</div></div>`; return; }
@@ -1039,18 +1074,56 @@ class PowerControllerPanel extends HTMLElement {
     this._tsig = sig;
     const v = te.versions.find((x) => x.id === this._tvid);
     const sel = this.shadowRoot.getElementById("tfsel");
-    sel.innerHTML = te.versions.length > 1 ? `<label class="sf" style="border:0;padding:0"><span>Price list</span><span class="sc2"><select id="tfv">${te.versions.map((x) =>
-      `<option value="${pE(x.id)}" ${x.id === this._tvid ? "selected" : ""}>${pE(x.name)} · from ${pE(x.valid_from)}${x.id === te.active_id ? " (in use)" : ""}</option>`).join("")}</select></span></label>` : "";
-    sel.querySelector("#tfv")?.addEventListener("change", (ev) => { this._tvid = ev.target.value; this._tdirty.clear(); this._tsig = null; this._renderTariffEditor(this._data, box); });
+    if (sel) sel.innerHTML = "";
     const DAYS = [["mon", "Mon"], ["tue", "Tue"], ["wed", "Wed"], ["thu", "Thu"], ["fri", "Fri"], ["sat", "Sat"], ["sun", "Sun"]];
     const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    const ST = { in_use: ["In use", "ok"], upcoming: ["Upcoming", "info"], past: ["Past", "mut"] };
     const hh = (h) => `${String(h).padStart(2, "0")}:00`;
     const vat = v.prices_include_vat ? "incl. VAT" : "excl. VAT";
-    if (!v.periods.length) {
-      box.innerHTML = `<div class="card"><div class="hint">${pE(v.name)} has no periods – every hour uses the default price ${pF(v.default_price, 4)} NOK/kWh (${vat}). Add periods under Configure → Grid tariff.</div></div>`;
-      return;
-    }
-    box.innerHTML = v.periods.map((p, i) => `<div class="card tp" data-pid="${pE(p.id)}">
+    const rerender = () => { this._tdirty.clear(); this._tsig = null; this._renderTariffEditor(this._data, box); };
+    const act = async (action, extra, msg, done) => {
+      if (msg) msg.textContent = "Saving…";
+      try {
+        const res = await this._hass.callWS({ type: "power_controller/tariff", action, version_id: this._tvid, ...extra });
+        this._data.tariff_editor = res;
+        if (action === "add_version" && res.new_id) this._tvid = res.new_id;
+        if (action === "delete_version") this._tvid = res.active_id;
+        if (done) this._say(done);
+        rerender();
+        setTimeout(() => this._fetch(), 1500);
+      } catch (err) { if (msg) msg.textContent = `Not saved: ${err?.message || err}`; }
+    };
+
+    // --- 1. price lists
+    const lists = `<div class="card"><div class="hd"><h2>Price lists</h2></div>
+      <div class="hint" style="margin-bottom:8px">Each price list applies from its date until the next one starts. Select a list to edit it.</div>
+      <div class="tvl" role="list">${te.versions.map((x) => `<button type="button" class="tvr" role="listitem" data-vid="${pE(x.id)}" aria-pressed="${x.id === this._tvid}">
+        <b>${pE(x.name)}</b><span class="hint">from ${pE(x.valid_from)}${x.valid_to ? ` to ${pE(x.valid_to)}` : ""}</span>
+        <span class="chip c-${ST[x.status]?.[1] || "mut"}">${ST[x.status]?.[0] || pE(x.status)}</span></button>`).join("")}</div>
+      <details class="tzm"><summary>New price list</summary>
+        <div class="hint" style="margin:6px 0">A copy of <b>${pE(v.name)}</b> (prices, periods and capacity steps) that starts on the date you choose – e.g. the grid operator's new prices from 1 January.</div>
+        <label class="sf"><span>Name</span><span class="sc2"><input type="text" id="tnn" maxlength="40" placeholder="e.g. Grid tariff from 1 January"></span></label>
+        <label class="sf"><span>Valid from</span><span class="sc2"><input type="date" id="tnd"></span></label>
+        <div class="tzb"><button type="button" class="btn pri" id="tnc">Create</button><span class="hint" role="status" id="tnm"></span></div></details>
+      ${te.versions.length > 1 && v.status !== "in_use" ? `<div class="tzb"><button type="button" class="btn" id="tvdel">Delete ${pE(v.name)}</button><span class="hint" role="status" id="tvdm"></span></div>` : ""}</div>`;
+
+    // --- 2. settings of the selected list
+    const steps = (v.capacity_steps || []).map((s_) => `<div class="tsr"><label><span class="sr">Up to kW</span><input type="number" data-s="upper" min="0" step="0.5" value="${pE(s_.upper_kw)}" inputmode="decimal" aria-label="Upper limit kW (0 = and above)"></label>
+        <label><span class="sr">NOK per month</span><input type="number" data-s="nok" min="0" step="1" value="${pE(s_.monthly_nok)}" inputmode="decimal" aria-label="NOK per month"></label>
+        <button type="button" class="lnk" data-s="del" aria-label="Remove step">Remove</button></div>`).join("");
+    const settings = `<div class="card tp" data-pid="__ver"><div class="hd"><label class="tpn"><span class="sr">Name</span><input type="text" data-v="name" value="${pE(v.name)}" maxlength="40" aria-label="Price list name"></label>
+        <span class="chip c-${ST[v.status]?.[1] || "mut"}">${ST[v.status]?.[0] || ""}</span></div>
+      <label class="sf"><span>Valid from${this._help("The first day this price list applies. It applies until the day before the next list starts.")}</span><span class="sc2"><input type="date" data-v="valid_from" value="${pE(v.valid_from)}"></span></label>
+      <label class="sf"><span>Price other hours${this._help(`Grid energy charge (energiledd) for all hours no period covers, entered ${vat}.`)}</span><span class="sc2"><input type="number" data-v="default_price" min="0" max="10" step="0.0001" value="${pE(v.default_price)}" inputmode="decimal"><span class="u">NOK/kWh</span></span></label>
+      <label class="sf"><span>Energy fee${this._help("Forbruksavgift + Enova per kWh, entered like the prices of this list.")}</span><span class="sc2"><input type="number" data-v="energy_fee" min="0" max="10" step="0.0001" value="${pE(v.energy_fee)}" inputmode="decimal"><span class="u">NOK/kWh</span></span></label>
+      <label class="sf"><span>Prices include VAT</span><span class="sc2"><input type="checkbox" data-v="prices_include_vat" ${v.prices_include_vat ? "checked" : ""}></span></label>
+      <label class="sf"><span>Public holidays priced as Sunday</span><span class="sc2"><input type="checkbox" data-v="holidays_as" ${v.holidays_as === "sun" ? "checked" : ""}></span></label>
+      <div class="tpl">Capacity steps <span class="hint">(upper limit in kW, 0 = and above · NOK per month)</span></div>
+      <div class="tst">${steps}</div><button type="button" class="lnk" data-s="add">Add step</button>
+      <div class="tzb"><button type="button" class="btn pri" data-a="vsave">Save price list</button><button type="button" class="btn" data-a="reset">Undo changes</button><span class="tpm hint" role="status"></span></div></div>`;
+
+    // --- 3. periods
+    const periods = v.periods.map((p, i) => `<div class="card tp" data-pid="${pE(p.id)}">
       <div class="hd"><label class="tpn"><span class="sr">Name</span><input type="text" data-f="name" value="${pE(p.name)}" maxlength="40" aria-label="Period name"></label>
         <span class="chip c-mut">#${i + 1}${i === 0 ? " · checked first" : ""}</span></div>
       <div class="tpg">
@@ -1066,8 +1139,59 @@ class PowerControllerPanel extends HTMLElement {
       <div class="tpl">Months <span class="hint">(none selected = all year)</span></div>
       <div class="chips2" role="group" aria-label="Months">${MON.map((l, j) => `<button type="button" class="chip3" data-mon="${j + 1}" aria-pressed="${p.months.includes(j + 1)}">${l}</button>`).join("")}</div>
       <div class="tps hint" aria-live="polite"></div>
-      <div class="tzb"><button type="button" class="btn pri" data-a="save">Save</button><button type="button" class="btn" data-a="reset">Undo changes</button><span class="tpm hint" role="status"></span></div>
+      <div class="tzb"><button type="button" class="btn pri" data-a="save">Save</button><button type="button" class="btn" data-a="reset">Undo changes</button>
+        <button type="button" class="btn" data-a="up" ${i === 0 ? "disabled" : ""} aria-label="Move up">↑</button><button type="button" class="btn" data-a="down" ${i === v.periods.length - 1 ? "disabled" : ""} aria-label="Move down">↓</button>
+        <button type="button" class="btn" data-a="del">Delete</button><span class="tpm hint" role="status"></span></div>
     </div>`).join("");
+    const addCard = `<div class="card"><div class="hint" style="margin-bottom:8px">${v.periods.length ? "Periods are checked from the top – the first match decides the price; all other hours use the price for other hours." : `${pE(v.name)} has no periods – every hour uses the price for other hours.`}</div>
+      <div class="tzb"><button type="button" class="btn pri" id="tpadd">Add period</button><span class="hint" role="status" id="tpam"></span></div></div>`;
+    box.innerHTML = lists + settings + periods + addCard;
+
+    // --- bindings: price lists
+    box.querySelectorAll(".tvr").forEach((b) => b.addEventListener("click", () => { this._tvid = b.dataset.vid; rerender(); }));
+    box.querySelector("#tnc")?.addEventListener("click", () => {
+      const name = box.querySelector("#tnn").value.trim(), from = box.querySelector("#tnd").value, m = box.querySelector("#tnm");
+      if (!name || !from) { m.textContent = "Give the new list a name and a date."; return; }
+      act("add_version", { name, valid_from: from }, m, `Price list ${name} created from ${from}.`);
+    });
+    box.querySelector("#tvdel")?.addEventListener("click", (ev) => {
+      const b = ev.currentTarget, m = box.querySelector("#tvdm");
+      if (b.dataset.sure !== "1") { b.dataset.sure = "1"; b.textContent = `Really delete ${v.name}?`; m.textContent = "Press again to delete."; return; }
+      act("delete_version", {}, m, `Price list ${v.name} deleted.`);
+    });
+    box.querySelector("#tpadd")?.addEventListener("click", () => act("add_period", {}, box.querySelector("#tpam"), "Period added."));
+
+    // --- bindings: list settings
+    const vc = box.querySelector('[data-pid="__ver"]'), vmsg = vc.querySelector(".tpm");
+    const vdirty = () => { this._tdirty.add("__ver"); vc.classList.add("dirty"); vmsg.textContent = "Not saved"; };
+    vc.querySelectorAll("input").forEach((el) => el.addEventListener("input", vdirty));
+    const bindStepRow = (row) => row.querySelector('[data-s="del"]').addEventListener("click", () => { row.remove(); vdirty(); });
+    vc.querySelectorAll(".tsr").forEach(bindStepRow);
+    vc.querySelector('[data-s="add"]').addEventListener("click", () => {
+      const row = document.createElement("div");
+      row.className = "tsr";
+      row.innerHTML = `<label><span class="sr">Up to kW</span><input type="number" data-s="upper" min="0" step="0.5" value="0" inputmode="decimal" aria-label="Upper limit kW (0 = and above)"></label>
+        <label><span class="sr">NOK per month</span><input type="number" data-s="nok" min="0" step="1" value="0" inputmode="decimal" aria-label="NOK per month"></label>
+        <button type="button" class="lnk" data-s="del" aria-label="Remove step">Remove</button>`;
+      vc.querySelector(".tst").appendChild(row);
+      row.querySelectorAll("input").forEach((el) => el.addEventListener("input", vdirty));
+      bindStepRow(row);
+      vdirty();
+    });
+    vc.querySelector("[data-a=reset]").addEventListener("click", rerender);
+    vc.querySelector("[data-a=vsave]").addEventListener("click", () => {
+      const val = (k) => vc.querySelector(`[data-v="${k}"]`);
+      const steps_ = [...vc.querySelectorAll(".tsr")].map((r) => ({ upper_kw: Number(r.querySelector('[data-s="upper"]').value), monthly_nok: Number(r.querySelector('[data-s="nok"]').value) }));
+      const name = val("name").value.trim();
+      if (!name) { vmsg.textContent = "The price list needs a name."; return; }
+      if (!val("valid_from").value) { vmsg.textContent = "Choose the date it is valid from."; return; }
+      if (!steps_.length || steps_.some((x) => !(x.upper_kw >= 0) || !(x.monthly_nok >= 0))) { vmsg.textContent = "Check the capacity steps (numbers ≥ 0)."; return; }
+      act("edit_version", { name, valid_from: val("valid_from").value, default_price: Number(val("default_price").value),
+        energy_fee: Number(val("energy_fee").value), prices_include_vat: val("prices_include_vat").checked,
+        holidays_as: val("holidays_as").checked ? "sun" : "none", capacity_steps: steps_ }, vmsg, `Price list ${name} saved. Replanning.`);
+    });
+
+    // --- bindings: periods
     const describe = (card) => {
       const days = [...card.querySelectorAll("[data-day][aria-pressed=true]")].map((b) => b.dataset.day);
       const mons = [...card.querySelectorAll("[data-mon][aria-pressed=true]")].map((b) => Number(b.dataset.mon));
@@ -1079,7 +1203,7 @@ class PowerControllerPanel extends HTMLElement {
       card.querySelector(".tps").textContent = `Applies ${dtxt}, ${span}, ${mtxt}.`;
       return { days, mons, a, b };
     };
-    box.querySelectorAll(".tp").forEach((card) => {
+    box.querySelectorAll('.tp:not([data-pid="__ver"])').forEach((card) => {
       const pid = card.dataset.pid, msg = card.querySelector(".tpm");
       const dirty = () => { this._tdirty.add(pid); card.classList.add("dirty"); msg.textContent = "Not saved"; describe(card); };
       describe(card);
@@ -1089,7 +1213,14 @@ class PowerControllerPanel extends HTMLElement {
         card.querySelectorAll("[data-day]").forEach((x) => x.setAttribute("aria-pressed", b.dataset.q === "all" || !["sat", "sun"].includes(x.dataset.day)));
         dirty(); }));
       card.querySelectorAll("input,select").forEach((el) => el.addEventListener("input", dirty));
-      card.querySelector("[data-a=reset]").addEventListener("click", () => { this._tdirty.clear(); this._tsig = null; this._renderTariffEditor(this._data, box); });
+      card.querySelector("[data-a=reset]").addEventListener("click", rerender);
+      card.querySelector("[data-a=up]").addEventListener("click", () => act("move_period", { period_id: pid, delta: -1 }, msg));
+      card.querySelector("[data-a=down]").addEventListener("click", () => act("move_period", { period_id: pid, delta: 1 }, msg));
+      card.querySelector("[data-a=del]").addEventListener("click", (ev) => {
+        const b = ev.currentTarget;
+        if (b.dataset.sure !== "1") { b.dataset.sure = "1"; b.textContent = "Really delete?"; return; }
+        act("delete_period", { period_id: pid }, msg, "Period deleted.");
+      });
       card.querySelector("[data-a=save]").addEventListener("click", async () => {
         const { days, mons, a, b } = describe(card);
         const name = card.querySelector("[data-f=name]").value.trim(), price = Number(card.querySelector("[data-f=price]").value);
@@ -1104,13 +1235,154 @@ class PowerControllerPanel extends HTMLElement {
           this._tdirty.delete(pid);
           card.classList.remove("dirty");
           this._say(`Grid tariff period ${name} saved. Replanning.`);
-          if (!this._tdirty.size) { this._tsig = null; this._renderTariffEditor(this._data, box); }
+          if (!this._tdirty.size) rerender();
           else msg.textContent = "Saved";
           setTimeout(() => this._fetch(), 1200);
         } catch (err) { msg.textContent = `Not saved: ${err?.message || err}`; }
       });
     });
     this._bindHelp(box);
+  }
+
+  // ------------------------------------------------------------------ SCHEDULES (2.14.0)
+  /* Own schedules: a week grid of 30-minute cells (tap or drag to paint), assigned to devices.
+     A device's own schedule wins over a Home Assistant schedule helper and over occupancy. */
+  _renderSchedules(d) {
+    const box = this.shadowRoot.getElementById("schb");
+    if (!box) return;
+    const sp = d.schedules || { schedules: [], devices: [] };
+    const DAYS = [["mon", "Mon"], ["tue", "Tue"], ["wed", "Wed"], ["thu", "Thu"], ["fri", "Fri"], ["sat", "Sat"], ["sun", "Sun"]];
+    const N = 48;
+    const sig = JSON.stringify(sp) + (this._sch ? this._sch.id || "new" : "");
+    if (this._schDirty || sig === this._schSig) return;
+    this._schSig = sig;
+    const byId = Object.fromEntries(sp.schedules.map((s) => [s.id, s]));
+    const devName = Object.fromEntries(sp.devices.map((x) => [x.entry_id, x.name]));
+    const toCells = (s) => Object.fromEntries(DAYS.map(([k]) => {
+      const cells = Array(N).fill(false);
+      ((s && s.days && s.days[k]) || []).forEach(([a, z]) => { for (let i = 0; i < N; i++) { const mid = i * 30 + 15; if (mid >= a && mid < z) cells[i] = true; } });
+      return [k, cells];
+    }));
+    const toBlocks = (cells) => Object.fromEntries(DAYS.map(([k]) => {
+      const out = []; let st = null;
+      cells[k].forEach((on, i) => { if (on && st === null) st = i; if (!on && st !== null) { out.push([st * 30, i * 30]); st = null; } });
+      if (st !== null) out.push([st * 30, N * 30]);
+      return [k, out];
+    }));
+    if (this._sch && this._sch.id && !byId[this._sch.id]) this._sch = null;
+    if (!this._sch && sp.schedules.length) {
+      const s0 = sp.schedules[0];
+      this._sch = { id: s0.id, name: s0.name, cells: toCells(s0), devices: new Set(s0.devices) };
+    }
+    const SRC = { own: "own schedule", ha_schedule: "Home Assistant schedule", occupancy: "occupancy (Power Controller times)" };
+    const list = `<div class="card"><div class="hd"><h2>Schedules</h2><button type="button" class="btn pri" id="schnew">New schedule</button></div>
+      <div class="hint" style="margin-bottom:8px">Heating: comfort temperature inside the blocks · hot water: nominal temperature · switch: the hours it may run. A device's own schedule wins over a Home Assistant schedule and over occupancy.</div>
+      ${sp.schedules.length ? `<div class="tvl">${sp.schedules.map((s) => `<button type="button" class="tvr" data-sid="${pE(s.id)}" aria-pressed="${this._sch && this._sch.id === s.id}">
+        <b>${pE(s.name)}</b><span class="hint">${pE(s.summary)}</span>
+        <span class="hint">${s.devices.length ? pE(s.devices.map((e) => devName[e] || e).join(", ")) : "not used by any device"}</span></button>`).join("")}</div>`
+        : `<div class="hint">No schedules yet. Devices follow occupancy (the Power Controller times) or a Home Assistant schedule chosen in their configuration.</div>`}
+      <div class="tpl" style="margin-top:12px">What each device follows now</div>
+      <div class="kv">${sp.devices.map((x) => `<span>${pE(x.name)}</span><b>${x.source === "own" ? pE(byId[x.schedule_id]?.name || "own schedule") : x.source === "ha_schedule" ? pE(x.ha_schedule) : SRC.occupancy}</b>`).join("") || "<span>No devices that use schedules.</span>"}</div></div>`;
+    let editor = `<div class="card"><div class="hint">Select a schedule or create a new one.</div></div>`;
+    if (this._sch) {
+      const S = this._sch;
+      const hours = [...Array(8).keys()].map((i) => `<span style="grid-column:${2 + i * 6} / span 6">${String(i * 3).padStart(2, "0")}</span>`).join("");
+      editor = `<div class="card tp${this._schDirty ? " dirty" : ""}" id="sched"><div class="hd"><label class="tpn"><span class="sr">Name</span><input type="text" id="schname" value="${pE(S.name)}" maxlength="40" placeholder="e.g. Living room weekdays" aria-label="Schedule name"></label></div>
+        <div class="hint" style="margin-bottom:6px">Tap or drag across the cells to switch 30-minute blocks on or off.</div>
+        <div class="scw"><div class="scg" id="scg" role="grid" aria-label="Week schedule">
+          <span></span>${hours}
+          ${DAYS.map(([k, l]) => `<span class="scd">${l}</span>${S.cells[k].map((on, i) => `<i data-d="${k}" data-i="${i}" class="${on ? "on" : ""}${i % 2 === 0 ? " hh" : ""}" title="${l} ${String(Math.floor(i / 2)).padStart(2, "0")}:${i % 2 ? "30" : "00"}"></i>`).join("")}`).join("")}
+        </div></div>
+        <div class="tzb"><button type="button" class="btn" data-c="wd">Copy Mon to Tue–Fri</button><button type="button" class="btn" data-c="all">Copy Mon to all days</button><button type="button" class="btn" data-c="clr">Clear</button></div>
+        <div class="tps hint" id="schsum" aria-live="polite"></div>
+        <div class="tpl">Used by</div>
+        <div class="chips2">${sp.devices.map((x) => `<button type="button" class="chip3" data-dev="${pE(x.entry_id)}" aria-pressed="${S.devices.has(x.entry_id)}" title="${x.source === "own" && x.schedule_id !== S.id ? `now: ${pE(byId[x.schedule_id]?.name || "")}` : ""}">${pE(x.name)}</button>`).join("") || `<span class="hint">No heating, hot-water or switch devices.</span>`}</div>
+        <div class="tzb"><button type="button" class="btn pri" id="schsave">Save</button><button type="button" class="btn" id="schundo">Undo changes</button>
+          ${S.id ? `<button type="button" class="btn" id="schdel">Delete</button>` : ""}<span class="tpm hint" role="status" id="schmsg"></span></div></div>`;
+    }
+    box.innerHTML = list + editor;
+    const msg = () => box.querySelector("#schmsg");
+    const summary = () => {
+      const el = box.querySelector("#schsum"); if (!el || !this._sch) return;
+      const parts = DAYS.map(([k, l]) => {
+        const b = toBlocks(this._sch.cells)[k];
+        return b.length ? `${l} ${b.map(([a, z]) => `${String(Math.floor(a / 60)).padStart(2, "0")}:${String(a % 60).padStart(2, "0")}–${String(Math.floor(z / 60)).padStart(2, "0")}:${String(z % 60).padStart(2, "0")}`).join(", ")}` : null;
+      }).filter(Boolean);
+      el.textContent = parts.length ? parts.join(" · ") : "No time blocks – the devices would never be at comfort temperature.";
+    };
+    const dirty = () => { this._schDirty = true; box.querySelector("#sched")?.classList.add("dirty"); const m = msg(); if (m) m.textContent = "Not saved"; summary(); };
+    const reset = () => { this._schDirty = false; this._schSig = null; };
+    box.querySelectorAll("[data-sid]").forEach((b) => b.addEventListener("click", () => {
+      const s = byId[b.dataset.sid];
+      this._sch = { id: s.id, name: s.name, cells: toCells(s), devices: new Set(s.devices) };
+      reset(); this._renderSchedules(this._data);
+    }));
+    box.querySelector("#schnew").addEventListener("click", () => {
+      this._sch = { id: null, name: "", cells: toCells(null), devices: new Set() };
+      reset(); this._renderSchedules(this._data); this._schDirty = true;
+      box.querySelector("#schname")?.focus();
+    });
+    if (!this._sch) return;
+    summary();
+    box.querySelector("#schname").addEventListener("input", (ev) => { this._sch.name = ev.target.value; dirty(); });
+    // paint: the first cell decides on/off for the whole stroke
+    const grid = box.querySelector("#scg");
+    let paint = null;
+    const setCell = (el) => {
+      if (!el || el.tagName !== "I" || !el.dataset.d) return;
+      const k = el.dataset.d, i = Number(el.dataset.i);
+      if (this._sch.cells[k][i] === paint) return;
+      this._sch.cells[k][i] = paint; el.classList.toggle("on", paint); dirty();
+    };
+    grid.addEventListener("pointerdown", (ev) => {
+      const el = ev.target; if (el.tagName !== "I") return;
+      ev.preventDefault();
+      paint = !this._sch.cells[el.dataset.d][Number(el.dataset.i)];
+      setCell(el);
+    });
+    grid.addEventListener("pointermove", (ev) => { if (paint === null) return; setCell(this.shadowRoot.elementFromPoint(ev.clientX, ev.clientY)); });
+    const end = () => { paint = null; };
+    grid.addEventListener("pointerup", end); grid.addEventListener("pointerleave", end); grid.addEventListener("pointercancel", end);
+    box.querySelectorAll("[data-c]").forEach((b) => b.addEventListener("click", () => {
+      const c = this._sch.cells, mon = c.mon.slice();
+      if (b.dataset.c === "clr") DAYS.forEach(([k]) => { c[k] = Array(N).fill(false); });
+      else DAYS.forEach(([k]) => { if (k !== "mon" && (b.dataset.c === "all" || !["sat", "sun"].includes(k))) c[k] = mon.slice(); });
+      grid.querySelectorAll("i[data-d]").forEach((el) => el.classList.toggle("on", c[el.dataset.d][Number(el.dataset.i)]));
+      dirty();
+    }));
+    box.querySelectorAll("[data-dev]").forEach((b) => b.addEventListener("click", () => {
+      const on = b.getAttribute("aria-pressed") !== "true";
+      b.setAttribute("aria-pressed", on);
+      if (on) this._sch.devices.add(b.dataset.dev); else this._sch.devices.delete(b.dataset.dev);
+      dirty();
+    }));
+    box.querySelector("#schundo").addEventListener("click", () => {
+      const s = this._sch.id ? byId[this._sch.id] : null;
+      this._sch = s ? { id: s.id, name: s.name, cells: toCells(s), devices: new Set(s.devices) } : null;
+      reset(); this._renderSchedules(this._data);
+    });
+    const call = async (payload, done) => {
+      const m = msg(); if (m) m.textContent = "Saving…";
+      try {
+        const res = await this._hass.callWS({ type: "power_controller/schedule", ...payload });
+        this._data.schedules = res;
+        if (payload.action === "save" && res.new_id) this._sch.id = res.new_id;
+        if (payload.action === "delete") this._sch = null;
+        reset(); this._say(done); this._renderSchedules(this._data);
+        setTimeout(() => this._fetch(), 1500);
+      } catch (err) { const m2 = msg(); if (m2) m2.textContent = `Not saved: ${err?.message || err}`; }
+    };
+    box.querySelector("#schsave").addEventListener("click", () => {
+      const name = (this._sch.name || "").trim();
+      if (!name) { msg().textContent = "Give the schedule a name."; return; }
+      call({ action: "save", ...(this._sch.id ? { schedule_id: this._sch.id } : {}), name, days: toBlocks(this._sch.cells), devices: [...this._sch.devices] },
+        `Schedule ${name} saved. Replanning.`);
+    });
+    box.querySelector("#schdel")?.addEventListener("click", (ev) => {
+      const b = ev.currentTarget;
+      if (b.dataset.sure !== "1") { b.dataset.sure = "1"; b.textContent = "Really delete?"; msg().textContent = "The devices go back to their Home Assistant schedule or occupancy."; return; }
+      call({ action: "delete", schedule_id: this._sch.id }, "Schedule deleted.");
+    });
   }
 
   // ------------------------------------------------------------------ APPLIANCES
@@ -1261,7 +1533,7 @@ class PowerControllerPanel extends HTMLElement {
       const seed = z.seed || {};
       const chg = (cur, base) => { const c = pN(cur), b = pN(base); if (c === null || !b) return ""; const p = (c / b - 1) * 100; return Math.abs(p) < 1 ? "= start value" : `${p > 0 ? "+" : ""}${p.toFixed(0)} % vs. start`; };
       return `<div class="card tz" data-zone="${pE(z.zone_id)}">
-        <div class="hd"><div><h2>${pE(z.name)}</h2><div class="hint">${pE(z.zone_id)} · ${pF(z.area_m2, 0)} m² · ${pE(z.insulation)}${z.window_sensor ? ` · window ${z.window_open ? "<b>open – learning paused</b>" : "closed"}` : " · no window sensor"}</div></div>
+        <div class="hd"><div><h2>${pE(z.name)}</h2><div class="hint">${pE(z.zone_id)} · ${pF(z.area_m2, 0)} m² · ${pE(z.insulation)}${(z.window_sensors || []).length ? ` · ${z.window_sensors.length} window/door sensor${z.window_sensors.length > 1 ? "s" : ""}: ${z.window_open ? `<b>${pE((z.windows_open || []).join(", "))} open – learning paused</b>` : "all closed"}` : " · no window sensor"}</div></div>
           <span class="chip c-${st[1]}">${st[0]}</span></div>
         <div class="hint" style="margin-bottom:10px">Heating: ${devs}</div>
         <div class="tfs">
@@ -1532,10 +1804,26 @@ class PowerControllerPanel extends HTMLElement {
     const key = ids.join("|");
     if (this._cardKey !== key) {
       box.innerHTML = ""; this._cards = {};
+      // grouped by type (2.14.0): Heating, EV, Appliances, Hot water, Switches
+      const GROUPS = [["climate_heating", "Heating"], ["ev_charger", "EV charging"], ["appliance", "Appliances"],
+        ["simple_appliance", "Appliances"], ["climate_hotwater", "Hot water"], ["switch", "Switches"]];
+      const sections = {};
+      GROUPS.forEach(([t, title]) => {
+        if (!d.devices.some((x) => x.device_type === t && x.entities?.plan) || sections[title]) return;
+        const sec = document.createElement("section");
+        sec.className = "dgr";
+        sec.innerHTML = `<h3>${pE(title)}</h3><div class="dcs"></div>`;
+        box.appendChild(sec);
+        sections[title] = sec.querySelector(".dcs");
+      });
+      const other = () => sections.Other || (() => { const sec = document.createElement("section"); sec.className = "dgr";
+        sec.innerHTML = `<h3>Other</h3><div class="dcs"></div>`; box.appendChild(sec); return (sections.Other = sec.querySelector(".dcs")); })();
       d.devices.forEach((x) => {
         const ent = x.entities?.plan; if (!ent) return;
+        const title = (GROUPS.find(([t]) => t === x.device_type) || [])[1];
         const c = document.createElement("power-controller-object-card");
-        c.setConfig({ entity: ent }); c.hass = this._hass; this._cards[x.entry_id] = c; box.appendChild(c);
+        c.setConfig({ entity: ent }); c.hass = this._hass; this._cards[x.entry_id] = c;
+        (sections[title] || other()).appendChild(c);
       });
       this._cardKey = key;
     }
@@ -1681,6 +1969,15 @@ class PowerControllerPanel extends HTMLElement {
     .ladder div.on{background:var(--primary-color);color:var(--text-primary-color, #fff);font-weight:700}
     .ll{display:flex;gap:4px;font-size:10.5px;color:var(--secondary-text-color);margin-top:4px}.ll span{flex:1;text-align:center}
     .dcs{columns:340px auto;column-gap:14px}
+    .scw{overflow-x:auto;margin:4px 0 8px}
+    .scg{display:grid;grid-template-columns:34px repeat(48,minmax(6px,1fr));row-gap:2px;user-select:none;-webkit-user-select:none;touch-action:none;min-width:320px}
+    .scg span{font-size:11px;color:var(--secondary-text-color);line-height:18px}
+    .scg .scd{line-height:26px}
+    .scg i{display:block;height:26px;background:var(--pc-soft);cursor:pointer}
+    .scg i.hh{border-left:1px solid var(--divider-color)}
+    .scg i.on{background:var(--primary-color)}
+    .dgr h3{font-size:15px;font-weight:650;margin:16px 0 8px;color:var(--secondary-text-color)}
+    .dgr:first-child h3{margin-top:4px}
     .dcs>*{break-inside:avoid;display:block;margin:0 0 14px}
     .pl{list-style:none;margin:0;padding:0}
     .pr{display:flex;align-items:center;gap:10px;padding:9px 8px;border-top:1px solid var(--divider-color);border-radius:8px}
@@ -1757,6 +2054,14 @@ class PowerControllerPanel extends HTMLElement {
     .aptab .pname{font:inherit;font-size:12.5px;color:var(--primary-text-color);background:var(--card-background-color);border:1px solid var(--divider-color);border-radius:7px;padding:3px 6px;width:100%;max-width:190px}
     .aptab .pcode{display:block;font-size:10.5px;color:var(--secondary-text-color);font-family:ui-monospace,Consolas,monospace;overflow-wrap:anywhere;margin-top:2px}
     .tp.dirty{border-color:var(--warning-color)}
+    .tvl{display:flex;flex-direction:column;gap:6px;margin-bottom:8px}
+    .tvr{font:inherit;display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;text-align:left;padding:8px 10px;border-radius:10px;cursor:pointer;
+      border:1px solid var(--divider-color);background:transparent;color:var(--primary-text-color);min-height:44px}
+    .tvr[aria-pressed=true]{border-color:var(--primary-color);background:color-mix(in srgb, var(--primary-color) 10%, transparent)}
+    .tvr .chip{margin-left:auto}
+    .tst{display:flex;flex-direction:column;gap:6px;margin:4px 0}
+    .tsr{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+    .tsr input{font:inherit;width:7em;padding:4px 6px;border-radius:8px;border:1px solid var(--divider-color);background:transparent;color:var(--primary-text-color)}
     .tpn input{font:inherit;font-size:14.5px;font-weight:650;color:var(--primary-text-color);background:transparent;border:1px solid transparent;border-radius:8px;padding:3px 6px;max-width:220px}
     .tpn input:hover,.tpn input:focus{border-color:var(--divider-color)}
     .tpg{display:flex;flex-direction:column}

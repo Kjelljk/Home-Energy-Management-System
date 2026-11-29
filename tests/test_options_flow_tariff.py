@@ -116,7 +116,7 @@ def test_edit_period_add_season_and_save(flow):
     r = run(flow.async_step_init())
     assert r["type"] == "menu" and "grid_tariff" in r["menu"]
     r = run(flow.async_step_grid_tariff())
-    assert "BKK 2026" in r["placeholders"]["versions"]
+    assert "Grid tariff" in r["placeholders"]["versions"]
     r = run(flow.async_step_tariff_pick_version())
     vid = default(r, "version")
     r = run(flow.async_step_tariff_pick_version({"version": vid}))
@@ -177,7 +177,7 @@ def test_new_version_for_next_year(flow):
     assert r["errors"] == {"valid_from": "duplicate_date"}
     run(flow.async_step_tariff_save())
     sched = flow.applied["schedule"]
-    assert [v.name for v in sched.versions] == ["BKK 2026", "BKK 2027"]
+    assert [v.name for v in sched.versions] == ["Grid tariff", "BKK 2027"]
     assert sched.versions[1].prices_include_vat is True
     assert sched.versions[0].prices_include_vat is False   # copy did not alter the original
 

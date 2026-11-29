@@ -199,6 +199,7 @@ def test_thermal_zones_and_settings_payload(coordinator):
 
 def test_regulated_heater_gets_long_command_interval(coordinator):
     coordinator.device_entries["HP"].data["enable_pi_governor"] = True
+    coordinator._started_at = NOW - timedelta(hours=1)          # past the start-up grace period
     assert coordinator.command_interval_s("HP") == 1800.0
     assert coordinator.command_interval_s("EV") == 300.0
 
@@ -294,8 +295,9 @@ def test_fast_loop_closes_hour_with_its_own_energy(coordinator):
     asyncio.run(rollovers[0])
     assert coordinator.price_engine.monthly_energy_kwh == pytest.approx(3.0, abs=0.01)
     assert coordinator.energy_this_hour_kwh == pytest.approx(3.0 * 60 / 3600, abs=0.005)
-    for t in tasks[1:]:
-        t.close()
+    for t in tasks:
+        if t is not rollovers[0]:
+            t.close()
 
 
 def test_safe_mode_is_held_to_end_of_hour_and_tariff_selector_fixed(coordinator):
@@ -501,3 +503,330 @@ def test_v2131_ev_warning_after_delay_sensors_and_appliance_names_and_tariff_edi
     assert (p2["start_hour"], p2["end_hour"], p2["months"]) == (7, 21, [11, 12])
     with pytest.raises(ValueError, match="at least one day"):
         asyncio.run(coordinator.async_edit_tariff_period(v["id"], pid, {"days": []}))
+
+
+def test_v2140_capacity_step_waits_for_approval(coordinator):
+    import asyncio
+    c = coordinator
+    calls = []
+
+    async def _call(*a, **k):
+        calls.append(a)
+        return True
+
+    async def _changed(**_k):
+        calls.append(("settings_changed",))
+
+    c._safe_call = _call
+    c.async_settings_changed = _changed
+    c.schedule_save = lambda: None
+    pe = c.price_engine
+    pe.set_selected_tariff_kw(5.0)
+    for d, kwh in [(2, 5.6), (3, 5.4), (4, 5.2)]:
+        pe.record_hourly_consumption(NOW.replace(day=d, hour=18), kwh)
+    cond = c._notification_conditions(NOW)
+    key = f"step_pending:{NOW:%Y-%m}"
+    assert key in cond and "10 kW step" in cond[key]["message"]
+    assert [a["action"] for a in cond[key]["actions"]] == ["PC_ACCEPT_STEP|10", f"PC_IGNORE_TODAY|{key}"]
+    k = c.overview_payload()["kpi"]
+    assert k["pending_step_kw"] == 10.0 and k["active_step_kw"] == 5.0 and not k["step_locked"]
+    assert asyncio.run(c.async_capacity_step("keep")) is True and pe.active_tariff_kw == 5.0
+    assert asyncio.run(c.async_capacity_step("accept")) is True
+    assert pe.active_tariff_kw == 10.0 and ("settings_changed",) in calls
+    assert key not in c._notification_conditions(NOW)
+    assert c._collect_store_data()["approved_tariff_kw"] == 10.0
+    with pytest.raises(ValueError):
+        asyncio.run(c.async_capacity_step("bogus"))
+
+
+def test_v2140_on_off_climate_power_from_hvac_action(coordinator):
+    c = coordinator
+    st = {}
+    old_get = c.hass.states.get
+    c.hass.states = type("S", (), {"get": staticmethod(lambda e: st.get(e) or old_get(e))})()
+    c.allocations.clear()
+    assert c.device_power("HP") == (0.0, "off")                     # no attribute: old behaviour
+    st["climate.heat_pump"] = _State("heat", {"hvac_action": "heating", "temperature": 21})
+    assert c.device_power("HP") == (1.5, "hvac_action")             # heating = nominal power
+    st["climate.heat_pump"] = _State("heat", {"hvac_action": "idle"})
+    assert c.device_power("HP") == (0.0, "hvac_action")
+    st["climate.heat_pump"].last_updated = NOW - timedelta(minutes=6)  # nothing reported for 6 min
+    assert c.device_power("HP") == (0.0, "off")
+    st["climate.heat_pump"].last_reported = NOW - timedelta(minutes=1)  # same value re-reported
+    assert c.device_power("HP")[1] == "hvac_action"
+    st["climate.heat_pump"] = _State("heat", {"hvac_action": "heating"})
+    c.device_entries["HP"].data["heater_kind"] = "stepless"         # only for on/off devices
+    assert c.device_power("HP")[1] != "hvac_action"
+    st["sensor.hp_power"] = _State(800, {"unit_of_measurement": "W"})
+    c.device_entries["HP"].data.update(heater_kind="on_off", power_sensor="sensor.hp_power")
+    assert c.device_power("HP") == (0.8, "measured")                 # a power sensor always wins
+
+
+def test_v2140_hotwater_sensor_watch_and_safe_mode(coordinator):
+    import asyncio
+    from custom_components.power_controller.const import DeviceType, PhasePair
+    c = coordinator
+    st = {}
+    old_get = c.hass.states.get
+    c.hass.states = type("S", (), {"get": staticmethod(lambda e: st.get(e) or old_get(e))})()
+    c.register_subentry(_Entry("HW", "Varmtvann", {
+        "entry_type": "device", "device_type": DeviceType.CLIMATE_HOTWATER, "phase_pair": PhasePair.L1_L3,
+        "nominal_power_kw": 2.0, "target_entity": "switch.vvb", "water_temp_sensor": "sensor.vvb_temp"}))
+    c.committed["HW"] = True
+    c._started_at = NOW - timedelta(days=1)
+    st["switch.vvb"] = _State("off")
+    st["sensor.vvb_temp"] = _State(70, {"unit_of_measurement": "°C"})
+    h = c.hotwater_health("HW", NOW)
+    assert not (h["temp_dead"] or h["switch_dead"] or h["safe_mode"])
+    assert c.water_temp_c(c.device_cfg("HW"), 7200) == 70.0
+    # 45 min without a new temperature -> warning only
+    st["sensor.vvb_temp"].last_updated = NOW - timedelta(minutes=45)
+    cond = c._notification_conditions(NOW)
+    assert "hw_sensor_dead:HW" in cond and "hw_safe_mode:HW" not in cond
+    assert "45 min" in cond["hw_sensor_dead:HW"]["message"]
+    # 4 h old 70 °C reading: not the tank temperature any more -> safe mode, value ignored
+    st["sensor.vvb_temp"].last_updated = NOW - timedelta(hours=4)
+    assert c.hotwater_safe_mode("HW", NOW)
+    assert c.water_temp_c(c.device_cfg("HW"), 7200) is None
+    cond = c._notification_conditions(NOW)
+    assert "hw_safe_mode:HW" in cond and "hw_sensor_dead:HW" not in cond
+    assert c.device_attributes("HW")["device_warnings"][0].startswith("Safe mode")
+    # actuation: switched on although the plan has nothing and the old reading says 70 °C
+    from custom_components.power_controller.const import DeviceAllocation, DistStatus
+    calls = []
+
+    async def _call(domain, service, data, blocking=False):
+        calls.append((domain, service, data["entity_id"]))
+        return True
+    c._safe_call = _call
+    c.warning_active = False
+    c.allocations["HW"] = DeviceAllocation("HW", 0.0, 0.0, DistStatus.HOLD, reason="not_planned")
+    asyncio.run(c._actuate_device(NOW, "HW", {}, 10.0))
+    assert ("switch", "turn_on", "switch.vvb") in calls
+    # an overload may still hold it back
+    calls.clear()
+    c.warning_active = True
+    asyncio.run(c._actuate_device(NOW, "HW", {}, 10.0))
+    assert ("switch", "turn_on", "switch.vvb") not in calls
+    # a fresh reading ends safe mode; an unavailable switch is reported after 30 min
+    st["sensor.vvb_temp"] = _State(48, {"unit_of_measurement": "°C"})
+    st["switch.vvb"] = _State("unavailable")
+    st["switch.vvb"].last_updated = NOW - timedelta(minutes=40)
+    h = c.hotwater_health("HW", NOW)
+    assert not h["safe_mode"] and h["switch_dead"] and not h["temp_dead"]
+    # uncommitted devices are watched too
+    c.committed["HW"] = False
+    assert "hw_sensor_dead:HW" in c._notification_conditions(NOW)
+
+
+def test_v2140_commit_grace_for_regulated_heater(coordinator):
+    import asyncio
+    c = coordinator
+    c.device_entries["HP"].data["enable_pi_governor"] = True
+    c._started_at = NOW - timedelta(hours=3)
+    sent = []
+
+    async def _call(domain, service, data, blocking=False):
+        sent.append(data["temperature"])
+        return True
+    c._safe_call = _call
+    st = {"climate.heat_pump": _State("heat", {"temperature": 20.0})}
+    old_get = c.hass.states.get
+    c.hass.states = type("S", (), {"get": staticmethod(lambda e: st.get(e) or old_get(e))})()
+    c._last_switch_ts["HP"] = NOW - timedelta(minutes=10)
+    asyncio.run(c._set_climate(NOW, "HP", "climate.heat_pump", 22.0, force=False))
+    assert sent == []                                   # normal operation: 30 min between setpoints
+    c.mark_committed("HP")                              # just committed: corrections allowed after 5 min
+    assert c.command_interval_s("HP", NOW) == 300.0
+    t = NOW
+    for temp in (22.0, 21.0, 22.5, 21.5):
+        st["climate.heat_pump"].attributes["temperature"] = sent[-1] if sent else 20.0
+        t += timedelta(minutes=6)
+        asyncio.run(c._set_climate(t, "HP", "climate.heat_pump", temp, force=False))
+    assert sent == [22.0, 21.0, 22.5]                    # max 3 in the grace period, then 30 min again
+    assert c.command_interval_s("HP", t) == 1800.0
+    c.mark_committed("HP")
+    assert c.command_interval_s("HP", NOW + timedelta(minutes=31)) == 1800.0   # grace lasts 30 min
+
+
+def test_v2140_ev_finish_time_from_plan(coordinator):
+    c = coordinator
+    # fixture plan: EV charges 6 kW in hours 12..17 after plan_start (10:00) -> done at 04:00 tomorrow
+    fin, kwh = c.planned_finish("EV", NOW)
+    assert fin == c.plan_start + timedelta(hours=18) and kwh == 36.0
+    a = c.device_attributes("EV")
+    assert a["planned_finish"] == fin.isoformat() and a["planned_kwh"] == 36.0
+    c.plans_15m = {**c.plans_15m, "EV": [0.0] * 72}
+    assert c.planned_finish("EV", NOW) == (None, 0.0)
+
+
+def test_v2140_bedroom_state_and_room_type(coordinator):
+    import asyncio
+    c = coordinator
+    c.schedule_save = lambda: None
+
+    async def _changed(**_k):
+        return None
+    c.async_settings_changed = _changed
+    assert c.room_type("HP") == "living_room"
+    assert "room_state" not in c.device_attributes("HP")["entities"]
+    c.device_entries["HP"].data["room_type"] = "bedroom"
+    c.occupancy_selected = "home_awake"
+    house = c.occupancy_state_now()
+    assert house != "sleep"
+    asyncio.run(c.async_set_bedroom_state("HP", "sleeping"))      # goes to bed before the house
+    assert c.bedroom_state("HP") == "sleeping" and c.room_state_now("HP") == "sleep"
+    a = c.device_attributes("HP")
+    assert a["room_type"] == "bedroom" and a["room_state"] == "sleeping" and "room_state" in a["entities"]
+    assert c._collect_store_data()["runtime"]["room_state"]["HP"]["state"] == "sleeping"
+    # the house goes to sleep too -> back to following the house
+    c.occupancy_selected = "sleep"
+    assert c.bedroom_state("HP") == "follow_house" and "HP" not in c.room_state
+    # a forgotten choice expires after 12 h
+    c.occupancy_selected = "home_awake"
+    c.room_state["HP"] = {"state": "sleeping", "since": (NOW - timedelta(hours=13)).isoformat()}
+    assert c.bedroom_state("HP") == "follow_house"
+    with pytest.raises(ValueError):
+        asyncio.run(c.async_set_bedroom_state("HP", "napping"))
+    # real time: a sleeping bedroom is not pushed to comfort although the house is awake
+    sent = []
+
+    async def _call(domain, service, data, blocking=False):
+        sent.append(data.get("temperature"))
+        return True
+    c._safe_call = _call
+    c._started_at = NOW - timedelta(hours=3)
+    c.plan_result.setpoints = {"HP": [18.0] * 72}
+    c.room_state["HP"] = {"state": "sleeping", "since": NOW.isoformat()}
+    asyncio.run(c._actuate_climate_heating(NOW, "HP", c.device_cfg("HP"), "climate.heat_pump", False))
+    assert sent == [18.0]
+    c.room_state.clear()
+    c._last_switch_ts.clear()
+    asyncio.run(c._actuate_climate_heating(NOW, "HP", c.device_cfg("HP"), "climate.heat_pump", False))
+    assert sent[-1] == 21.5                                         # house awake -> comfort floor
+
+
+def test_v2140_tariff_actions_reload_only_when_entities_change(coordinator):
+    import asyncio
+    c = coordinator
+    reloads, changed = [], []
+
+    async def _apply(sched):
+        reloads.append(1)
+
+    async def _changed(**_k):
+        changed.append(1)
+    c.async_apply_grid_tariff = _apply
+    c.async_settings_changed = _changed
+    te = c.tariff_editor_payload()
+    active = te["active_id"]
+    assert te["versions"][0]["status"] == "in_use" and "capacity_steps" in te["versions"][0]
+    res = asyncio.run(c.async_tariff_action("add_version", {"version_id": active, "name": "Next year",
+                                                            "valid_from": "2027-01-01"}))
+    new_id = res["new_id"]
+    assert any(v["id"] == new_id and v["status"] == "upcoming" for v in res["versions"])
+    assert reloads == [] and changed == [1]             # an upcoming list changes no entity today
+    asyncio.run(c.async_tariff_action("add_period", {"version_id": new_id}))
+    assert reloads == []
+    asyncio.run(c.async_tariff_action("add_period", {"version_id": active}))
+    assert reloads == [1]                               # new period in the list in use -> new entity
+    with pytest.raises(ValueError, match="in use"):
+        asyncio.run(c.async_tariff_action("delete_version", {"version_id": active}))
+    assert all(g["title"] != "Grid tariff (active price list)" for g in c._settings_entities())
+
+
+def test_v2140_several_window_sensors_per_zone(coordinator):
+    from custom_components.power_controller.coordinator import window_list
+    c = coordinator
+    assert window_list(None) == [] and window_list("binary_sensor.a") == ["binary_sensor.a"]
+    assert window_list(["binary_sensor.a", "", "binary_sensor.b"]) == ["binary_sensor.a", "binary_sensor.b"]
+    st = {"binary_sensor.a": _State("off", {"friendly_name": "Kitchen window"}),
+          "binary_sensor.b": _State("on", {"friendly_name": "Terrace door"})}
+    old_get = c.hass.states.get
+    c.hass.states = type("S", (), {"get": staticmethod(lambda e: st.get(e) or old_get(e))})()
+    c.register_subentry(_Entry("Z1", "Stue", {"entry_type": "thermal_zone", "zone_id": "z1", "zone_name": "Stue",
+                                             "window_sensor": ["binary_sensor.a", "binary_sensor.b"]}))
+    assert c.zone_windows["z1"] == ["binary_sensor.a", "binary_sensor.b"]
+    assert c.open_windows(c.zone_windows["z1"]) == ["Terrace door"]
+    z = next(x for x in c.thermal_zones_payload() if x["zone_id"] == "z1")
+    assert z["window_open"] and z["windows_open"] == ["Terrace door"] and len(z["window_sensors"]) == 2
+    st["binary_sensor.b"] = _State("off")
+    assert not c.open_windows(c.zone_windows["z1"])
+
+
+def test_v2140_simple_appliance_short_run_does_not_trigger_protection(coordinator):
+    from custom_components.power_controller.const import DeviceType, PhasePair
+    c = coordinator
+    st = {}
+    old_get = c.hass.states.get
+    c.hass.states = type("S", (), {"get": staticmethod(lambda e: st.get(e) or old_get(e))})()
+    c.register_subentry(_Entry("CM", "Kaffetrakter", {
+        "entry_type": "device", "device_type": DeviceType.SIMPLE_APPLIANCE, "phase_pair": PhasePair.L1_L3,
+        "nominal_power_kw": 2.0, "simple_run_kwh": 0.2, "simple_runs_per_day": 3,
+        "power_sensor": "sensor.cm_power"}))
+    assert c.committed["CM"] is False                                  # read only
+    st["sensor.cm_power"] = _State(5, {"unit_of_measurement": "W"})
+    s0 = c.simple_status("CM", NOW)
+    assert not s0["running"] and s0["duration_h"] == pytest.approx(0.1) and s0["short"] and s0["daily_kwh"] == pytest.approx(0.6)
+    st["sensor.cm_power"] = _State(1950, {"unit_of_measurement": "W"})
+    c._update_simple_appliances(NOW - timedelta(minutes=2))            # started 2 min ago
+    s1 = c.simple_status("CM", NOW)
+    assert s1["running"] and s1["remaining_h"] == pytest.approx(0.1 - 2 / 60, abs=1e-3)
+    # 1.95 kW for 4 more minutes is ~0.13 kWh, not 1.95 kW x 40 min = 1.3 kWh
+    corr = c.short_run_correction_kw(NOW)
+    rest = 1.95 * (0.1 - 2 / 60)
+    assert corr == pytest.approx(1.95 - rest / (40 / 60), abs=0.01)
+    a = c.device_attributes("CM")
+    assert a["running"] and a["remaining_min"] == 4 and a["entities"]["committed"] is None
+    spec = c._device_spec("CM", {})
+    assert spec["committed"] is False and spec["daily_kwh"] == pytest.approx(0.6) and spec["running_rest_kwh"] > 0
+
+
+def test_v2140_simple_appliance_forecast_in_plan(base_timestamp):
+    from custom_components.power_controller.const import DeviceType, PhasePair
+    from custom_components.power_controller.planner import EnergyPlanner
+    dev = {"entry_id": "cm", "device_type": DeviceType.SIMPLE_APPLIANCE, "phase_pair": PhasePair.L1_L3,
+           "nominal_power_kw": 2.0, "committed": False, "daily_kwh": 0.6, "running_rest_kwh": 0.1,
+           "occupied_mask_72h": ([False] * 6 + [True] * 18) * 3}
+    p = EnergyPlanner()
+    plan = p.optimize_72h(now=base_timestamp, mode="Home", prices_72h=[1.0] * 72, outdoor_temps_72h=[5.0] * 72,
+                          baseload_72h=[0.3] * 72, tariff_limit_kw=10.0, phase_limit_a=63.0, devices=[dev])
+    assert "cm" in p.last_result.forecast_only
+    assert plan["cm"][0] == pytest.approx(0.1)                       # rest of the run now
+    assert plan["cm"][6] == pytest.approx(0.6 / 18, abs=1e-3)        # spread over awake hours
+    assert sum(plan["cm"][24:48]) == pytest.approx(0.6, abs=0.01)
+
+
+def test_v2140_status_text_from_coordinator(coordinator):
+    c = coordinator
+    lines = c.status_lines(NOW)
+    ev = [x for x in lines if x["text"].startswith("Elbillader")]
+    assert ev and "plugged in" in ev[0]["text"]        # fixture: plugged in, charging planned later
+    assert c.planned_next_start("EV", NOW) == c.plan_start + timedelta(hours=12)
+
+
+def test_v2140_own_schedule_wins_and_is_saved(coordinator):
+    import asyncio
+    c = coordinator
+
+    async def _changed(**_k):
+        return None
+    c.async_settings_changed = _changed
+    res = asyncio.run(c.async_schedule_action("save", {"name": "Stue", "devices": ["HP", "EV"],
+                                                       "days": {d: [[18 * 60, 20 * 60]] for d in
+                                                                ("mon", "tue", "wed", "thu", "fri", "sat", "sun")}}))
+    sid = res["new_id"]
+    sch = next(s for s in res["schedules"] if s["id"] == sid)
+    assert sch["devices"] == ["HP"]                       # EV chargers do not use schedules
+    assert next(x for x in res["devices"] if x["entry_id"] == "HP")["source"] == "own"
+    spec = c._device_spec("HP", {})
+    start = c.occ_start
+    expect = [(start + timedelta(hours=t)).hour in (18, 19) for t in range(72)]
+    comfort = 21.5
+    assert [t >= comfort - 1e-6 for t in spec["target_temps_72h"]] == expect
+    assert c._collect_store_data()["settings"]["schedules"]["assignments"] == {"HP": sid}
+    asyncio.run(c.async_schedule_action("assign", {"device_id": "HP", "schedule_id": None}))
+    assert c.schedules.for_device("HP") is None
+    with pytest.raises(ValueError):
+        asyncio.run(c.async_schedule_action("delete", {"id": "missing"}))
+    assert "schedules" in json.loads(json.dumps(c.overview_payload(), default=str))

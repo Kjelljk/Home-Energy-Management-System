@@ -1,0 +1,34 @@
+# 2.14.0 – checklist for the first run in Home Assistant
+
+Tick each line after updating. If something fails: note the item number and copy the log lines
+(*Settings → System → Logs*, filter `power_controller`). Going back to 2.13.1 is safe: the new
+stored values are only additions.
+
+## Right after the update
+- [ ] The integration loads without errors in the log; the panel opens (hard-refresh the browser if
+      it still shows 2.13.1 – the version is in the page source / cards update).
+- [ ] The Overview shows no *Safe mode* after the start-up grace (max 3 min).
+
+## Per item
+| # | Check |
+|---|---|
+| 1 | If this month's top-3 is above your selected step: banner *Higher capacity step?* on the Overview and a phone notification with *Accept* / *Keep current step*. *Keep* silences it until tomorrow; *Accept* changes the step in use. |
+| 2 | An on/off heater without a power sensor shows power while `hvac_action` is *heating* and 0 kW when *idle* (card: "from the device's action"). |
+| 3 | Water heater: make the tank sensor unavailable (or wait) → warning after 30 min; after 2 h the heater is switched on and the card says *Safe mode*. A new reading ends it. |
+| 4 | Commit a heat pump → a correction may follow after 5 min (not 30) during the first 30 min. |
+| 5 | Morning after the update: living rooms are at comfort temperature at the wake-up time, even with the Occupancy select still on *Sleeping*. |
+| 6 | Set a heater to *Bedroom* (Configure) → `select.pc_<room>_bedroom_state` appears; *Sleeping* lowers it, *Awake* while the house sleeps keeps it warm; the card shows the three buttons. |
+| 7 | EV plugged in with a plan: the card shows *done ≈ hh:mm*. |
+| 8 | Settings → Grid tariff: all periods of the list in use are shown; create a list from 2027-01-01 (copy), change a price, save; it shows as *Upcoming*; the list in use cannot be deleted. Rename "BKK 2026" if you like. |
+| 9 | Price page: "Price list in use: … from … to …". No years in the help texts. |
+| 10 | Device cards show no entity ids; Settings still does. |
+| 11 | Send a test notification (Settings → Notifications) – icon and colour on the phone. |
+| 12 | Devices page: headings Heating, EV charging, Appliances, Hot water, Switches. |
+| 13 | A zone with two window sensors: open one → Settings → Thermal models names it and says learning is paused. |
+| 14 | Add a *Simple appliance* (e.g. the coffee maker with its plug's power sensor) → card shows *Running · ≈ x min left*; a short run does not cause *Power is limited* / capacity warnings. |
+| 15 | Washer with a temperature option: the register gets keys like "Cotton 40 °C" after a run. |
+| 16 | `sensor.power_controller_status` has a sensible text; put it on a dashboard. |
+| 17 | Schedules page: create a schedule (drag in the grid), assign a heater, save → the plan page shows comfort in those hours; delete it → the heater follows occupancy again. |
+
+## Phone width
+- [ ] Settings → Grid tariff and the Schedules grid are usable at phone width (HA app).

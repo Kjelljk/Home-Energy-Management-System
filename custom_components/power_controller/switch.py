@@ -14,7 +14,7 @@ from datetime import timedelta
 
 from homeassistant.util import dt as dt_util
 
-from .const import CONF_DEVICE_TYPE, DOMAIN, DeviceType, ENTRY_TYPE_DEVICE, ENTRY_TYPE_HUB
+from .const import CONF_DEVICE_TYPE, DOMAIN, READ_ONLY_TYPES, DeviceType, ENTRY_TYPE_DEVICE, ENTRY_TYPE_HUB
 from .coordinator import PowerControllerCoordinator, get_hub_coordinator
 
 
@@ -31,7 +31,7 @@ async def async_setup_entry(
         return
     if entry.data.get("entry_type") != ENTRY_TYPE_DEVICE:
         return
-    if entry.data.get(CONF_DEVICE_TYPE) == DeviceType.APPLIANCE.value:
+    if entry.data.get(CONF_DEVICE_TYPE) in {t.value for t in READ_ONLY_TYPES}:
         return   # read only: Power Controller never controls an appliance
     entities: list[SwitchEntity] = [
         DeviceCommittedSwitch(coordinator, entry),
@@ -68,6 +68,7 @@ class DeviceCommittedSwitch(_DeviceBaseSwitch):
 
     async def async_turn_on(self, **kwargs: Any) -> None:
         self.coordinator.committed[self._eid] = True
+        self.coordinator.mark_committed(self._eid)
         await self.coordinator.async_settings_changed(reprice=False)
 
     async def async_turn_off(self, **kwargs: Any) -> None:

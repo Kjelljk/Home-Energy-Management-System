@@ -208,7 +208,7 @@ class GridTariffSchedule:
     @classmethod
     def from_list(cls, data: list[dict] | None) -> GridTariffSchedule:
         if not data:
-            return cls([preset("bkk_2026")])
+            return cls([preset(DEFAULT_PRESET)])
         return cls([TariffVersion.from_dict(v) for v in data])
 
 
@@ -216,18 +216,23 @@ class GridTariffSchedule:
 # Presets – only starting points; every value is editable in the UI.
 # ---------------------------------------------------------------------------
 PRESETS: dict[str, str] = {
-    "bkk_2026": "BKK 2026 (example – verify against the price list)",
+    "two_period": "Weekday day 06–22 + cheaper other hours, 10 capacity steps (enter your grid operator's prices)",
     "flat": "Flat price all day",
     "day_night": "Day/night (weekdays 06–22)",
 }
+DEFAULT_PRESET = "two_period"
+_PRESET_ALIASES = {"bkk_2026": "two_period"}     # key used up to 2.13
 
 
-def preset(key: str, valid_from: str = "2026-01-01") -> TariffVersion:
-    """Return a new tariff version from a preset (values excl. VAT)."""
-    if key == "bkk_2026":
-        # BKK price list valid from 2026-01-01, private households, excl. VAT and fees.
+def preset(key: str, valid_from: str | None = None) -> TariffVersion:
+    """Return a new tariff version from a preset (values excl. VAT). Only a starting point: the
+    numbers are typical Norwegian levels and must be checked against the grid operator's list.
+    ``valid_from`` defaults to 1 January of the current year."""
+    key = _PRESET_ALIASES.get(key, key)
+    valid_from = valid_from or date.today().replace(month=1, day=1).isoformat()
+    if key == "two_period":
         return TariffVersion(
-            name="BKK 2026",
+            name="Grid tariff",
             valid_from=valid_from,
             default_price=0.1050,
             periods=[TariffPeriod(name="Day", price=0.2877, days=list(WEEKDAYS), start_hour=6, end_hour=22)],
@@ -296,6 +301,14 @@ PERIOD_EDIT_ERRORS: dict[str, str] = {
     "invalid_months": "Months must be 1–12.",
     "invalid_price": "The price must be between 0 and 10 NOK/kWh.",
     "empty_name": "The period needs a name.",
+    "invalid_date": "Valid from must be a date (YYYY-MM-DD).",
+    "duplicate_date": "Another price list already starts on that date.",
+    "duplicate_steps": "Two capacity steps have the same upper limit.",
+    "invalid_steps": "Capacity steps need an upper limit ≥ 0 kW (0 = and above) and a monthly price ≥ 0.",
+    "no_steps": "Add at least one capacity step.",
+    "last_version": "The only price list cannot be deleted.",
+    "in_use": "The price list in use cannot be deleted. Create the new one first; it takes over on its date.",
+    "invalid_name": "The price list needs a name.",
 }
 
 
@@ -342,4 +355,148 @@ def edit_period(schedule: GridTariffSchedule, version_id: str, period_id: str, d
     period.name, period.price, period.days = name[:40], round(price, 5), days
     period.start_hour, period.end_hour = start, end
     period.months = [] if len(months) == 12 else months   # all twelve = all year
+    return []
+
+
+# ---------------------------------------------------------------------------
+# Price-list (profile) editing from the panel's Settings page (2.14.0)
+# ---------------------------------------------------------------------------
+def version_status(schedule: GridTariffSchedule, version: TariffVersion, today: date) -> str:
+    """'in_use', 'upcoming' or 'past'."""
+    active = schedule.version_for(today)
+    if version.id == active.id:
+        return "in_use"
+    return "upcoming" if version.valid_from_date > today else "past"
+
+
+def version_valid_to(schedule: GridTariffSchedule, version: TariffVersion) -> str | None:
+    """Last day a version applies (the day before the next version starts), None = open."""
+    from datetime import timedelta
+    later = sorted(v.valid_from_date for v in schedule.versions if v.valid_from_date > version.valid_from_date)
+    return (later[0] - timedelta(days=1)).isoformat() if later else None
+
+
+def _parse_steps(raw) -> tuple[list[CapacityStep] | None, list[str]]:
+    try:
+        steps = [CapacityStep(upper_kw=round(float(s["upper_kw"]), 3), monthly_nok=round(float(s["monthly_nok"]), 2))
+                 for s in raw]
+    except (TypeError, ValueError, KeyError):
+        return None, ["invalid_steps"]
+    if not steps:
+        return None, ["no_steps"]
+    if any(s.upper_kw < 0 or s.monthly_nok < 0 for s in steps):
+        return None, ["invalid_steps"]
+    uppers = [s.upper_kw for s in steps if s.upper_kw > 0]
+    if len(uppers) != len(set(uppers)) or sum(1 for s in steps if s.upper_kw == 0) > 1:
+        return None, ["duplicate_steps"]
+    return sorted(steps, key=lambda s: (s.upper_kw <= 0, s.upper_kw)), []
+
+
+def edit_version(schedule: GridTariffSchedule, version_id: str, data: dict) -> list[str]:
+    """Name, valid from, other-hours price, energy fee, VAT flag, holidays and capacity steps of
+    one price list. Missing keys stay unchanged; nothing is changed when there is an error."""
+    v = schedule.get(version_id)
+    if v is None:
+        return ["unknown_version"]
+    errors: list[str] = []
+    name = str(data.get("name", v.name)).strip()
+    if not name:
+        errors.append("invalid_name")
+    valid_from = str(data.get("valid_from", v.valid_from)).strip()
+    try:
+        date.fromisoformat(valid_from)
+    except ValueError:
+        errors.append("invalid_date")
+    if any(o.valid_from == valid_from and o.id != v.id for o in schedule.versions):
+        errors.append("duplicate_date")
+    prices = {}
+    for key in ("default_price", "energy_fee"):
+        try:
+            prices[key] = float(data.get(key, getattr(v, key)))
+            if not 0.0 <= prices[key] <= 10.0:
+                raise ValueError
+        except (TypeError, ValueError):
+            errors.append("invalid_price")
+    steps = v.capacity_steps
+    if "capacity_steps" in data:
+        steps, errs = _parse_steps(data["capacity_steps"])
+        errors += errs
+    if errors:
+        return sorted(set(errors))
+    v.name, v.valid_from = name[:40], valid_from
+    v.default_price, v.energy_fee = round(prices["default_price"], 5), round(prices["energy_fee"], 5)
+    if "prices_include_vat" in data:
+        v.prices_include_vat = bool(data["prices_include_vat"])
+    if "holidays_as" in data:
+        v.holidays_as = "sun" if data["holidays_as"] in ("sun", True) else "none"
+    v.capacity_steps = steps
+    schedule.sort()
+    return []
+
+
+def add_version(schedule: GridTariffSchedule, copy_from_id: str | None, name: str, valid_from: str) -> tuple[str | None, list[str]]:
+    """New price list as a copy of another one (prices, periods and steps), e.g. next year's
+    list entered in advance. Returns (new id, errors)."""
+    src = schedule.get(copy_from_id or "") or (schedule.versions[-1] if schedule.versions else None)
+    errors = []
+    if not str(name).strip():
+        errors.append("invalid_name")
+    try:
+        date.fromisoformat(str(valid_from))
+    except ValueError:
+        errors.append("invalid_date")
+    if any(o.valid_from == str(valid_from) for o in schedule.versions):
+        errors.append("duplicate_date")
+    if src is None:
+        errors.append("unknown_version")
+    if errors:
+        return None, sorted(set(errors))
+    new = src.copy_as(str(name).strip()[:40], str(valid_from))
+    schedule.versions.append(new)
+    schedule.sort()
+    return new.id, []
+
+
+def delete_version(schedule: GridTariffSchedule, version_id: str, today: date) -> list[str]:
+    v = schedule.get(version_id)
+    if v is None:
+        return ["unknown_version"]
+    if len(schedule.versions) <= 1:
+        return ["last_version"]
+    if version_status(schedule, v, today) == "in_use":
+        return ["in_use"]
+    schedule.remove(version_id)
+    return []
+
+
+def add_period(schedule: GridTariffSchedule, version_id: str) -> tuple[str | None, list[str]]:
+    """Append a period (Mon–Fri 06–22 at the list's other-hours price) to be edited after."""
+    v = schedule.get(version_id)
+    if v is None:
+        return None, ["unknown_version"]
+    p = TariffPeriod(name=f"Period {len(v.periods) + 1}", price=v.default_price)
+    v.periods.append(p)
+    return p.id, []
+
+
+def delete_period(schedule: GridTariffSchedule, version_id: str, period_id: str) -> list[str]:
+    v = schedule.get(version_id)
+    if v is None:
+        return ["unknown_version"]
+    if not any(p.id == period_id for p in v.periods):
+        return ["unknown_period"]
+    v.periods = [p for p in v.periods if p.id != period_id]
+    return []
+
+
+def move_period(schedule: GridTariffSchedule, version_id: str, period_id: str, delta: int) -> list[str]:
+    """Move a period up (-1) or down (+1): the first matching period decides the price."""
+    v = schedule.get(version_id)
+    if v is None:
+        return ["unknown_version"]
+    idx = next((i for i, p in enumerate(v.periods) if p.id == period_id), None)
+    if idx is None:
+        return ["unknown_period"]
+    j = max(0, min(len(v.periods) - 1, idx + (1 if delta > 0 else -1)))
+    v.periods.insert(j, v.periods.pop(idx))
     return []

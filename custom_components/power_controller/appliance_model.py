@@ -30,7 +30,7 @@ DEFAULT_FINISHED = ("finished", "end", "done", "complete", "completed")
 IDLE = ("ready", "inactive", "off", "standby", "idle", "unavailable", "unknown", "", "none", "pause", "paused",
         "actionrequired", "aborting", "error")
 
-ROLE_KEYS = ("operation_state", "active_program", "selected_program", "start_in", "finish_at",
+ROLE_KEYS = ("operation_state", "active_program", "selected_program", "temperature", "start_in", "finish_at",
              "remaining", "progress", "door", "remote_start", "energy_forecast", "water_forecast",
              "cavity_temp", "setpoint_temp", "power_status")
 
@@ -39,6 +39,9 @@ HC_HINTS: dict[str, tuple[str, ...]] = {
     "operation_state": ("operation_state", "operationstate"),
     "active_program": ("active_program", "activeprogram"),
     "selected_program": ("selected_program", "selectedprogram"),
+    # washing temperature (2.14.0): the main driver of a washing machine's energy use
+    "temperature": ("washer_option_temperature", "laundrycare_washer_option_temperature", "option_temperature",
+                    "washer_temperature", "wash_temperature", "washing_temperature"),
     "start_in": ("start_in_relative", "startinrelative", "start_time", "starttime", "start_in"),
     "finish_at": ("finish_at", "finishat", "finish_in", "finishinrelative"),
     "remaining": ("remaining_program_time", "remainingprogramtime", "remaining"),
@@ -152,6 +155,39 @@ def pretty_program(code: str | None) -> str | None:
     return s[:1].upper() + s[1:] if s else str(code)
 
 
+KEY_SEP = " @ "     # program key with temperature: "LaundryCare.Washer.Program.Cotton @ 40 °C"
+
+
+def pretty_temperature(raw: str | None) -> str | None:
+    """'LaundryCare.Washer.EnumType.Temperature.GC40' -> '40 °C', '60' -> '60 °C',
+    'Cold' / '...Temperature.Cold' -> 'Cold'. None for empty/unknown."""
+    if raw is None:
+        return None
+    s = str(raw).strip()
+    if not s or s.lower() in ("unknown", "unavailable", "none", "off"):
+        return None
+    m = re.search(r"(\d{2,3})(?!.*\d)", s)
+    if m:
+        return f"{int(m.group(1))} °C"
+    tail = s.split(".")[-1]
+    return pretty_program(tail)
+
+
+def program_key(program: str | None, temperature: str | None) -> str | None:
+    """Register key: the program, plus the washing temperature when it is known."""
+    if not program:
+        return program
+    t = pretty_temperature(temperature)
+    return f"{program}{KEY_SEP}{t}" if t else program
+
+
+def split_key(key: str | None) -> tuple[str | None, str | None]:
+    if not key or KEY_SEP not in key:
+        return key, None
+    p, t = key.split(KEY_SEP, 1)
+    return p, t
+
+
 @dataclass
 class ProgramStats:
     runs: int = 0
@@ -208,7 +244,11 @@ class ApplianceModel:
         """Display name: the owner's own name for the program, else a readable version of the key."""
         if program is None:
             return None
-        return self.names.get(program) or pretty_program(program)
+        if program in self.names:
+            return self.names[program]
+        base, temp = split_key(program)
+        name = self.names.get(base or "") or pretty_program(base)
+        return f"{name} {temp}" if temp else name
 
     def set_name(self, program: str, name: str | None) -> None:
         """Give a program (e.g. the code '22') its own name ('Bomull 40'). Empty = remove."""
@@ -225,6 +265,11 @@ class ApplianceModel:
         st = self.programs.get(program or "")
         if st and (st.runs > 0 or st.manual):
             return st
+        base, temp = split_key(program)
+        if temp:                       # not learned at this temperature yet: the program as a whole
+            st = self.programs.get(base or "")
+            if st and (st.runs > 0 or st.manual):
+                return st
         return ProgramStats(kwh=self.default_kwh, duration_h=self.default_duration_h)
 
     def record_run(self, program: str | None, kwh: float, duration_h: float, buckets: list[float], ts: str) -> None:

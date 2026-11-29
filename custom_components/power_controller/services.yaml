@@ -27,6 +27,23 @@ recalculate_plan:
   name: Recalculate Energy Plan
   description: Immediately run the 72-hour energy optimisation planner (LP).
 
+capacity_step:
+  name: Capacity Step Decision
+  description: >-
+    Decide on a higher capacity step that the month's top-3 average points to. Power Controller never
+    takes a higher step by itself. Accept uses it for the rest of the month; keep stays in the current
+    step (e.g. after a measurement error) and silences the reminder until tomorrow.
+  fields:
+    action:
+      name: Action
+      required: true
+      example: accept
+      selector:
+        select:
+          options:
+            - accept
+            - keep
+
 reset_shadow_evaluation:
   name: Reset Shadow Evaluation
   description: Restart the running month's Norgespris vs. spot comparison (archived months are kept).

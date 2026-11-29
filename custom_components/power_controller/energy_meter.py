@@ -210,16 +210,21 @@ def rebuild_month(engine, hours: list[tuple[datetime, float]], price_for_hour: C
     """Re-create the month on ``engine`` from finished hours [(hour_start, kWh)] of this month.
 
     ``price_for_hour(ts, month_kwh_before)`` returns the all-in price incl. VAT for that hour.
-    The selected capacity step is kept; the active step is re-derived from plausible peaks only
-    (see :func:`clean_hours`). Returns a summary for diagnostics.
+    The selected capacity step and a step the user accepted this month are kept; a higher step
+    the plausible peaks point to (see :func:`clean_hours`) is only *pending*. Returns a summary.
     """
     month_start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
     current_hour = now.replace(minute=0, second=0, microsecond=0)
     rows, report = clean_hours(hours, month_start, current_hour, max_hour_kwh, trusted)
+    approved = float(getattr(engine, "approved_tariff_kw", 0.0))
     engine.reset_monthly_counters()
     for ts, kwh, count_peak in rows:
         price = price_for_hour(ts, engine.monthly_energy_kwh)
         engine.record_hourly_consumption(ts, kwh, price, count_peak=count_peak)
+    if hasattr(engine, "_apply_active_step"):
+        engine.approved_tariff_kw = approved
+        engine._apply_active_step()
+        engine._pending_seen_kw = engine.pending_tariff_kw
     expected = int((current_hour - month_start).total_seconds() // 3600)
     return {"hours": len(rows), "expected_hours": expected, "missing_hours": max(0, expected - len(rows)),
             "kwh": round(engine.monthly_energy_kwh, 3), "max_hour_kwh": max_hour_kwh, **report}

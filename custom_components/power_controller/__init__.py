@@ -24,6 +24,7 @@ from .const import (
     VERSION,
     ENTRY_TYPE_HUB,
     PLATFORMS,
+    SERVICE_CAPACITY_STEP,
     SERVICE_RECALCULATE_PLAN,
     SERVICE_RESET_SHADOW,
     SERVICE_SET_HOME_OFFICE,
@@ -145,6 +146,72 @@ def _register_websocket(hass: HomeAssistant) -> None:
         connection.send_result(msg["id"], coordinator.tariff_editor_payload())
 
     websocket_api.async_register_command(hass, ws_tariff_period)
+
+    @websocket_api.require_admin
+    @websocket_api.websocket_command({
+        vol.Required("type"): "power_controller/tariff",
+        vol.Required("action"): vol.In(["edit_version", "add_version", "delete_version",
+                                        "add_period", "delete_period", "move_period"]),
+        vol.Optional("version_id"): str,
+        vol.Optional("period_id"): str,
+        vol.Optional("delta"): vol.Coerce(int),
+        vol.Optional("name"): str,
+        vol.Optional("valid_from"): str,
+        vol.Optional("default_price"): vol.Coerce(float),
+        vol.Optional("energy_fee"): vol.Coerce(float),
+        vol.Optional("prices_include_vat"): bool,
+        vol.Optional("holidays_as"): vol.In(["sun", "none"]),
+        vol.Optional("capacity_steps"): [{vol.Required("upper_kw"): vol.Coerce(float),
+                                          vol.Required("monthly_nok"): vol.Coerce(float)}],
+    })
+    @websocket_api.async_response
+    async def ws_tariff(hass: HomeAssistant, connection, msg: dict) -> None:
+        """Price lists (profiles) and their periods from the panel's Settings page (2.14.0)."""
+        coordinator = get_hub_coordinator(hass)
+        if coordinator is None:
+            connection.send_error(msg["id"], "not_loaded", "Power Controller hub is not loaded")
+            return
+        data = {k: v for k, v in msg.items() if k not in ("type", "id", "action")}
+        try:
+            result = await coordinator.async_tariff_action(msg["action"], data)
+        except ValueError as err:
+            connection.send_error(msg["id"], "invalid", str(err))
+            return
+        connection.send_result(msg["id"], result)
+
+    websocket_api.async_register_command(hass, ws_tariff)
+
+    @websocket_api.require_admin
+    @websocket_api.websocket_command({
+        vol.Required("type"): "power_controller/schedule",
+        vol.Required("action"): vol.In(["save", "delete", "assign"]),
+        vol.Optional("name"): str,
+        vol.Optional("days"): {vol.In(["mon", "tue", "wed", "thu", "fri", "sat", "sun"]): [[vol.Coerce(int)]]},
+        vol.Optional("devices"): [str],
+        vol.Optional("device_id"): str,
+        vol.Optional("schedule_id"): vol.Any(None, str),
+    })
+    @websocket_api.async_response
+    async def ws_schedule(hass: HomeAssistant, connection, msg: dict) -> None:
+        """Own schedules from the panel's Schedules page (2.14.0)."""
+        coordinator = get_hub_coordinator(hass)
+        if coordinator is None:
+            connection.send_error(msg["id"], "not_loaded", "Power Controller hub is not loaded")
+            return
+        # the message's own "id" is the websocket message number: the schedule travels as schedule_id
+        data = {k: v for k, v in msg.items() if k not in ("type", "action", "id", "schedule_id")}
+        if msg["action"] == "assign":
+            data["schedule_id"] = msg.get("schedule_id")
+        else:
+            data["id"] = msg.get("schedule_id")
+        try:
+            result = await coordinator.async_schedule_action(msg["action"], data)
+        except ValueError as err:
+            connection.send_error(msg["id"], "invalid", str(err))
+            return
+        connection.send_result(msg["id"], result)
+
+    websocket_api.async_register_command(hass, ws_schedule)
     hass.data[f"{DOMAIN}_ws"] = True
 
 
@@ -285,6 +352,18 @@ def _register_services(hass: HomeAssistant) -> None:
         ),
     )
     hass.services.async_register(DOMAIN, SERVICE_RECALCULATE_PLAN, handle_recalculate_plan)
+
+    async def handle_capacity_step(call: ServiceCall) -> None:
+        coordinator = get_hub_coordinator(hass)
+        if coordinator is None:
+            raise ServiceValidationError("Power Controller hub is not loaded")
+        if not await coordinator.async_capacity_step(call.data["action"]) and call.data["action"] == "accept":
+            raise ServiceValidationError("No higher capacity step is waiting for approval")
+
+    hass.services.async_register(
+        DOMAIN, SERVICE_CAPACITY_STEP, handle_capacity_step,
+        schema=vol.Schema({vol.Required("action"): vol.In(["accept", "keep"])}),
+    )
 
     async def handle_reset_shadow(_call: ServiceCall) -> None:
         coordinator = get_hub_coordinator(hass)

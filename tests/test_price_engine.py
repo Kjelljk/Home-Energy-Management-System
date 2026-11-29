@@ -48,8 +48,12 @@ def test_monthly_max_top3_distinct_days_and_tariff_step_up():
         datetime(2026, 11, 3, 19, 0, tzinfo=timezone.utc), 5.5
     )
     assert engine.monthly_max_kw == pytest.approx((5.5 + 5.4 + 4.8) / 3.0)
-    assert stepped_up is True
+    assert stepped_up is True                      # a higher step became pending ...
+    assert engine.pending_tariff_kw == pytest.approx(10.0)
+    assert engine.active_tariff_kw == pytest.approx(5.0)   # ... but is not used until accepted
+    assert engine.accept_pending_step() is True
     assert engine.active_tariff_kw == pytest.approx(10.0)
+    assert engine.pending_tariff_kw == 0.0
 
 
 # ---------------------------------------------------------------------------
@@ -129,7 +133,11 @@ def test_cost_neutral_hourly_allowance():
         engine.record_hourly_consumption(datetime(2026, 11, d, 18, tzinfo=timezone.utc), kwh)
     today = date(2026, 11, 26)
     assert engine.hourly_energy_allowance_kwh(today) == pytest.approx(9.85)
-    engine.set_selected_tariff_kw(5.0)  # already locked into 5–10 kW this month
+    engine.set_selected_tariff_kw(5.0)  # the month's top-3 points to 5–10 kW: pending, not active
+    assert engine.active_tariff_kw == pytest.approx(5.0)
+    assert engine.pending_tariff_kw == pytest.approx(10.0)
+    assert engine.hourly_energy_allowance_kwh(today) == pytest.approx(4.85)  # only the step in use
+    engine.accept_pending_step()
     assert engine.active_tariff_kw == pytest.approx(10.0)
     engine2 = EnergyPriceEngine()
     engine2.set_selected_tariff_kw(5.0)

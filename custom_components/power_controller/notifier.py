@@ -23,6 +23,7 @@ ACTION_PREFIX = "PC_"
 ACTION_IGNORE = "PC_IGNORE_TODAY"
 ACTION_PRIORITY_NOW = "PC_PRIORITY_NOW"
 ACTION_OPEN = "PC_OPEN_PANEL"
+ACTION_ACCEPT_STEP = "PC_ACCEPT_STEP"
 
 # event kinds (key prefix) -> (level, title)
 EVENTS: dict[str, tuple[str, str]] = {
@@ -31,16 +32,57 @@ EVENTS: dict[str, tuple[str, str]] = {
     "plan_fallback": (LEVEL_ERROR, "Planner failed – fallback plan in use"),
     "setpoint_ignored": (LEVEL_ERROR, "Device does not follow its setpoint"),
     "prices_missing": (LEVEL_ERROR, "Tomorrow's prices are missing"),
+    "hw_safe_mode": (LEVEL_ERROR, "Water heater in safe mode – heating without temperature"),
+    "hw_sensor_dead": (LEVEL_WARNING, "Water heater sensor not reporting"),
     "hour_over": (LEVEL_WARNING, "This hour will exceed the capacity step"),
-    "step_up": (LEVEL_WARNING, "New capacity step locked for the month"),
+    "step_pending": (LEVEL_WARNING, "Higher capacity step – your approval is needed"),
     "ev_unmet": (LEVEL_WARNING, "EV will not reach its target in time"),
     "phase_limiting": (LEVEL_WARNING, "Phase overload – power is being limited"),
     "norgespris_volume": (LEVEL_WARNING, "Norgespris volume runs out this month"),
 }
 
 
+# Category per event kind -> (icon, colour) for the Home Assistant companion app (Android
+# ``notification_icon`` / ``color``) and the panel's message log (2.14.0).
+CAT_ALARM = "alarm"            # something is unsafe or not controlled right now
+CAT_ERROR = "error"            # a device/integration does not work as expected
+CAT_IRREGULAR = "irregular"    # unusual situation that needs a look (sensors, measurements)
+CAT_PREWARNING = "prewarning"  # early warning about something coming
+CAT_DECISION = "decision"      # your decision is needed
+CAT_INFO = "info"
+CATEGORY_STYLE: dict[str, tuple[str, str]] = {
+    CAT_ALARM: ("mdi:alarm-light", "#db4437"),
+    CAT_ERROR: ("mdi:alert-circle", "#db4437"),
+    CAT_IRREGULAR: ("mdi:alert-rhombus", "#ff9800"),
+    CAT_PREWARNING: ("mdi:clock-alert-outline", "#ffa600"),
+    CAT_DECISION: ("mdi:account-question", "#039be5"),
+    CAT_INFO: ("mdi:information-outline", "#039be5"),
+}
+EVENT_STYLE: dict[str, tuple[str, str]] = {      # kind -> (category, icon override or "")
+    "safe_mode": (CAT_ALARM, "mdi:transmission-tower-off"),
+    "hw_safe_mode": (CAT_ALARM, "mdi:water-boiler-alert"),
+    "phase_limiting": (CAT_ALARM, "mdi:flash-alert"),
+    "ocpp_rejected": (CAT_ERROR, "mdi:ev-station"),
+    "plan_fallback": (CAT_ERROR, "mdi:chart-timeline-variant"),
+    "setpoint_ignored": (CAT_ERROR, "mdi:thermostat"),
+    "prices_missing": (CAT_IRREGULAR, "mdi:currency-usd-off"),
+    "hw_sensor_dead": (CAT_IRREGULAR, "mdi:thermometer-off"),
+    "hour_over": (CAT_PREWARNING, "mdi:gauge-full"),
+    "ev_unmet": (CAT_PREWARNING, "mdi:car-clock"),
+    "norgespris_volume": (CAT_PREWARNING, "mdi:cash-clock"),
+    "step_pending": (CAT_DECISION, "mdi:stairs-up"),
+}
+
+
+def event_style(kind: str, level: str = LEVEL_WARNING) -> dict[str, str]:
+    """{category, icon, color} for an event kind (unknown kinds: by level)."""
+    cat, icon = EVENT_STYLE.get(kind, (CAT_ERROR if level == LEVEL_ERROR else CAT_PREWARNING, ""))
+    base_icon, color = CATEGORY_STYLE[cat]
+    return {"category": cat, "icon": icon or base_icon, "color": color}
+
+
 # minimum minutes between two messages for the same key (default: settings.repeat_minutes)
-EVENT_REPEAT_MIN: dict[str, float] = {"norgespris_volume": 24 * 60, "step_up": 24 * 60, "prices_missing": 180}
+EVENT_REPEAT_MIN: dict[str, float] = {"norgespris_volume": 24 * 60, "step_pending": 24 * 60, "prices_missing": 180}
 
 
 def parse_hhmm(value: str | None, default: time) -> time:
@@ -100,11 +142,12 @@ class Notifier:
                 continue
             kind = key.split(":", 1)[0]
             level, title = EVENTS.get(kind, (LEVEL_WARNING, "Power Controller"))
-            actions = [{"action": f"{ACTION_IGNORE}|{key}", "title": "Ignore today"}]
-            actions = list(cond.get("actions", [])) + actions
+            actions = list(cond.get("actions", []))
+            if not any(str(a.get("action", "")).startswith(ACTION_IGNORE) for a in actions):
+                actions.append({"action": f"{ACTION_IGNORE}|{key}", "title": "Ignore today"})
             msg = {"key": key, "level": level, "title": f"Power Controller: {title}",
                    "message": cond.get("message", ""), "actions": actions[:3],
-                   "ts": now.isoformat()}
+                   "ts": now.isoformat(), **event_style(kind, level)}
             self.last_sent[key] = now
             self.log = (self.log + [msg])[-30:]
             out.append(msg)
@@ -128,6 +171,8 @@ class Notifier:
                 "data": {"tag": f"power_controller_{msg['key'].replace(':', '_')}",
                          "group": "power_controller", "actions": msg["actions"],
                          "clickAction": "/power-controller", "url": "/power-controller"}}
+        if msg.get("icon"):
+            data["data"].update(notification_icon=msg["icon"], color=msg.get("color", ""))
         if msg["level"] == LEVEL_ERROR:
             data["data"].update(ttl=0, priority="high", importance="high")
         return domain, name, data

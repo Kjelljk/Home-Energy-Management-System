@@ -37,6 +37,9 @@ from .const import (
     CONF_APPLIANCE_DEVICE,
     CONF_APPL_DEFAULT_KWH,
     CONF_APPL_DEFAULT_H,
+    CONF_SA_RUN_KWH,
+    CONF_SA_RUNS_PER_DAY,
+    CONF_SA_STATE_ENTITY,
     CONF_APPL_RUNNING_STATES,
     CONF_APPL_DELAYED_STATES,
     APPLIANCE_ROLE_CONF,
@@ -47,6 +50,7 @@ from .const import (
     CONF_NOTIFY_QUIET_START,
     CONF_NOTIFY_SERVICE,
     CONF_HEATER_KIND,
+    CONF_ROOM_TYPE,
     CONF_HEATING_COEFFICIENT,
     HEATER_ON_OFF,
     HEATER_STEPLESS,
@@ -93,7 +97,7 @@ from .const import (
     SENSOR_STALE_DEFAULT_S,
 )
 from .overload import OAParams
-from .occupancy import DEFAULT_COMFORT_DURING, WEEKDAY_KEYS
+from .occupancy import DEFAULT_COMFORT_DURING, ROOM_BEDROOM, ROOM_LIVING, WEEKDAY_KEYS
 from .grid_tariff import (
     DAY_KEYS,
     PRESETS,
@@ -236,8 +240,10 @@ def _zone_schema(defaults: dict[str, Any] | None = None) -> vol.Schema:
             ): selector.SelectSelector(
                 selector.SelectSelectorConfig(options=[c.value for c in InsulationClass], mode="dropdown")
             ),
-            _opt(CONF_WINDOW_SENSOR, d): selector.EntitySelector(
-                selector.EntitySelectorConfig(domain="binary_sensor")
+            # several door/window sensors per zone (2.14.0); a single stored id becomes a list
+            _opt(CONF_WINDOW_SENSOR, {CONF_WINDOW_SENSOR: ([d[CONF_WINDOW_SENSOR]] if isinstance(d.get(CONF_WINDOW_SENSOR), str)
+                                                           else d.get(CONF_WINDOW_SENSOR))}): selector.EntitySelector(
+                selector.EntitySelectorConfig(domain="binary_sensor", multiple=True)
             ),
         }
     )
@@ -313,6 +319,12 @@ def _device_schema(
                 vol.Required(CONF_ZONE_ID, default=d.get(CONF_ZONE_ID, zone_options[0]["value"])): selector.SelectSelector(
                     selector.SelectSelectorConfig(options=zone_options, mode="dropdown")
                 ),
+                vol.Required(CONF_ROOM_TYPE, default=d.get(CONF_ROOM_TYPE, ROOM_LIVING)): selector.SelectSelector(
+                    selector.SelectSelectorConfig(options=[
+                        {"value": ROOM_LIVING, "label": "Living room – comfort temperature reached when the comfort period starts"},
+                        {"value": ROOM_BEDROOM, "label": "Bedroom – lowered temperature while sleeping, own Sleeping/Awake selector"},
+                    ], mode="list")
+                ),
                 vol.Required(CONF_HEATER_KIND, default=d.get(CONF_HEATER_KIND, HEATER_ON_OFF)): selector.SelectSelector(
                     selector.SelectSelectorConfig(options=[
                         {"value": HEATER_STEPLESS, "label": "Stepless – modulates its power (heat pump)"},
@@ -383,10 +395,24 @@ def _device_schema(
             }
         )
 
+    if device_type == DeviceType.SIMPLE_APPLIANCE:
+        return vol.Schema(
+            {
+                vol.Required("name", default=d.get("name", "Coffee maker")): str,
+                _opt(CONF_POWER_SENSOR, d): selector.EntitySelector(selector.EntitySelectorConfig(domain="sensor")),
+                _opt(CONF_SA_STATE_ENTITY, d): selector.EntitySelector(
+                    selector.EntitySelectorConfig(domain=["switch", "binary_sensor", "input_boolean", "sensor"])),
+                vol.Required(CONF_PHASE_PAIR, default=d.get(CONF_PHASE_PAIR, PhasePair.L1_L2)): phase_sel,
+                vol.Required(CONF_NOMINAL_POWER_KW, default=_dv(d, CONF_NOMINAL_POWER_KW, 1.5, float)): vol.Coerce(float),
+                vol.Required(CONF_SA_RUN_KWH, default=_dv(d, CONF_SA_RUN_KWH, 0.1, float)): vol.Coerce(float),
+                vol.Required(CONF_SA_RUNS_PER_DAY, default=_dv(d, CONF_SA_RUNS_PER_DAY, 2.0, float)): vol.Coerce(float),
+            }
+        )
+
     if device_type == DeviceType.APPLIANCE:
         roles = {}
         for role, key in APPLIANCE_ROLE_CONF.items():
-            domains = ["sensor", "select"] if role in ("active_program", "selected_program") else ["sensor"]
+            domains = ["sensor", "select"] if role in ("active_program", "selected_program", "temperature") else ["sensor"]
             roles[_opt(key, d)] = selector.EntitySelector(selector.EntitySelectorConfig(domain=domains))
         return vol.Schema(
             {
@@ -468,6 +494,7 @@ class PowerControllerConfigFlow(ConfigFlow, domain=DOMAIN):
             {"value": DeviceType.CLIMATE_HOTWATER.value, "label": "Climate (Hotwater)"},
             {"value": DeviceType.SWITCH.value, "label": "Switch"},
             {"value": DeviceType.APPLIANCE.value, "label": "Household appliance (read only – dishwasher, oven, washer)"},
+            {"value": DeviceType.SIMPLE_APPLIANCE.value, "label": "Simple appliance (read only – coffee maker, kettle, toaster)"},
             {"value": ENTRY_TYPE_ZONE, "label": "Thermal Zone (Thermodynamic Model)"},
         ]
         schema = vol.Schema(

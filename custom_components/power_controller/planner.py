@@ -31,6 +31,7 @@ from scipy.sparse import coo_matrix
 
 from .const import (
     DeviceType,
+    READ_ONLY_TYPES,
     GridMode,
     HOTWATER_AMBIENT_C,
     HOTWATER_LEGIONELLA_C,
@@ -197,7 +198,7 @@ class EnergyPlanner:
         committed: list[dict] = []
         uncontrolled = [0.0] * H
         for dev in devices:
-            if dev.get("committed", False) and DeviceType(dev["device_type"]) != DeviceType.APPLIANCE:
+            if dev.get("committed", False) and DeviceType(dev["device_type"]) not in READ_ONLY_TYPES:
                 committed.append(dev)
             else:
                 prof = self.uncontrolled_profile(dev, now, H, t_out, away, dt)
@@ -304,6 +305,19 @@ class EnergyPlanner:
         elif dtype == DeviceType.SWITCH:
             per_h = float(dev.get("runtime_hours", 0.0)) * p_nom / 24.0
             out = [0.0 if away[t] else per_h for t in range(H)]
+        elif dtype == DeviceType.SIMPLE_APPLIANCE:
+            # expected runs per day spread over the hours someone is home and awake, plus what is
+            # left of a run in progress (2.14.0)
+            occ = list(dev.get("occupied_mask_72h") or [True] * H)
+            daily = max(0.0, float(dev.get("daily_kwh", 0.0)))
+            hours = max(1, sum(1 for t in range(min(24, len(occ))) if occ[t])) if occ else 24
+            for t in range(H):
+                h = int(t * dt)
+                if h < len(occ) and occ[h] and not away[t]:
+                    out[t] = daily / hours
+            rest = max(0.0, float(dev.get("running_rest_kwh", 0.0)))
+            if rest > 0 and H:
+                out[0] += rest / dt
         elif dtype == DeviceType.APPLIANCE:
             # waiting (delayed start) or running program: expected load per 15 min from the
             # program register, resampled to the plan resolution
@@ -478,8 +492,11 @@ class EnergyPlanner:
                     req.append(max(float(d.get("oot_temp", 10.0)) for d in zdevs))
                 else:
                     req.append(max(tg[t] for tg in tgts))
-            # requirement at the end of slot t covers the target of slot t and t+1 (pre-heating)
-            req_end = [max(req[t], req[t + 1] if t + 1 < H else req[t]) for t in range(H)]
+            # requirement at the end of slot t covers the target of slot t and t+1 (pre-heating):
+            # the comfort temperature is reached when the comfort period STARTS. Living rooms with
+            # a young thermal model look further ahead (comfort_lead_min) as a safety margin.
+            lead = int(math.ceil(max(float(d.get("comfort_lead_min", 0) or 0) for d in zdevs) / (60.0 / spp)))
+            req_end = [max(req[t:min(H, t + 2 + lead)]) for t in range(H)]
             w = max(self._weight(d, profile) for d in zdevs)
             T = V.add(H, lb=-np.inf)
             s_lo = V.add(H, cost=w * dt)

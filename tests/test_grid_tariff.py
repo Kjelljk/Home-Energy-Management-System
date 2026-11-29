@@ -114,4 +114,6 @@ def test_engine_uses_tariff_steps_for_step_up():
     engine.set_selected_tariff_kw(3.0)
     for d in (2, 3, 4):
         engine.record_hourly_consumption(ts(2026, 11, d, 18), 3.5)
-    assert engine.active_tariff_kw == pytest.approx(6.0)   # custom steps, not 5/10
+    assert engine.pending_tariff_kw == pytest.approx(6.0)  # custom steps, not 5/10
+    engine.accept_pending_step()
+    assert engine.active_tariff_kw == pytest.approx(6.0)

@@ -38,12 +38,12 @@
       },
       "thermal_zone": {
         "title": "Add Thermal Zone",
-        "description": "Define a 1R1C thermodynamic model for a room or heating zone.",
+        "description": "A room or group of rooms heated together. Area and insulation give the start values; Power Controller then learns how fast the zone heats up and cools down.",
         "data": {
           "zone_name": "Zone Name",
           "zone_area_m2": "Floor Area [m²]",
           "insulation_class": "Insulation Class",
-          "window_sensor": "Window/Door sensor (optional – pauses thermal learning when open)"
+          "window_sensor": "Window and door sensors (optional, one or more – learning pauses while any is open)"
         }
       },
       "device_details": {
@@ -76,6 +76,7 @@
           "ev_connected_sensor": "EV Connected Binary Sensor",
           "ev_soc_sensor": "EV Battery SoC Sensor (%) (optional)",
           "ev_conn_id": "OCPP Connector ID",
+          "room_type": "Room type",
           "comfort_during": "Comfort temperature during",
           "heater_kind": "Heater type",
           "ev_target_soc_entity": "Car's target SoC (number entity, optional – used as charge target)",
@@ -86,9 +87,13 @@
           "ev_current_sensor": "Measured charging current [A] (optional – used when there is no power sensor)",
           "appliance_device": "Device (e.g. from Home Connect Alt) – entities are found automatically",
           "appliance_default_kwh": "Energy per run until learned [kWh]",
+          "simple_run_kwh": "Energy per run [kWh]",
+          "simple_runs_per_day": "Expected runs per day",
+          "simple_state_entity": "On while it runs (switch, plug or binary sensor, optional)",
           "appliance_default_duration_h": "Duration per run until learned [h]",
           "appl_operation_state": "Operation state sensor (override)",
           "appl_active_program": "Active program (override)",
+          "appl_temperature": "Washing temperature, select or sensor (override)",
           "appl_selected_program": "Selected program (override)",
           "appl_start_in": "Start in / start time – relative, e.g. 17:42 = in 17 h 42 min (override)",
           "appl_finish_at": "Finish at – timestamp (override)",
@@ -140,7 +145,8 @@
           "zone_name": "Zone Name",
           "zone_area_m2": "Floor Area [m²]",
           "insulation_class": "Insulation Class",
-          "window_sensor": "Window/Door sensor (optional – pauses thermal learning when open)",
+          "window_sensor": "Window and door sensors (optional, one or more – learning pauses while any is open)",
+          "room_type": "Room type",
           "comfort_during": "Comfort temperature during",
           "heater_kind": "Heater type",
           "ev_target_soc_entity": "Car's target SoC (number entity, optional – used as charge target)",
@@ -151,9 +157,13 @@
           "ev_current_sensor": "Measured charging current [A] (optional – used when there is no power sensor)",
           "appliance_device": "Device (e.g. from Home Connect Alt) – entities are found automatically",
           "appliance_default_kwh": "Energy per run until learned [kWh]",
+          "simple_run_kwh": "Energy per run [kWh]",
+          "simple_runs_per_day": "Expected runs per day",
+          "simple_state_entity": "On while it runs (switch, plug or binary sensor, optional)",
           "appliance_default_duration_h": "Duration per run until learned [h]",
           "appl_operation_state": "Operation state sensor (override)",
           "appl_active_program": "Active program (override)",
+          "appl_temperature": "Washing temperature, select or sensor (override)",
           "appl_selected_program": "Selected program (override)",
           "appl_start_in": "Start in / start time – relative, e.g. 17:42 = in 17 h 42 min (override)",
           "appl_finish_at": "Finish at – timestamp (override)",
@@ -200,7 +210,7 @@
       },
       "grid_tariff": {
         "title": "Grid tariff",
-        "description": "Price list versions (the version valid on a date is used automatically):\n{versions}\n\nChanges are only stored when you choose **Save and close**.",
+        "description": "Price list versions (the version valid on a date is used automatically). Everything here can also be edited on the Power Controller panel → Settings → Grid tariff.\n{versions}\n\nChanges are only stored when you choose **Save and close**.",
         "menu_options": {
           "tariff_pick_version": "Edit a price list version",
           "tariff_new_version": "New price list version (e.g. next year)",
