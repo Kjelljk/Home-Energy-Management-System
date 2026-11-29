@@ -303,7 +303,7 @@ class PowerControllerPanel extends HTMLElement {
     this._ro = new ResizeObserver(() => this._redrawCharts());
     this._ro.observe(this);
   }
-  disconnectedCallback() { clearInterval(this._timer); this._ro?.disconnect(); }
+  disconnectedCallback() { clearInterval(this._timer); this._ro?.disconnect(); this._masRO?.disconnect(); this._masRO = null; }
 
   async _fetch() {
     if (!this._hass) return;
@@ -1812,9 +1812,7 @@ class PowerControllerPanel extends HTMLElement {
       // grouped by type (2.14.0): ONE masonry flow with the headings in it – a group does not start a new row
       const GROUPS = [["climate_heating", "Heating"], ["ev_charger", "EV charging"], ["appliance", "Appliances"],
         ["simple_appliance", "Appliances"], ["climate_hotwater", "Hot water"], ["switch", "Switches"]];
-      const flow = document.createElement("div");
-      flow.className = "dcs";
-      box.appendChild(flow);
+      const items = [];
       const order = [...new Set(GROUPS.map(([, t]) => t)), "Other"];
       const titleOf = (x) => (GROUPS.find(([t]) => t === x.device_type) || [null, "Other"])[1];
       order.forEach((title) => {
@@ -1828,13 +1826,44 @@ class PowerControllerPanel extends HTMLElement {
             wrap.className = "dgw";
             wrap.innerHTML = `<h3 class="dgh">${pE(title)}</h3>`;
             wrap.appendChild(c);
-            flow.appendChild(wrap);
-          } else flow.appendChild(c);
+            items.push(wrap);
+          } else items.push(c);
         });
       });
+      this._cardItems = items;
       this._cardKey = key;
+      this._masN = 0;
+      this._layoutCards();
+      setTimeout(() => this._layoutCards(true), 700);      // once more when the cards have their real height
+      if (!this._masRO && window.ResizeObserver) {
+        this._masRO = new ResizeObserver(() => this._layoutCards());
+        this._masRO.observe(box);
+      }
     }
     if (!ids.length) box.innerHTML = `<div class="hint">No devices yet.</div>`;
+  }
+
+  /* masonry: cards in order, each into the shortest column – no empty space below short cards.
+     Re-laid out only when the device list or the number of columns changes (or once after the
+     first render), never on value updates, so cards do not move while you use them. */
+  _layoutCards(force = false) {
+    const box = this.shadowRoot.getElementById("cards"), items = this._cardItems;
+    if (!box || !items || !items.length) return;
+    const width = box.clientWidth;
+    if (!width) return;                                   // page hidden: lay out when it is shown
+    const gap = 14, n = Math.max(1, Math.floor((width + gap) / (340 + gap)));
+    if (n === this._masN && !force) return;
+    this._masN = n;
+    const mas = document.createElement("div");
+    mas.className = "dmas";
+    const cols = [...Array(n)].map(() => { const c = document.createElement("div"); c.className = "dcol"; mas.appendChild(c); return c; });
+    box.replaceChildren(mas);
+    const h = Array(n).fill(0);
+    items.forEach((el) => {
+      const k = h.indexOf(Math.min(...h));
+      cols[k].appendChild(el);
+      h[k] += (el.offsetHeight || 200) + gap;
+    });
   }
 
   // ------------------------------------------------------------------ priorities
@@ -1985,6 +2014,9 @@ class PowerControllerPanel extends HTMLElement {
     .scg i.on{background:var(--primary-color)}
     .dgh{font-size:15px;font-weight:650;margin:2px 0 8px;color:var(--secondary-text-color)}
     .dgw>power-controller-object-card{display:block}
+    .dmas{display:flex;gap:14px;align-items:flex-start}
+    .dcol{flex:1 1 0;min-width:0;display:flex;flex-direction:column;gap:14px}
+    .dcol>*{display:block}
     .dcs>*{break-inside:avoid;display:block;margin:0 0 14px}
     .pl{list-style:none;margin:0;padding:0}
     .pr{display:flex;align-items:center;gap:10px;padding:9px 8px;border-top:1px solid var(--divider-color);border-radius:8px}

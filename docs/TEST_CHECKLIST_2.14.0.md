@@ -42,3 +42,8 @@ stored values are only additions.
 - [ ] Coffee maker on a smart plug: *Off* while the plug is on but idle, *Running* only while it draws power.
 - [ ] Send a test notification / wait for a warning: the expanded notification on the phone shows the
       coloured category icon.
+- [ ] Devices page: no large empty areas; cards stay in place while values update.
+- [ ] Point at the plan strip of a card: a small tooltip appears over the chart; the card does not grow.
+- [ ] EV: plug in with charging planned → Charge Control turns on first, charging starts, then the current
+      follows the plan (OCPP log: RemoteStartTransaction, then SetChargingProfile with the transaction id).
+      No "not accepted" notification at the start.
