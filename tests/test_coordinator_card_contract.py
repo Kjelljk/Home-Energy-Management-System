@@ -199,6 +199,7 @@ def test_thermal_zones_and_settings_payload(coordinator):
 
 def test_regulated_heater_gets_long_command_interval(coordinator):
     coordinator.device_entries["HP"].data["enable_pi_governor"] = True
+    coordinator._started_at = NOW - timedelta(hours=1)          # past the start-up grace period
     assert coordinator.command_interval_s("HP") == 1800.0
     assert coordinator.command_interval_s("EV") == 300.0
 
@@ -615,3 +616,33 @@ def test_v2140_hotwater_sensor_watch_and_safe_mode(coordinator):
     # uncommitted devices are watched too
     c.committed["HW"] = False
     assert "hw_sensor_dead:HW" in c._notification_conditions(NOW)
+
+
+def test_v2140_commit_grace_for_regulated_heater(coordinator):
+    import asyncio
+    c = coordinator
+    c.device_entries["HP"].data["enable_pi_governor"] = True
+    c._started_at = NOW - timedelta(hours=3)
+    sent = []
+
+    async def _call(domain, service, data, blocking=False):
+        sent.append(data["temperature"])
+        return True
+    c._safe_call = _call
+    st = {"climate.heat_pump": _State("heat", {"temperature": 20.0})}
+    old_get = c.hass.states.get
+    c.hass.states = type("S", (), {"get": staticmethod(lambda e: st.get(e) or old_get(e))})()
+    c._last_switch_ts["HP"] = NOW - timedelta(minutes=10)
+    asyncio.run(c._set_climate(NOW, "HP", "climate.heat_pump", 22.0, force=False))
+    assert sent == []                                   # normal operation: 30 min between setpoints
+    c.mark_committed("HP")                              # just committed: corrections allowed after 5 min
+    assert c.command_interval_s("HP", NOW) == 300.0
+    t = NOW
+    for temp in (22.0, 21.0, 22.5, 21.5):
+        st["climate.heat_pump"].attributes["temperature"] = sent[-1] if sent else 20.0
+        t += timedelta(minutes=6)
+        asyncio.run(c._set_climate(t, "HP", "climate.heat_pump", temp, force=False))
+    assert sent == [22.0, 21.0, 22.5]                    # max 3 in the grace period, then 30 min again
+    assert c.command_interval_s("HP", t) == 1800.0
+    c.mark_committed("HP")
+    assert c.command_interval_s("HP", NOW + timedelta(minutes=31)) == 1800.0   # grace lasts 30 min

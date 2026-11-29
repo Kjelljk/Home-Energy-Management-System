@@ -68,6 +68,7 @@ class DeviceCommittedSwitch(_DeviceBaseSwitch):
 
     async def async_turn_on(self, **kwargs: Any) -> None:
         self.coordinator.committed[self._eid] = True
+        self.coordinator.mark_committed(self._eid)
         await self.coordinator.async_settings_changed(reprice=False)
 
     async def async_turn_off(self, **kwargs: Any) -> None:

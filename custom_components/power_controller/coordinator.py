@@ -39,6 +39,8 @@ from .const import (
     HEATER_ON_OFF,
     HVAC_ACTION_MAX_AGE_S,
     HOTWATER_SAFE_MODE_S,
+    COMMIT_GRACE_COMMANDS,
+    COMMIT_GRACE_S,
     HOTWATER_SENSOR_WARN_S,
     CONF_EV_AVAILABILITY_SWITCH,
     CONF_EV_BATTERY_KWH,
@@ -223,6 +225,8 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.safe_mode_sensor_ok: bool = True
         self.startup_wait: bool = False
         self._started_at: datetime = dt_util.now()
+        self._committed_at: dict[str, datetime] = {}   # when a device was last set to Committed
+        self._grace_cmds: dict[str, int] = {}          # commands sent in the commit grace period
         self._grid_seen_ok: bool = False
         self._grid_missing_since: datetime | None = None
         self._safe_mode_hour: str | None = None
@@ -2050,12 +2054,27 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                         "roles": s_["roles"], **(m.summary() if m else {})})
         return out
 
-    def command_interval_s(self, eid: str) -> float:
+    def mark_committed(self, eid: str) -> None:
+        """A device was just set to Committed: open the commit grace period."""
+        self._committed_at[eid] = dt_util.now()
+        self._grace_cmds[eid] = 0
+
+    def in_commit_grace(self, eid: str, now: datetime | None = None) -> bool:
+        """First 30 min after commit (or after start-up) – and fewer than 3 commands sent since."""
+        now = now or dt_util.now()
+        since = self._committed_at.get(eid) or self._started_at
+        return ((now - since).total_seconds() < COMMIT_GRACE_S
+                and self._grace_cmds.get(eid, 0) < COMMIT_GRACE_COMMANDS)
+
+    def command_interval_s(self, eid: str, now: datetime | None = None) -> float:
         """Minimum time between two commands to a device. Heaters regulated by an external
         room sensor (PI governor, typically heat pumps) get their own, longer interval to
-        avoid wearing the compressor with frequent setpoint changes."""
+        avoid wearing the compressor with frequent setpoint changes – except in the commit
+        grace period, when a few corrections may follow at the normal interval."""
         d = self.device_cfg(eid) if eid in self.device_entries else {}
         if d.get(CONF_DEVICE_TYPE) == DeviceType.CLIMATE_HEATING and d.get(CONF_ENABLE_PI_GOVERNOR):
+            if self.in_commit_grace(eid, now):
+                return self.control.min_interval_s
             return self.control.regulated_min_interval_s
         return self.control.min_interval_s
 
@@ -2070,12 +2089,15 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         cur = st.attributes.get("temperature") if st else None
         cur_f = float(cur) if cur is not None else None
         if not should_send_command(cur_f, temp, self._last_switch_ts.get(eid), now,
-                                   self.control.temp_min_delta_c, self.command_interval_s(eid),
+                                   self.control.temp_min_delta_c, self.command_interval_s(eid, now),
                                    urgent=force, lower_is_relief=True):
             return
+        grace = self.in_commit_grace(eid, now)
         if await self._safe_call("climate", "set_temperature", {"entity_id": entity, "temperature": temp}):
             self._last_switch_ts[eid] = now
             self.commanded_setpoint[eid] = temp
+            if grace:
+                self._grace_cmds[eid] = self._grace_cmds.get(eid, 0) + 1
 
     async def _actuate_climate_heating(self, now, eid, d, entity, setback: bool) -> None:
         eco = self._read_float(d.get(CONF_ECO_TEMP_ENTITY)) or 18.0

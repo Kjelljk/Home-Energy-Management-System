@@ -180,7 +180,9 @@ HEATER_STEPLESS = "stepless"         # modulates its power (heat pump, inverter)
 HEATER_ON_OFF = "on_off"             # full power or nothing (panel heater, cable, element)
 HOTWATER_SENSOR_WARN_S = 30 * 60     # switch / tank sensor silent this long -> warning
 HOTWATER_SAFE_MODE_S = 2 * 3600      # tank temperature silent this long -> hot-water safe mode (heat)
-HVAC_ACTION_MAX_AGE_S = 300          # hvac_action counts as live power only if reported within 5 min
+HVAC_ACTION_MAX_AGE_S = 300
+COMMIT_GRACE_S = 30 * 60             # after commit / start-up: regulated heaters may be adjusted sooner ...
+COMMIT_GRACE_COMMANDS = 3            # ... up to this many commands at the normal (short) interval          # hvac_action counts as live power only if reported within 5 min
 
 # Config keys - EV Charger
 CONF_EV_AVAILABILITY_SWITCH = "ev_availability_switch"
