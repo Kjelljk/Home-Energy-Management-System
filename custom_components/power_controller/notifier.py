@@ -74,6 +74,11 @@ EVENT_STYLE: dict[str, tuple[str, str]] = {      # kind -> (category, icon overr
 }
 
 
+# Large icon in the expanded notification (Android companion app ``icon_url``; the mdi
+# ``notification_icon`` is only the small status-bar icon). Served from the integration's www/img.
+ICON_URL = "/power_controller_frontend/img/notify_{category}.png"
+
+
 def event_style(kind: str, level: str = LEVEL_WARNING) -> dict[str, str]:
     """{category, icon, color} for an event kind (unknown kinds: by level)."""
     cat, icon = EVENT_STYLE.get(kind, (CAT_ERROR if level == LEVEL_ERROR else CAT_PREWARNING, ""))
@@ -173,6 +178,8 @@ class Notifier:
                          "clickAction": "/power-controller", "url": "/power-controller"}}
         if msg.get("icon"):
             data["data"].update(notification_icon=msg["icon"], color=msg.get("color", ""))
+        if msg.get("category") in CATEGORY_STYLE:
+            data["data"]["icon_url"] = ICON_URL.format(category=msg["category"])
         if msg["level"] == LEVEL_ERROR:
             data["data"].update(ttl=0, priority="high", importance="high")
         return domain, name, data

@@ -721,6 +721,7 @@ def test_v2140_tariff_actions_reload_only_when_entities_change(coordinator):
     te = c.tariff_editor_payload()
     active = te["active_id"]
     assert te["versions"][0]["status"] == "in_use" and "capacity_steps" in te["versions"][0]
+    assert te["next_holidays"] and all(h >= NOW.date().isoformat() for h in te["next_holidays"])
     res = asyncio.run(c.async_tariff_action("add_version", {"version_id": active, "name": "Next year",
                                                             "valid_from": "2027-01-01"}))
     new_id = res["new_id"]
@@ -765,6 +766,13 @@ def test_v2140_simple_appliance_short_run_does_not_trigger_protection(coordinato
         "nominal_power_kw": 2.0, "simple_run_kwh": 0.2, "simple_runs_per_day": 3,
         "power_sensor": "sensor.cm_power"}))
     assert c.committed["CM"] is False                                  # read only
+    # a smart plug is always ON: only the measured power says whether it is in use
+    c.device_entries["CM"].data["simple_state_entity"] = "switch.cm_plug"
+    st["switch.cm_plug"] = _State("on")
+    st["sensor.cm_power"] = _State(2, {"unit_of_measurement": "W"})
+    assert not c.simple_status("CM", NOW)["running"]
+    st["sensor.cm_power"] = _State("unavailable")
+    assert c.simple_status("CM", NOW)["running"]                     # no power reading: the entity decides
     st["sensor.cm_power"] = _State(5, {"unit_of_measurement": "W"})
     s0 = c.simple_status("CM", NOW)
     assert not s0["running"] and s0["duration_h"] == pytest.approx(0.1) and s0["short"] and s0["daily_kwh"] == pytest.approx(0.6)
