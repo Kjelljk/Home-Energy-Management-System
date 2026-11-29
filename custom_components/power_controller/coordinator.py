@@ -31,6 +31,7 @@ from .const import (
     CONF_CURRENT_L2_SENSOR,
     CONF_CURRENT_L3_SENSOR,
     CONF_COMFORT_DURING,
+    CONF_ROOM_TYPE,
     CONF_DAILY_QUOTA_HOURS,
     CONF_DEVICE_TYPE,
     CONF_ECO_TEMP_ENTITY,
@@ -133,7 +134,24 @@ from .price_engine import EnergyPriceEngine, PriceSeries72h, build_workday_mask,
 from .card_model import EV_CHECK_DELAY_S, ev_checks, next_action, plan_index, plan_window, ui_status, value_at
 from .energy_meter import ClosedHour, HourEnergyTracker, max_hour_kwh_for_fuse, rebuild_month
 from .notifier import ACTION_ACCEPT_STEP, ACTION_IGNORE, ACTION_PRIORITY_NOW, NotifySettings, Notifier, parse_hhmm
-from .occupancy import OCC_SELECT_OPTIONS, OccupancyProfile, apply_selector, effective_state
+from .occupancy import (
+    OCC_SELECT_OPTIONS,
+    ROOM_AWAKE,
+    ROOM_BEDROOM,
+    ROOM_FOLLOW,
+    ROOM_LIVING,
+    ROOM_SLEEPING,
+    ROOM_STATE_MAX_H,
+    ROOM_STATES,
+    STATE_SLEEP,
+    OccupancyProfile,
+    apply_room_state,
+    apply_selector,
+    comfort_lead_minutes,
+    effective_state,
+    room_comfort_mask,
+    room_effective_state,
+)
 from .hotwater_model import HotWaterModel
 from .appliance_model import ApplianceModel, classify as appl_classify, detect_roles, parse_duration_h, parse_timestamp
 from .shadow import ShadowEvaluator
@@ -191,6 +209,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # current situation from the Occupancy select (set by the user/an automation);
         # None until first set -> initialised from the schedule at start-up
         self.occupancy_selected: str | None = None
+        self.room_state: dict[str, dict[str, str]] = {}   # bedroom -> {"state", "since"} (own sleep selector)
         # plan vs. actual per finished hour (7 days)
         self.plan_history: list[dict] = []
         self.arrival_time: datetime | None = None
@@ -419,8 +438,15 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         await self.async_settings_changed()
 
     async def async_subentry_reconfigured(self, entry: ConfigEntry) -> None:
-        """Device/zone options changed: re-read the entry and replan WITHOUT reloading."""
+        """Device/zone options changed: re-read the entry and replan WITHOUT reloading – except
+        when a heater's room type changed (the bedroom's Sleeping/Awake select appears/disappears)."""
+        old = self.device_cfg(entry.entry_id).get(CONF_ROOM_TYPE) if entry.entry_id in self.device_entries else None
         self.register_subentry(entry)
+        new = {**entry.data, **entry.options}.get(CONF_ROOM_TYPE)
+        if entry.entry_id in self.device_entries and (old or ROOM_LIVING) != (new or ROOM_LIVING):
+            self.room_state.pop(entry.entry_id, None)
+            self.hass.async_create_task(self.hass.config_entries.async_reload(entry.entry_id))
+            return
         self._entity_cache.clear()
         await self.async_settings_changed(reprice=False)
 
@@ -496,6 +522,8 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._ev_was_connected.update({k: bool(v) for k, v in rt.get("ev_connected", {}).items()})
         sel = rt.get("occupancy_selected")
         self.occupancy_selected = sel if sel in OCC_SELECT_OPTIONS else None
+        self.room_state.update({k: dict(v) for k, v in rt.get("room_state", {}).items()
+                                if isinstance(v, dict) and v.get("state") in ROOM_STATES})
 
     def _collect_store_data(self) -> dict[str, Any]:
         now = dt_util.now()
@@ -534,6 +562,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "finish_by": {k: iso(v) for k, v in self.finish_by.items()},
             "runtime_hours": dict(self.runtime_hours),
             "occupancy_selected": self.occupancy_selected,
+            "room_state": dict(self.room_state),
             "ev_deadline_enabled": dict(self.ev_deadline_enabled),
             "ev_min_soc_enabled": dict(self.ev_min_soc_enabled),
             "ev_min_soc": dict(self.ev_min_soc),
@@ -894,6 +923,41 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if self.mode == GridMode.AWAY:
             return "out_of_town"
         return effective_state(self.occupancy_selected, self.occupancy_scheduled_now())
+
+    def room_type(self, eid: str) -> str:
+        return self.device_cfg(eid).get(CONF_ROOM_TYPE) or ROOM_LIVING
+
+    def bedroom_state(self, eid: str, now: datetime | None = None) -> str:
+        """A bedroom's own selector: follow_house / sleeping / awake. Falls back to follow_house
+        once the house is in the same state (e.g. it went to bed early, now the house sleeps too)
+        or after 12 h, so a forgotten selection cannot keep a room cold or warm for days."""
+        rs = self.room_state.get(eid)
+        if not rs or rs.get("state") not in (ROOM_SLEEPING, ROOM_AWAKE):
+            return ROOM_FOLLOW
+        now = now or dt_util.now()
+        since = dt_util.parse_datetime(rs.get("since") or "")
+        house = self.occupancy_state_now()
+        same = (rs["state"] == ROOM_SLEEPING) == (house == STATE_SLEEP)
+        if same or since is None or (now - since).total_seconds() > ROOM_STATE_MAX_H * 3600:
+            self.room_state.pop(eid, None)
+            return ROOM_FOLLOW
+        return rs["state"]
+
+    def room_state_now(self, eid: str) -> str:
+        """Occupancy state that counts for this room right now (bedroom: its own selector)."""
+        house = self.occupancy_state_now()
+        if self.room_type(eid) != ROOM_BEDROOM:
+            return house
+        return room_effective_state(house, self.bedroom_state(eid))
+
+    async def async_set_bedroom_state(self, eid: str, state: str) -> None:
+        if state not in ROOM_STATES:
+            raise ValueError(state)
+        if state == ROOM_FOLLOW:
+            self.room_state.pop(eid, None)
+        else:
+            self.room_state[eid] = {"state": state, "since": dt_util.now().isoformat()}
+        await self.async_settings_changed(reprice=False)
 
     async def async_set_occupancy(self, state: str) -> None:
         if state not in OCC_SELECT_OPTIONS:
@@ -1403,7 +1467,10 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 # hot water at nominal temperature while people are home and awake
                 mask = OccupancyProfile.occupied_mask(self.occ_hour_states)
             else:
-                mask = OccupancyProfile.comfort_mask(self.occ_hour_states, during)
+                states = self.occ_hour_states
+                if self.room_type(eid) == ROOM_BEDROOM and self.mode != GridMode.AWAY:
+                    states = apply_room_state(states, self.bedroom_state(eid))
+                mask = room_comfort_mask(states, during, self.room_type(eid))
         else:
             mask = [True] * PLANNING_HORIZON_HOURS
         spec: dict[str, Any] = {
@@ -1421,6 +1488,8 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             comfort = self._read_float(d.get(CONF_COMFORT_TEMP_ENTITY)) or 22.0
             eco = self._read_float(d.get(CONF_ECO_TEMP_ENTITY)) or 18.0
             spec.update(
+                room_type=self.room_type(eid),
+                comfort_lead_min=comfort_lead_minutes(zone.status) if self.room_type(eid) == ROOM_LIVING else 0,
                 zone_id=zid, alpha=zone.alpha, beta=zone.beta,
                 heating_coefficient=float(d.get(CONF_HEATING_COEFFICIENT, 1.0)),
                 current_temp=self._read_float(d.get(CONF_ROOM_TEMP_SENSOR)) or 20.0,
@@ -2132,8 +2201,10 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             desired = oot if self.mode == GridMode.AWAY else (self._read_float(d.get(CONF_COMFORT_TEMP_ENTITY)) or 21.0)
         # never lower the room below comfort while the occupancy selector says we are in a
         # state this room needs comfort for (e.g. still home and awake after the scheduled bedtime)
-        comfort_states = d.get(CONF_COMFORT_DURING) or ["home_awake", "home_office"]
-        if self.mode != GridMode.AWAY and self.occupancy_state_now() in comfort_states:
+        comfort_states = set(d.get(CONF_COMFORT_DURING) or ["home_awake", "home_office"])
+        if self.room_type(eid) == ROOM_BEDROOM:
+            comfort_states.discard(STATE_SLEEP)          # bedrooms are lowered while sleeping
+        if self.mode != GridMode.AWAY and self.room_state_now(eid) in comfort_states:
             comfort = self._read_float(d.get(CONF_COMFORT_TEMP_ENTITY))
             if comfort is not None:
                 desired = max(desired, comfort)
@@ -2459,7 +2530,11 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         }
         extra: dict[str, Any] = {}
         if dtype == DeviceType.CLIMATE_HEATING:
-            extra = {"current_temp": cfg_value(CONF_ROOM_TEMP_SENSOR), "comfort_temp": cfg_value(CONF_COMFORT_TEMP_ENTITY),
+            if self.room_type(eid) == ROOM_BEDROOM:
+                entities["room_state"] = self.own_entity_id("select", f"{eid}_bedroom_state")
+            extra = {"room_type": self.room_type(eid),
+                     "room_state": self.bedroom_state(eid) if self.room_type(eid) == ROOM_BEDROOM else None,
+                     "current_temp": cfg_value(CONF_ROOM_TEMP_SENSOR), "comfort_temp": cfg_value(CONF_COMFORT_TEMP_ENTITY),
                      "eco_temp": cfg_value(CONF_ECO_TEMP_ENTITY), "comfort_during": d.get(CONF_COMFORT_DURING),
                      "heater_kind": d.get(CONF_HEATER_KIND, HEATER_ON_OFF)}
         elif dtype == DeviceType.CLIMATE_HOTWATER:

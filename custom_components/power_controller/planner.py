@@ -478,8 +478,11 @@ class EnergyPlanner:
                     req.append(max(float(d.get("oot_temp", 10.0)) for d in zdevs))
                 else:
                     req.append(max(tg[t] for tg in tgts))
-            # requirement at the end of slot t covers the target of slot t and t+1 (pre-heating)
-            req_end = [max(req[t], req[t + 1] if t + 1 < H else req[t]) for t in range(H)]
+            # requirement at the end of slot t covers the target of slot t and t+1 (pre-heating):
+            # the comfort temperature is reached when the comfort period STARTS. Living rooms with
+            # a young thermal model look further ahead (comfort_lead_min) as a safety margin.
+            lead = int(math.ceil(max(float(d.get("comfort_lead_min", 0) or 0) for d in zdevs) / (60.0 / spp)))
+            req_end = [max(req[t:min(H, t + 2 + lead)]) for t in range(H)]
             w = max(self._weight(d, profile) for d in zdevs)
             T = V.add(H, lb=-np.inf)
             s_lo = V.add(H, cost=w * dt)

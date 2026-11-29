@@ -55,13 +55,70 @@ def effective_state(selected: str | None, scheduled: str) -> str:
 
 
 def apply_selector(hour_states: list[set[str]], selected: str | None, hours: int = OVERRIDE_HOURS) -> list[set[str]]:
-    """Return a copy where the first ``hours`` entries follow the selector (see effective_state)."""
+    """Return a copy where the first ``hours`` entries follow the selector (see effective_state).
+
+    2.14: the selector describes *now*. It stops at the next scheduled change: when the schedule
+    says the house wakes up in the next hour, that hour is planned awake even if the selector
+    still says Sleeping (otherwise the pre-heating for the morning is lost in the last plan
+    before wake-up)."""
     out = [set(s) for s in hour_states]
     if not selected:
         return out
     for i in range(min(hours, len(out))):
+        if i > 0 and hour_states[i] != hour_states[0]:
+            break                                   # a scheduled change: the schedule decides
         out[i] = {effective_state(selected, OccupancyProfile.dominant_state(out[i]))}
     return out
+
+
+# ---------------------------------------------------------------- room types (2.14)
+ROOM_LIVING = "living_room"     # comfort reached when the comfort period starts
+ROOM_BEDROOM = "bedroom"        # lowered temperature while its sleeper sleeps; own sleep selector
+ROOM_TYPES = (ROOM_LIVING, ROOM_BEDROOM)
+
+ROOM_FOLLOW = "follow_house"
+ROOM_SLEEPING = "sleeping"
+ROOM_AWAKE = "awake"
+ROOM_STATES = (ROOM_FOLLOW, ROOM_SLEEPING, ROOM_AWAKE)
+ROOM_STATE_MAX_H = 12           # a bedroom's own state falls back to "follow the house" after this
+
+
+def room_effective_state(house_state: str, room_state: str | None) -> str:
+    """The occupancy state that counts for a bedroom right now."""
+    if room_state == ROOM_SLEEPING:
+        return STATE_SLEEP
+    if room_state == ROOM_AWAKE and house_state == STATE_SLEEP:
+        return STATE_HOME
+    return house_state
+
+
+def apply_room_state(hour_states: list[set[str]], room_state: str | None,
+                     hours: int = OVERRIDE_HOURS) -> list[set[str]]:
+    """Bedroom: its own Sleeping / Awake decides the current hour(s), like the house selector –
+    but it does NOT stop at a scheduled change (someone sleeping longer than the house)."""
+    out = [set(s) for s in hour_states]
+    if room_state not in (ROOM_SLEEPING, ROOM_AWAKE):
+        return out
+    for i in range(min(hours, len(out))):
+        out[i] = {room_effective_state(OccupancyProfile.dominant_state(out[i]), room_state)}
+    return out
+
+
+def room_comfort_mask(hour_states: list[set[str]], comfort_during: list[str] | None, room_type: str | None) -> list[bool]:
+    """Comfort per hour for a room. A bedroom is never at comfort while sleeping (lowered
+    temperature), whatever the comfort states say."""
+    wanted = set(comfort_during or DEFAULT_COMFORT_DURING)
+    if room_type == ROOM_BEDROOM:
+        wanted.discard(STATE_SLEEP)
+        return [STATE_SLEEP not in states and bool(states & wanted) for states in hour_states]
+    return [bool(states & wanted) for states in hour_states]
+
+
+def comfort_lead_minutes(model_status: str | None) -> int:
+    """Living rooms: start the comfort requirement this much earlier while the zone's thermal
+    model is not yet reliable, so a model that underestimates the heat-up time still gives a
+    warm room at the start of the comfort period."""
+    return {"learning": 60, "settling": 30}.get(model_status or "", 0)
 
 
 WEEKDAY_KEYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")

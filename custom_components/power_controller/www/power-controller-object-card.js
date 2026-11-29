@@ -188,6 +188,14 @@ class PowerControllerObjectCard extends HTMLElement {
         <ha-icon icon="${PC_MODE_ICON[o] || "mdi:circle-medium"}"></ha-icon></button>`).join("")}</div>`;
   }
 
+  /* bedroom: its own Sleeping / Awake (2.14) – e.g. someone goes to bed before the house sleeps */
+  _roomStateHtml(a) {
+    const cur = a.room_state || "follow_house";
+    const opts = [["follow_house", "Follow the house", "mdi:home-account"], ["sleeping", "Sleeping", "mdi:bed"], ["awake", "Awake", "mdi:weather-sunny"]];
+    return `<div class="chips" role="group" aria-label="Bedroom">${opts.map(([k, l, i]) =>
+      `<button type="button" class="chip2" data-act="room" data-v="${k}" data-l="${pcEsc(l)}" aria-pressed="${k === cur}"><ha-icon icon="${i}"></ha-icon>${pcEsc(l)}</button>`).join("")}</div>`;
+  }
+
   _stateLine(a, ctrl) {
     const t = a.device_type;
     const fmt = (st) => (st ? (this._hass.formatEntityState ? this._hass.formatEntityState(st) : st.state) : "");
@@ -456,6 +464,7 @@ class PowerControllerObjectCard extends HTMLElement {
         if (e.comfort_temp) parts.push(this._stepper("comfort", this._val("comfort", a.comfort_temp), "°C", "Comfort", 1));
         if (e.eco_temp) parts.push(this._stepper("eco", this._val("eco", a.eco_temp), "°C", "Eco", 1));
         if (parts.length) f = `<div class="${parts.length > 1 ? "row2" : ""}">${parts.join("")}</div>`;
+        if (e.room_state) f += this._roomStateHtml(a);
       } else if (t === "climate_hotwater" && e.nominal_temp) {
         f = this._stepper("nominal", this._val("nominal", a.nominal_temp), "°C", "Nominal temperature", 0);
       } else if (t === "switch" && e.runtime_hours) {
@@ -584,6 +593,7 @@ class PowerControllerObjectCard extends HTMLElement {
         else if (act === "commit") this._toggle(e.committed);
         else if (act === "pnow") this._toggle(e.priority_now);
         else if (act === "tog") this._toggle(e[el.dataset.key]);
+        else if (act === "room" && e.room_state) this._call("select", "select_option", { entity_id: e.room_state, option: el.dataset.l });
         else if (act === "seg") this._onSegment(el.dataset.key, el.dataset.v, ctrl);
         else if (act === "step") this._onStep(el.dataset.key, Number(el.dataset.d), a, ctrl);
       });

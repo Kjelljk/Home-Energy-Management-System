@@ -7,9 +7,14 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
+from homeassistant.util import slugify
 
 from .const import (
+    CONF_DEVICE_TYPE,
+    CONF_ROOM_TYPE,
     DOMAIN,
+    DeviceType,
+    ENTRY_TYPE_DEVICE,
     ENTRY_TYPE_HUB,
     GridMode,
     OCCUPANCY_LABELS,
@@ -18,7 +23,10 @@ from .const import (
     PriorityProfile,
     SHADOW_MODEL_LABELS,
 )
-from .coordinator import PowerControllerCoordinator
+from .coordinator import PowerControllerCoordinator, get_hub_coordinator
+from .occupancy import ROOM_BEDROOM, ROOM_FOLLOW, ROOM_STATES
+
+ROOM_STATE_LABELS = {ROOM_FOLLOW: "Follow the house", "sleeping": "Sleeping", "awake": "Awake"}
 
 
 async def async_setup_entry(
@@ -26,6 +34,13 @@ async def async_setup_entry(
     entry: ConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
+    if entry.data.get("entry_type", ENTRY_TYPE_HUB) == ENTRY_TYPE_DEVICE:
+        cfg = {**entry.data, **entry.options}
+        hub = get_hub_coordinator(hass)
+        if hub is not None and cfg.get(CONF_DEVICE_TYPE) == DeviceType.CLIMATE_HEATING.value \
+                and cfg.get(CONF_ROOM_TYPE) == ROOM_BEDROOM:
+            async_add_entities([BedroomStateSelect(hub, entry)])
+        return
     if entry.data.get("entry_type", ENTRY_TYPE_HUB) != ENTRY_TYPE_HUB:
         return
     coordinator: PowerControllerCoordinator = hass.data[DOMAIN][entry.entry_id]
@@ -202,3 +217,39 @@ class HubOccupancySelect(_HubBaseSelect):
         if key is None:
             raise ValueError(option)
         await self.coordinator.async_set_occupancy(key)
+
+
+class BedroomStateSelect(CoordinatorEntity[PowerControllerCoordinator], SelectEntity):
+    """A bedroom's own sleep state (2.14): someone may go to bed before the house goes to
+    Sleeping, or sleep longer than the house wakes up. *Follow the house* uses the house's
+    occupancy. A choice falls back to *Follow the house* when the house reaches the same state,
+    or after 12 h. Used for the current hour(s) of the plan and in real time."""
+
+    _attr_icon = "mdi:bed-clock"
+    _attr_options = [ROOM_STATE_LABELS[k] for k in ROOM_STATES]
+
+    def __init__(self, coordinator: PowerControllerCoordinator, entry: ConfigEntry) -> None:
+        super().__init__(coordinator)
+        self._eid = entry.entry_id
+        self._attr_unique_id = f"{self._eid}_bedroom_state"
+        self._attr_name = f"pc_{slugify(entry.title)}_bedroom_state"
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, self._eid)},
+            name=entry.title,
+            via_device=(DOMAIN, coordinator.hub_entry.entry_id),
+        )
+
+    @property
+    def current_option(self) -> str:
+        return ROOM_STATE_LABELS[self.coordinator.bedroom_state(self._eid)]
+
+    @property
+    def extra_state_attributes(self) -> dict:
+        return {"state_key": self.coordinator.bedroom_state(self._eid),
+                "effective_now": self.coordinator.room_state_now(self._eid)}
+
+    async def async_select_option(self, option: str) -> None:
+        key = next((k for k, v in ROOM_STATE_LABELS.items() if v == option or k == option), None)
+        if key is None:
+            raise ValueError(option)
+        await self.coordinator.async_set_bedroom_state(self._eid, key)

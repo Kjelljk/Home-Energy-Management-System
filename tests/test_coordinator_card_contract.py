@@ -657,3 +657,49 @@ def test_v2140_ev_finish_time_from_plan(coordinator):
     assert a["planned_finish"] == fin.isoformat() and a["planned_kwh"] == 36.0
     c.plans_15m = {**c.plans_15m, "EV": [0.0] * 72}
     assert c.planned_finish("EV", NOW) == (None, 0.0)
+
+
+def test_v2140_bedroom_state_and_room_type(coordinator):
+    import asyncio
+    c = coordinator
+    c.schedule_save = lambda: None
+
+    async def _changed(**_k):
+        return None
+    c.async_settings_changed = _changed
+    assert c.room_type("HP") == "living_room"
+    assert "room_state" not in c.device_attributes("HP")["entities"]
+    c.device_entries["HP"].data["room_type"] = "bedroom"
+    c.occupancy_selected = "home_awake"
+    house = c.occupancy_state_now()
+    assert house != "sleep"
+    asyncio.run(c.async_set_bedroom_state("HP", "sleeping"))      # goes to bed before the house
+    assert c.bedroom_state("HP") == "sleeping" and c.room_state_now("HP") == "sleep"
+    a = c.device_attributes("HP")
+    assert a["room_type"] == "bedroom" and a["room_state"] == "sleeping" and "room_state" in a["entities"]
+    assert c._collect_store_data()["runtime"]["room_state"]["HP"]["state"] == "sleeping"
+    # the house goes to sleep too -> back to following the house
+    c.occupancy_selected = "sleep"
+    assert c.bedroom_state("HP") == "follow_house" and "HP" not in c.room_state
+    # a forgotten choice expires after 12 h
+    c.occupancy_selected = "home_awake"
+    c.room_state["HP"] = {"state": "sleeping", "since": (NOW - timedelta(hours=13)).isoformat()}
+    assert c.bedroom_state("HP") == "follow_house"
+    with pytest.raises(ValueError):
+        asyncio.run(c.async_set_bedroom_state("HP", "napping"))
+    # real time: a sleeping bedroom is not pushed to comfort although the house is awake
+    sent = []
+
+    async def _call(domain, service, data, blocking=False):
+        sent.append(data.get("temperature"))
+        return True
+    c._safe_call = _call
+    c._started_at = NOW - timedelta(hours=3)
+    c.plan_result.setpoints = {"HP": [18.0] * 72}
+    c.room_state["HP"] = {"state": "sleeping", "since": NOW.isoformat()}
+    asyncio.run(c._actuate_climate_heating(NOW, "HP", c.device_cfg("HP"), "climate.heat_pump", False))
+    assert sent == [18.0]
+    c.room_state.clear()
+    c._last_switch_ts.clear()
+    asyncio.run(c._actuate_climate_heating(NOW, "HP", c.device_cfg("HP"), "climate.heat_pump", False))
+    assert sent[-1] == 21.5                                         # house awake -> comfort floor

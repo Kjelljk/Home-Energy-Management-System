@@ -47,6 +47,7 @@ from .const import (
     CONF_NOTIFY_QUIET_START,
     CONF_NOTIFY_SERVICE,
     CONF_HEATER_KIND,
+    CONF_ROOM_TYPE,
     CONF_HEATING_COEFFICIENT,
     HEATER_ON_OFF,
     HEATER_STEPLESS,
@@ -93,7 +94,7 @@ from .const import (
     SENSOR_STALE_DEFAULT_S,
 )
 from .overload import OAParams
-from .occupancy import DEFAULT_COMFORT_DURING, WEEKDAY_KEYS
+from .occupancy import DEFAULT_COMFORT_DURING, ROOM_BEDROOM, ROOM_LIVING, WEEKDAY_KEYS
 from .grid_tariff import (
     DAY_KEYS,
     PRESETS,
@@ -312,6 +313,12 @@ def _device_schema(
                 vol.Required(CONF_NOMINAL_POWER_KW, default=d.get(CONF_NOMINAL_POWER_KW, 2.0)): float,
                 vol.Required(CONF_ZONE_ID, default=d.get(CONF_ZONE_ID, zone_options[0]["value"])): selector.SelectSelector(
                     selector.SelectSelectorConfig(options=zone_options, mode="dropdown")
+                ),
+                vol.Required(CONF_ROOM_TYPE, default=d.get(CONF_ROOM_TYPE, ROOM_LIVING)): selector.SelectSelector(
+                    selector.SelectSelectorConfig(options=[
+                        {"value": ROOM_LIVING, "label": "Living room – comfort temperature reached when the comfort period starts"},
+                        {"value": ROOM_BEDROOM, "label": "Bedroom – lowered temperature while sleeping, own Sleeping/Awake selector"},
+                    ], mode="list")
                 ),
                 vol.Required(CONF_HEATER_KIND, default=d.get(CONF_HEATER_KIND, HEATER_ON_OFF)): selector.SelectSelector(
                     selector.SelectSelectorConfig(options=[
