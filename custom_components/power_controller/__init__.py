@@ -214,6 +214,31 @@ def _register_websocket(hass: HomeAssistant) -> None:
         connection.send_result(msg["id"], result)
 
     websocket_api.async_register_command(hass, ws_schedule)
+
+    @websocket_api.require_admin
+    @websocket_api.websocket_command({
+        vol.Required("type"): "power_controller/notify",
+        vol.Required("action"): vol.In(["add", "remove", "errors_only"]),
+        vol.Required("service"): str,
+        vol.Optional("value"): bool,
+        vol.Optional("errors_only"): bool,
+    })
+    @websocket_api.async_response
+    async def ws_notify(hass: HomeAssistant, connection, msg: dict) -> None:
+        """Notification receivers from the panel's Settings → Notifications (2.15.0)."""
+        coordinator = get_hub_coordinator(hass)
+        if coordinator is None:
+            connection.send_error(msg["id"], "not_loaded", "Power Controller hub is not loaded")
+            return
+        try:
+            result = await coordinator.async_notify_action(
+                msg["action"], {k: v for k, v in msg.items() if k not in ("type", "action", "id")})
+        except ValueError as err:
+            connection.send_error(msg["id"], "invalid", str(err))
+            return
+        connection.send_result(msg["id"], result)
+
+    websocket_api.async_register_command(hass, ws_notify)
     hass.data[f"{DOMAIN}_ws"] = True
 
 

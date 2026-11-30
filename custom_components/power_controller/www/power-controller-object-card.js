@@ -12,7 +12,7 @@
  * Styling: only Home Assistant theme variables – follows the active (custom) theme.
  * No external dependencies.
  */
-const PC_CARD_VERSION = "2.15.0";
+const PC_CARD_VERSION = "2.15.1";
 
 const PC_STATUS = {
   running: { label: "Running", color: "var(--success-color, #43a047)", pulse: true },
@@ -61,12 +61,12 @@ class PowerControllerObjectCard extends HTMLElement {
   static getStubConfig(hass) {
     const ent = Object.keys(hass.states).find((e) => e.startsWith("sensor.") && hass.states[e].attributes?.entry_id
       && hass.states[e].attributes?.entities);
-    return { entity: ent || "", show_plan: true, show_distribution: true, show_targets: true, show_correction: false };
+    return { entity: ent || "", show_plan: true, show_distribution: true, show_targets: true, show_room_state: true, show_correction: false };
   }
 
   setConfig(config) {
     if (!config || !config.entity) throw new Error("Choose the device's plan sensor (sensor.pc_<device>_plan)");
-    this._config = { show_plan: true, show_distribution: true, show_targets: true, show_correction: false, ...config };
+    this._config = { show_plan: true, show_distribution: true, show_targets: true, show_room_state: true, show_correction: false, ...config };
     this._sig = "";
     if (this._hass) this._render();
   }
@@ -512,7 +512,6 @@ class PowerControllerObjectCard extends HTMLElement {
         if (e.comfort_temp) parts.push(this._stepper("comfort", this._val("comfort", a.comfort_temp), "°C", "Comfort", 1));
         if (e.eco_temp) parts.push(this._stepper("eco", this._val("eco", a.eco_temp), "°C", "Eco", 1));
         if (parts.length) f += `<div class="${parts.length > 1 ? "row2" : ""}">${parts.join("")}</div>`;
-        if (e.room_state) f += this._roomStateHtml(a);
       } else if (t === "climate_hotwater" && e.nominal_temp) {
         f = this._stepper("nominal", this._val("nominal", a.nominal_temp), "°C", "Nominal temperature", 0);
       } else if (t === "switch" && e.runtime_hours) {
@@ -534,6 +533,8 @@ class PowerControllerObjectCard extends HTMLElement {
              </div></details>`;
       }
     }
+    // bedroom Follow the house / Sleeping / Awake – its own card option, independent of the targets
+    if (this._config.show_room_state && t === "climate_heating" && e.room_state) f += this._roomStateHtml(a);
     const hold = pcNum(a.hold_remaining_s) ?? 0;
     const lc = a.last_command;
     const lcTxt = lc && lc.value !== null && lc.value !== undefined ? ` · last command ${Number(lc.value).toFixed(lc.unit === "A" ? 0 : 1)} ${lc.unit} ${pcHHMM(new Date(lc.ts))}` : "";
@@ -807,6 +808,7 @@ class PowerControllerObjectCardEditor extends HTMLElement {
         name: "Name (optional)", icon: "Icon (optional)", show_plan: "Show 24-hour plan strip",
         show_distribution: "Show distribution status", show_targets: "Show target controls when committed",
         show_correction: "Show warmer / colder (± 2.5 °C correction, reset at bedtime)",
+        show_room_state: "Show bedroom sleep buttons (Follow the house / Sleeping / Awake)",
       }[s.name] || s.name);
       this._form.addEventListener("value-changed", (ev) => {
         this._config = ev.detail.value;
@@ -822,9 +824,10 @@ class PowerControllerObjectCardEditor extends HTMLElement {
       { name: "show_plan", selector: { boolean: {} } },
       { name: "show_distribution", selector: { boolean: {} } },
       { name: "show_targets", selector: { boolean: {} } },
+      { name: "show_room_state", selector: { boolean: {} } },
       { name: "show_correction", selector: { boolean: {} } },
     ];
-    this._form.data = { show_plan: true, show_distribution: true, show_targets: true, show_correction: false, ...this._config };
+    this._form.data = { show_plan: true, show_distribution: true, show_targets: true, show_room_state: true, show_correction: false, ...this._config };
   }
 }
 

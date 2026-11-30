@@ -1,5 +1,29 @@
 # Changelog
 
+## 2.15.1
+
+Review of 2.15.0 in the panel and on the cards.
+
+### Panel
+- **Capacity step selector** moved from General → Price to Settings → Grid tariff, next to the price lists.
+- **Devices page, new layout:** each group (Heating, EV charging, Appliances, Hot water, Switches) is a
+  framed block with an icon, its name and the number of devices; its cards are packed in columns inside
+  it. Small groups sit side by side in one row, so the page stays compact and it is clear where a card
+  belongs.
+- **Schedules:** own schedules are painted like the house schedule – *Awake · comfort* (green) and
+  *Sleep · eco* (blue) instead of on/off. Both grids show every hour (00–23) on top.
+
+### Cards
+- **Card options are separate:** the bedroom buttons (*Follow the house / Sleeping / Awake*) have their own
+  card option *Show bedroom sleep buttons* (`show_room_state`, on by default) – before, they were shown or
+  hidden together with Comfort / Eco (*Show target controls*).
+
+### Notifications
+- **Receivers are chosen on the panel** (Settings → Notifications): add any number of notify services
+  from a list of the ones Home Assistant has, remove them, and mark a receiver *Errors only*. Nothing is
+  hard-coded; the single service field in the integration options is gone – a service entered there
+  before becomes the first receiver. The test message goes to every receiver.
+
 ## 2.15.0
 
 Second round of the owner's operating experience. Also contains the last two 2.14.5 changes, which

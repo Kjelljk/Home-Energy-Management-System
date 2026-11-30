@@ -109,7 +109,9 @@ def in_quiet(now: datetime, start: time, end: time) -> bool:
 
 @dataclass
 class NotifySettings:
-    service: str | None = None             # "notify.mobile_app_x"
+    service: str | None = None             # legacy single service (before 2.15.0)
+    # 2.15.0: any number of receivers, chosen on the panel: [{"service": "notify.x", "errors_only": bool}]
+    receivers: list = field(default_factory=list)
     quiet_start: time = time(23, 0)
     quiet_end: time = time(7, 0)
     repeat_minutes: float = 60.0
@@ -166,9 +168,30 @@ class Notifier:
         # prune old snoozes
         self.snoozed_until = {k: v for k, v in self.snoozed_until.items() if v > now}
 
+    def receivers(self) -> list[dict]:
+        recs = [r for r in (self.settings.receivers or []) if str(r.get("service") or "").strip()]
+        if not recs and (self.settings.service or "").strip():
+            recs = [{"service": self.settings.service.strip(), "errors_only": False}]
+        return recs
+
+    def service_calls(self, msg: dict, everyone: bool = False) -> list[tuple[str, str, dict]]:
+        """One (domain, service, data) per receiver. Receivers set to *errors only* get errors
+        only – unless ``everyone`` (test message)."""
+        out = []
+        for r in self.receivers():
+            if r.get("errors_only") and msg["level"] != LEVEL_ERROR and not everyone:
+                continue
+            call = self._call_for(str(r["service"]).strip(), msg)
+            if call:
+                out.append(call)
+        return out
+
     def service_call(self, msg: dict) -> tuple[str, str, dict] | None:
-        """(domain, service, data) for the configured notify service, or None."""
-        svc = (self.settings.service or "").strip()
+        """The first receiver's call (kept for compatibility)."""
+        calls = self.service_calls(msg, everyone=True)
+        return calls[0] if calls else None
+
+    def _call_for(self, svc: str, msg: dict) -> tuple[str, str, dict] | None:
         if not svc:
             return None
         domain, _, name = svc.partition(".")

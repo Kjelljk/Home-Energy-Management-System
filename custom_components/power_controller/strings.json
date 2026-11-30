@@ -31,7 +31,6 @@
           "voltage_l2_l3_sensor": "Voltage L2-L3 (optional, for history)",
           "voltage_l3_l1_sensor": "Voltage L3-L1 (optional, for history)",
           "hour_energy_sensor": "Energy this hour sensor [kWh] (optional – utility meter that resets every hour)",
-          "notify_service": "Notification service (optional, e.g. notify.mobile_app_pixel)",
           "notify_quiet_start": "Quiet hours start (HH:MM – only errors are sent)",
           "notify_quiet_end": "Quiet hours end (HH:MM)"
         }
@@ -202,7 +201,6 @@
           "voltage_l2_l3_sensor": "Voltage L2-L3 (optional, for history)",
           "voltage_l3_l1_sensor": "Voltage L3-L1 (optional, for history)",
           "hour_energy_sensor": "Energy this hour sensor [kWh] (optional – utility meter that resets every hour)",
-          "notify_service": "Notification service (optional, e.g. notify.mobile_app_pixel)",
           "notify_quiet_start": "Quiet hours start (HH:MM – only errors are sent)",
           "notify_quiet_end": "Quiet hours end (HH:MM)"
         },

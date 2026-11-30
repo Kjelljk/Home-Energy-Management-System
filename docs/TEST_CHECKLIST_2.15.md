@@ -1,4 +1,4 @@
-# 2.15.0 – checklist for the first run in Home Assistant
+# 2.15.0 / 2.15.1 – checklist for the first run in Home Assistant
 
 Tick each line after updating. If something fails: note the item and copy the log lines
 (*Settings → System → Logs*, filter `power_controller`). A restart of Home Assistant is needed after
@@ -45,3 +45,14 @@ the update (new Python code); hard-refresh the browser for the panel and cards.
 ## Panel
 - [ ] Top bar: Overview · Price · Plan · Distribution · Devices · Settings. Settings sub-menu works, also at
       phone width; Priorities (drag, apply) and Schedules work from there.
+
+## 2.15.1 (review fixes)
+- [ ] Settings → Grid tariff: the capacity step selector is there (and no longer under General → Price).
+- [ ] Devices: framed groups with icon, name and count; one-card groups side by side; cards stay in place
+      while values update; check also at phone width.
+- [ ] Settings → Schedules: own schedules show green (Awake · comfort) and blue (Sleep · eco); hours 00–23
+      above both grids.
+- [ ] Settings → Notifications: your old notify service is listed as a receiver. Add a second phone, mark
+      one *Errors only*, *Send test* → both phones get it. Remove one → it gets nothing more.
+- [ ] Card editor of a bedroom card: *Show target controls* off hides Comfort / Eco but keeps the sleep
+      buttons; *Show bedroom sleep buttons* off hides only them.
