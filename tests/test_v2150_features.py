@@ -120,3 +120,25 @@ def test_heating_plan_matches_setpoint_in_a_slowly_cooling_room():
             assert sp[h] >= p.last_result.predicted_temps["b"][h] - 0.25
     assert all(plan[h] < 0.05 for h in range(4, 11))       # eco hours: the warm room just cools
     assert plan[11] > 0.05 and sp[11] == 30.0               # warm-up into comfort at the comfort setpoint
+
+
+def test_presence_settings_map_and_match():
+    from custom_components.power_controller.presence import PresenceSettings
+
+    ps = PresenceSettings()
+    ps.set_states("mode", "Away", ["away", " Ferie ", "AWAY", ""])
+    ps.set_states("occupancy", "away_work", ["away", "at work"])
+    ps.set_states("occupancy", "sleep", ["night"])
+    assert ps.mapping["mode"]["Away"] == ["away", "Ferie"]                # trimmed, no duplicates
+    assert ps.match("  AWAY ") == {"mode": "Away", "occupancy": "away_work"}
+    assert ps.match("ferie") == {"mode": "Away"} and ps.match("x") == {} and ps.match("") == {}
+    ps.set_states("occupancy", "sleep", ["night", "At Work"])            # a text belongs to one option
+    assert ps.mapping["occupancy"]["away_work"] == ["away"]
+    import pytest as _pt
+    with _pt.raises(ValueError):
+        ps.set_states("mode", "home_awake", ["x"])
+    for v in ["a", "b", "A", "unknown"]:
+        ps.remember(v)
+    assert ps.seen == ["A", "b"]
+    again = PresenceSettings.from_dict(ps.to_dict())
+    assert again.to_dict() == ps.to_dict()

@@ -83,6 +83,7 @@ from .const import (
     CONF_VOLTAGE_L23_SENSOR,
     CONF_VOLTAGE_L31_SENSOR,
     CONF_WORKDAY_SENSOR,
+    CONF_PRESENCE_ENTITY,
     CONF_ZONE_AREA_M2,
     CONF_ZONE_ID,
     CONF_ZONE_NAME,
@@ -172,6 +173,8 @@ def _hub_schema(defaults: dict[str, Any] | None = None) -> vol.Schema:
                 selector.EntitySelectorConfig(domain="sensor")
             ),
             _opt(CONF_WORKDAY_SENSOR, d): selector.EntitySelector(selector.EntitySelectorConfig(domain="binary_sensor")),
+            _opt(CONF_PRESENCE_ENTITY, d): selector.EntitySelector(
+                selector.EntitySelectorConfig(domain=["input_text", "input_select", "sensor"])),
             vol.Required(CONF_OUTDOOR_TEMP_SENSOR, default=d.get(CONF_OUTDOOR_TEMP_SENSOR)): selector.EntitySelector(
                 selector.EntitySelectorConfig(domain="sensor")
             ),

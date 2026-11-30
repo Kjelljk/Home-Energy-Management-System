@@ -97,6 +97,7 @@ from .const import (
     CONF_WEATHER_ENTITY,
     CONF_WINDOW_SENSOR,
     CONF_WORKDAY_SENSOR,
+    CONF_PRESENCE_ENTITY,
     CONF_ZONE_AREA_M2,
     CONF_ZONE_NAME,
     CONF_ZONE_ID,
@@ -155,6 +156,7 @@ from .grid_tariff import (
 from .price_engine import EnergyPriceEngine, PriceSeries72h, build_workday_mask, is_norwegian_workday
 from .card_model import EV_CHECK_DELAY_S, ev_checks, next_action, plan_index, plan_window, ui_status, value_at
 from .energy_meter import ClosedHour, HourEnergyTracker, max_hour_kwh_for_fuse, rebuild_month
+from .presence import PRESENCE_SELECTORS, PresenceSettings
 from .notifier import ACTION_ACCEPT_STEP, ACTION_IGNORE, ACTION_PRIORITY_NOW, NotifySettings, Notifier, parse_hhmm
 from .occupancy import (
     OCC_SELECT_OPTIONS,
@@ -341,6 +343,8 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.on_off_correction_kw = 0.0
         self.notify_receivers: list[dict] = []                # 2.15.0: chosen on the panel
         self._notify_migrated = False
+        self.presence = PresenceSettings()                    # 2.15.2: input_text -> Mode / Occupancy
+        self.presence_last: dict[str, Any] | None = None
         self._temp_sig: tuple | None = None                   # temperature settings signature (2.15.0)
         self._temp_changed_at: datetime | None = None
         self._user_change_ts: datetime | None = None         # occupancy / bedroom / mode changed (2.14.5)             # eid -> "HH:MM error" of the last rejected setpoint
@@ -463,6 +467,10 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         watched = [e for e in watched if e]
         if watched:
             self._grid_unsubs.append(async_track_state_change_event(self.hass, watched, self._handle_grid_sensor_event))
+        if cfg.get(CONF_PRESENCE_ENTITY):
+            self._grid_unsubs.append(
+                async_track_state_change_event(self.hass, [cfg[CONF_PRESENCE_ENTITY]], self._handle_presence_event)
+            )
         if cfg.get(CONF_NORDPOOL_SENSOR):
             self._grid_unsubs.append(
                 async_track_state_change_event(self.hass, [cfg[CONF_NORDPOOL_SENSOR]], self._handle_nordpool_event)
@@ -687,6 +695,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.notify_receivers = [{"service": str(r.get("service")), "errors_only": bool(r.get("errors_only"))}
                                  for r in settings.get("notify_receivers") or [] if isinstance(r, dict) and r.get("service")]
         self._notify_migrated = bool(settings.get("notify_migrated"))
+        self.presence = PresenceSettings.from_dict(settings.get("presence"))
         self.control = ControlSettings.from_dict(settings.get("control"))
 
     def _restore_runtime(self, rt: dict[str, Any]) -> None:
@@ -748,6 +757,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "schedules": self.schedules.to_dict(),
             "notify_receivers": [dict(r) for r in self.notify_receivers],
             "notify_migrated": True,
+            "presence": self.presence.to_dict(),
         }
         iso = lambda v: v.isoformat() if v else None  # noqa: E731
         d["runtime"] = {
@@ -1187,6 +1197,75 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             raise ValueError(state)
         self.occupancy_selected = state
         await self.async_settings_changed(immediate=True)
+
+    # ------------------------------------------------------------------ presence input_text (2.15.2)
+    def _presence_value(self) -> str | None:
+        eid = self._hub_cfg().get(CONF_PRESENCE_ENTITY)
+        st = self.hass.states.get(eid) if eid else None
+        if st is None or st.state in ("unknown", "unavailable"):
+            return None
+        return st.state
+
+    @callback
+    def _handle_presence_event(self, event: Event) -> None:
+        new, old = event.data.get("new_state"), event.data.get("old_state")
+        if new is None or new.state in ("unknown", "unavailable"):
+            return
+        if old is not None and old.state == new.state:
+            return                       # attribute change only
+        self.presence.remember(new.state)
+        self.schedule_save()
+        if self.presence.auto:
+            self.hass.async_create_task(self.async_apply_presence(new.state))
+        else:
+            self.async_update_listeners()
+
+    async def async_apply_presence(self, value: str) -> dict[str, str]:
+        """Set Mode / Occupancy for an input_text value (Auto change). Returns what changed."""
+        hits = self.presence.match(value)
+        changed: dict[str, str] = {}
+        mode = hits.get("mode")
+        if mode and mode != self.mode.value:
+            self.mode = GridMode(mode)
+            if self.mode == GridMode.HOME:
+                self.arrival_time = None
+            changed["mode"] = mode
+        occ = hits.get("occupancy")
+        if occ and occ in OCC_SELECT_OPTIONS and occ != self.occupancy_selected:
+            self.occupancy_selected = occ
+            changed["occupancy"] = occ
+        self.presence_last = {"value": value, "ts": dt_util.now().isoformat(), "matched": hits, "changed": changed}
+        if changed:
+            _LOGGER.info("Presence %r: %s", value, ", ".join(f"{k} -> {v}" for k, v in changed.items()))
+            await self.async_settings_changed(immediate=True)
+        else:
+            self.async_update_listeners()
+        return changed
+
+    def presence_payload(self) -> dict[str, Any]:
+        eid = self._hub_cfg().get(CONF_PRESENCE_ENTITY)
+        value = self._presence_value()
+        return {"entity": eid, "value": value, "auto": self.presence.auto,
+                "map": self.presence.to_dict()["map"], "seen": list(self.presence.seen),
+                "options": {k: [[o, label] for o, label in v.items()] for k, v in PRESENCE_SELECTORS.items()},
+                "matches": self.presence.match(value) if value is not None else {},
+                "current": {"mode": self.mode.value, "occupancy": self.occupancy_selected},
+                "last": self.presence_last}
+
+    async def async_presence_action(self, action: str, data: dict[str, Any]) -> dict[str, Any]:
+        """From the panel's Settings → Presence: set_states / auto."""
+        if action == "set_states":
+            self.presence.set_states(str(data.get("selector")), str(data.get("option")), list(data.get("states") or []))
+        elif action == "auto":
+            self.presence.auto = bool(data.get("value"))
+        else:
+            raise ValueError(f"Unknown action {action!r}")
+        self.schedule_save()
+        value = self._presence_value()
+        if self.presence.auto and value is not None:
+            # turning Auto change on (or adding a state) applies the input_text's current value at once
+            await self.async_apply_presence(value)
+        return self.presence_payload()
 
     async def async_set_home_office(self, day, enabled: bool) -> None:
         """Quick override: e.g. 'tomorrow I work from home'. Replans immediately."""
@@ -3565,6 +3644,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "month_source": self.month_source,
             },
             "notifications": self.notifications_payload(),
+            "presence": self.presence_payload(),
             "phases": {
                 ph: {"amps": round(self.phase_currents.get(ph, 0.0), 2), "rated_a": rated.get(ph),
                      **self.limiters.oa.snapshot().get(ph, {})}

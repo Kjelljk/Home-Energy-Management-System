@@ -239,6 +239,32 @@ def _register_websocket(hass: HomeAssistant) -> None:
         connection.send_result(msg["id"], result)
 
     websocket_api.async_register_command(hass, ws_notify)
+
+    @websocket_api.require_admin
+    @websocket_api.websocket_command({
+        vol.Required("type"): "power_controller/presence",
+        vol.Required("action"): vol.In(["set_states", "auto"]),
+        vol.Optional("selector"): vol.In(["mode", "occupancy"]),
+        vol.Optional("option"): str,
+        vol.Optional("states"): [str],
+        vol.Optional("value"): bool,
+    })
+    @websocket_api.async_response
+    async def ws_presence(hass: HomeAssistant, connection, msg: dict) -> None:
+        """Presence input_text states per Mode / Occupancy option, and Auto change (2.15.2)."""
+        coordinator = get_hub_coordinator(hass)
+        if coordinator is None:
+            connection.send_error(msg["id"], "not_loaded", "Power Controller hub is not loaded")
+            return
+        try:
+            result = await coordinator.async_presence_action(
+                msg["action"], {k: v for k, v in msg.items() if k not in ("type", "action", "id")})
+        except ValueError as err:
+            connection.send_error(msg["id"], "invalid", str(err))
+            return
+        connection.send_result(msg["id"], result)
+
+    websocket_api.async_register_command(hass, ws_presence)
     hass.data[f"{DOMAIN}_ws"] = True
 
 

@@ -12,7 +12,7 @@ except ImportError:
 
 DOMAIN = "power_controller"
 
-VERSION = "2.15.2"  # keep in sync with manifest.json (used for frontend cache busting)
+VERSION = "2.16.0"  # keep in sync with manifest.json (used for frontend cache busting)
 
 
 PLATFORMS: list[str] = [
@@ -132,6 +132,7 @@ CONF_CURRENT_L2_SENSOR = "current_l2_sensor"
 CONF_CURRENT_L3_SENSOR = "current_l3_sensor"
 CONF_NORDPOOL_SENSOR = "nordpool_sensor"
 CONF_WORKDAY_SENSOR = "workday_sensor"
+CONF_PRESENCE_ENTITY = "presence_entity"       # input_text from the presence automation (2.15.2)
 CONF_OUTDOOR_TEMP_SENSOR = "outdoor_temp_sensor"
 CONF_WEATHER_ENTITY = "weather_entity"
 CONF_EXTERNAL_LIMIT_SENSOR = "external_limit_sensor"

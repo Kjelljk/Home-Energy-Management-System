@@ -90,6 +90,11 @@ records **plan vs. actual** and runs the **Norgespris vs. spot** shadow evaluati
     the schedule says bedtime;
   - *Away* after the scheduled return keeps the house warm (you may arrive any minute);
   - Mode *Away* ignores the selector.
+- **Presence from your own automation** (2.16.0): choose a text entity (input_text) under *Configure →
+  Sensors and general settings*. On the panel (*Settings → Presence*) you list, for each Mode and each
+  Occupancy choice, the texts that mean it (e.g. `away` → Mode Away and Occupancy Away, `night` →
+  Sleeping). With *Auto change* on, Power Controller sets Mode and Occupancy as soon as the text changes
+  to one of them. Case and surrounding spaces are ignored; within one select a text belongs to one choice.
 - **Warmer / colder:** each heating device has a ± 2.5 °C correction (`number.pc_<device>_temp_offset`)
   on top of comfort and eco, reset at bedtime. Show it on a dashboard card with the card option
   *Show warmer / colder*.
