@@ -1,11 +1,11 @@
-# 2.15.0 / 2.15.1 – checklist for the first run in Home Assistant
+# 2.15.0 – 2.15.2 – checklist for the first run in Home Assistant
 
 Tick each line after updating. If something fails: note the item and copy the log lines
 (*Settings → System → Logs*, filter `power_controller`). A restart of Home Assistant is needed after
 the update (new Python code); hard-refresh the browser for the panel and cards.
 
 ## Right after the update
-- [ ] The integration loads without errors; the panel footer says 2.15.0.
+- [ ] The integration loads without errors; the panel footer says 2.15.2.
 - [ ] The six time entities (Workday Wake Time … Day Off Bedtime) are gone; no "unavailable" leftovers.
 - [ ] Settings → Schedules: the house schedule shows your old times (workdays Mon–Fri, days off Sat/Sun).
 
@@ -56,3 +56,7 @@ the update (new Python code); hard-refresh the browser for the panel and cards.
       one *Errors only*, *Send test* → both phones get it. Remove one → it gets nothing more.
 - [ ] Card editor of a bedroom card: *Show target controls* off hides Comfort / Eco but keeps the sleep
       buttons; *Show bedroom sleep buttons* off hides only them.
+
+## 2.15.2 (heating plan fix)
+- [ ] Heating card of an on/off heater (e.g. a bathroom): no bars in eco hours while the room is warmer than
+      eco; a bar before a comfort period has the comfort temperature as setpoint (white line steps up with it).
