@@ -50,6 +50,9 @@ keep Charge Control on (see 2.14.5 below).
   to 0 when the room goes to sleep: the house for living rooms, the bedroom itself for bedrooms. The
   object card shows − / + for it when the card option *Show warmer / colder* (`show_correction: true`) is
   on – off by default, so it can be offered on some dashboards only. Comfort / eco stay on the card.
+- **Card options are separate:** the bedroom buttons (*Follow the house / Sleeping / Awake*) have their own
+  card option *Show bedroom sleep buttons* (`show_room_state`, on by default) – before, they were shown or
+  hidden together with Comfort / Eco (*Show target controls*).
 - **On/off heaters: energy vs power.** An on/off heater runs at full power while its own thermostat has
   it on, but over the hour it only uses its planned energy. The hour's energy budget (distribution and
   the end-of-hour projection) now counts the planned energy, while the phase limits still count the full

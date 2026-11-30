@@ -30,6 +30,8 @@ the update (new Python code); hard-refresh the browser for the panel and cards.
 - [ ] Warmer / colder: add `show_correction: true` to a card (or tick *Show warmer / colder* in the card
       editor) → − / + appears; +1 raises the setpoint at once; comfort / eco are unchanged; at bedtime the
       correction is back at ±0.
+- [ ] Card editor of a bedroom card: *Show target controls* off hides Comfort / Eco but keeps the sleep
+      buttons; *Show bedroom sleep buttons* off hides only them.
 - [ ] On/off heater with its thermostat cycling: no *Power is limited* only because it is on; other devices
       are not held back by its full power.
 
