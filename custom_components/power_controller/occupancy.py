@@ -19,6 +19,8 @@ living room = home_awake + home_office, office = home_office, bedroom = sleep.
 """
 from __future__ import annotations
 
+import math
+
 from dataclasses import asdict, dataclass, field
 from datetime import date, datetime, time, timedelta
 from collections.abc import Callable
@@ -119,6 +121,24 @@ def comfort_lead_minutes(model_status: str | None) -> int:
     model is not yet reliable, so a model that underestimates the heat-up time still gives a
     warm room at the start of the comfort period."""
     return {"learning": 60, "settling": 30}.get(model_status or "", 0)
+
+
+# ---------------------------------------------------------------- learned warm-up margin (2.15.0)
+WARMUP_STEP_MIN = 15         # earlier start per 0.5 °C the room was short when comfort began
+WARMUP_MAX_MIN = 120
+WARMUP_EASE_MIN = 5          # a little later again after a start where the room was warm in time
+
+
+def update_warmup_margin(margin_min: int, shortfall_c: float) -> int:
+    """Per zone: how much earlier the warm-up must start than the thermal model thinks. Learned at
+    each comfort start from how far below the comfort temperature the room was (owner: cold
+    mornings – the model started 30 min before wake-up, far too late after a deep night setback)."""
+    m = int(margin_min or 0)
+    if shortfall_c > 0.3:
+        return min(WARMUP_MAX_MIN, m + WARMUP_STEP_MIN * min(2, math.ceil(shortfall_c / 0.5)))
+    if shortfall_c <= 0.1:
+        return max(0, m - WARMUP_EASE_MIN)
+    return m
 
 
 WEEKDAY_KEYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")

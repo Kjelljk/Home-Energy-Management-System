@@ -302,18 +302,28 @@ class PowerControllerObjectCard extends HTMLElement {
       const h = Math.max(v > 0.01 ? 2 : 1, (v / top) * (H - 3));
       o += `<rect x="${L + i * bw + bw * 0.12}" y="${H - h}" width="${bw * 0.76}" height="${h}" rx="1" class="b${i === 0 ? " now" : ""}" style="opacity:${v > 0.01 ? (forecast ? 0.45 : 0.9) : 0.2}"/>`;
     });
-    this._strip = { plan, sp: hasSp ? sp : null, start, L, bw, W, n: plan.length, forecast };
+    // 2.15.0: expected room temperature (heating) as a dashed line on the same °C axis
+    const pt = hasSp && a.device_type === "climate_heating" ? (a.predicted_temp_24h || []).map(pcNum).slice(0, plan.length) : [];
+    const hasPt = pt.some((v) => v !== null);
+    this._strip = { plan, sp: hasSp ? sp : null, pt: hasPt ? pt : null, start, L, bw, W, n: plan.length, forecast };
     if (hasSp) {
-      const vals = sp.filter((v) => v !== null);
+      const vals = sp.filter((v) => v !== null).concat(hasPt ? pt.filter((v) => v !== null) : []);
       const lo = Math.floor(Math.min(...vals) - 0.5), hi = Math.ceil(Math.max(...vals) + 0.5);
+      const yOf = (v) => H - ((v - lo) / (hi - lo)) * (H - 4) - 2;
       let d = "";
-      sp.forEach((v, i) => { if (v === null) return; const y = H - ((v - lo) / (hi - lo)) * (H - 4) - 2; d += `${d ? "L" : "M"}${L + i * bw},${y}L${L + (i + 1) * bw},${y}`; });
+      sp.forEach((v, i) => { if (v === null) return; const y = yOf(v); d += `${d ? "L" : "M"}${L + i * bw},${y}L${L + (i + 1) * bw},${y}`; });
       o += `<path d="${d}" class="spl"/><text x="${W - 1}" y="9" class="tl" text-anchor="end">${hi}°</text><text x="${W - 1}" y="${H - 2}" class="tl" text-anchor="end">${lo}°</text>`;
+      if (hasPt) {
+        // value at the END of each hour -> drawn at the hour's right edge, starting from now
+        let e = "";
+        pt.forEach((v, i) => { if (v === null) return; e += `${e ? "L" : `M${L},${yOf(v)}L`}${L + (i + 1) * bw},${yOf(v)}`; });
+        o += `<path d="${e}" class="ptl"/>`;
+      }
     }
     o += `<line class="cur" x1="0" x2="0" y1="0" y2="${H}" style="opacity:0"/>`;
     const labels = [0, 6, 12, 18, 24].map((h) => (h === 0 ? "Now" : pcHHMM(new Date(start.getTime() + h * 3600e3))));
     const kind = a.heater_kind ? ` · ${a.heater_kind === "stepless" ? "stepless" : "on/off"}` : "";
-    const legend = `<span><i class="lb"></i>kWh per hour${forecast ? " · forecast (not controlled)" : " · planned"}${kind}</span>${hasSp ? `<span><i class="ll"></i>setpoint °C</span>` : ""}`;
+    const legend = `<span><i class="lb"></i>kWh per hour${forecast ? " · forecast (not controlled)" : " · planned"}${kind}</span>${hasSp ? `<span><i class="ll"></i>setpoint °C</span>` : ""}${hasPt ? `<span><i class="lp"></i>expected room °C</span>` : ""}`;
     return `<div class="strip"><div class="sh">${legend}</div><b class="tipv" role="status" aria-live="polite" hidden></b>
       <svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Planned kWh per hour, next 24 hours" data-act="strip">${o}</svg>
       <div class="sl" style="padding-left:${(L / W) * 100}%;padding-right:${(R / W) * 100}%">${labels.map((l) => `<span>${l}</span>`).join("")}</div>
@@ -455,7 +465,8 @@ class PowerControllerObjectCard extends HTMLElement {
     const cur = svg.querySelector(".cur");
     if (i < 0 || i >= s.n) { if (out) out.hidden = true; if (cur) cur.style.opacity = 0; return; }
     const t = new Date(s.start.getTime() + i * 3600e3);
-    const spv = s.sp && s.sp[i] !== null && s.sp[i] !== undefined ? ` · ${Number(s.sp[i]).toFixed(1)} °C` : "";
+    const spv = (s.sp && s.sp[i] !== null && s.sp[i] !== undefined ? ` · set ${Number(s.sp[i]).toFixed(1)} °C` : "")
+      + (s.pt && s.pt[i] !== null && s.pt[i] !== undefined ? ` · room ≈ ${Number(s.pt[i]).toFixed(1)} °C` : "");
     if (out) {
       // floating tooltip over the chart (does not change the card's height); kept inside the card
       out.textContent = `${pcHHMM(t)} · ${s.plan[i].toFixed(2)} kWh${spv}`;
@@ -710,11 +721,13 @@ class PowerControllerObjectCard extends HTMLElement {
       .sh span{display:inline-flex;align-items:center;gap:4px;margin-right:8px}.sh b{color:var(--ink);font-weight:600}
       .lb{display:inline-block;width:9px;height:9px;border-radius:2px;background:var(--c)}
       .ll{display:inline-block;width:12px;border-top:2px solid var(--ink)}
+      .lp{display:inline-block;width:12px;border-top:2px dashed var(--info-color, #039be5)}
       svg.chart{display:block;width:100%;height:auto;touch-action:pan-y;cursor:crosshair}
       svg.chart .b{fill:var(--c)}svg.chart .b.now{stroke:var(--ink);stroke-width:1}
       svg.chart .ax{stroke:color-mix(in srgb, var(--primary-text-color) 35%, transparent)}svg.chart .gl{stroke:color-mix(in srgb, var(--primary-text-color) 25%, transparent);stroke-dasharray:2 3}
       svg.chart .tl{fill:var(--mut);font-size:8.5px}
       svg.chart .spl{fill:none;stroke:var(--ink);stroke-width:1.4;vector-effect:non-scaling-stroke}
+      svg.chart .ptl{fill:none;stroke:var(--info-color, #039be5);stroke-width:1.4;stroke-dasharray:3 2;vector-effect:non-scaling-stroke}
       svg.chart .cur{stroke:var(--ink);stroke-width:1;vector-effect:non-scaling-stroke}
       details.gov{margin-top:10px;background:var(--soft);border-radius:calc(var(--r) * .7);padding:8px 10px;font-size:12.5px}
       details.gov summary{cursor:pointer;font-weight:600;color:var(--ink)}

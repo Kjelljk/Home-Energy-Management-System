@@ -1212,3 +1212,27 @@ def test_v2150_temperature_setting_change_replans_soon(coordinator):
     assert len(started) == 1
     c._watch_temperature_settings(NOW + timedelta(seconds=40))
     assert len(started) == 1
+
+
+def test_v2150_cold_comfort_start_moves_the_warmup_earlier(coordinator):
+    from datetime import timedelta
+    c = coordinator
+    c.schedule_save = lambda: None
+    vals = {"input_number.comfort": "22.0", "sensor.room": "20.6"}
+
+    class _St:
+        def __init__(self, s): self.state, self.attributes, self.last_updated, self.last_reported = s, {}, NOW, NOW
+    old_get = c.hass.states.get
+    c.hass.states = type("S", (), {"get": staticmethod(lambda e: _St(vals[e]) if e in vals else old_get(e))})()
+    c.device_entries["HP"].data.update(comfort_temp_entity="input_number.comfort", room_temp_sensor="sensor.room")
+    c.committed["HP"] = True
+    c.warning_active = False
+    start = NOW.replace(minute=0, second=0, microsecond=0)
+    c._comfort_series["HP"] = (start, [False] * 6 + [True] * 66)           # comfort from start + 6 h
+    zid = c.device_cfg("HP").get("zone_id") or "default_zone"
+    c._learn_warmup(start + timedelta(hours=6, minutes=2))
+    assert c.warmup_margin.get(zid) == 30                                   # 1.4 °C short: 2 steps
+    c._learn_warmup(start + timedelta(hours=6, minutes=5))                  # same start: once only
+    assert c.warmup_margin[zid] == 30
+    spec = c._device_spec("HP", {})
+    assert spec["comfort_lead_min"] >= 30

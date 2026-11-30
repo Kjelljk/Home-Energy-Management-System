@@ -23,3 +23,13 @@ def test_appliance_state_is_friendly():
     assert pretty_state("BSH.Common.EnumType.OperationState.Finished") == "Finished"
     assert pretty_state("Pause") == "Pause"
     assert pretty_state(None) is None and pretty_state("unknown") is None
+
+
+def test_warmup_margin_learns_from_cold_starts():
+    from custom_components.power_controller.occupancy import update_warmup_margin
+    assert update_warmup_margin(0, 1.2) == 30          # 1.2 °C short -> 2 steps (max per start)
+    assert update_warmup_margin(30, 0.4) == 45
+    assert update_warmup_margin(110, 2.0) == 120       # capped at 2 h
+    assert update_warmup_margin(30, 0.2) == 30         # close enough: unchanged
+    assert update_warmup_margin(30, -0.5) == 25        # warm in time: a little later again
+    assert update_warmup_margin(0, 0.0) == 0

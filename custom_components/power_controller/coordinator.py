@@ -169,6 +169,7 @@ from .occupancy import (
     apply_room_state,
     apply_selector,
     comfort_lead_minutes,
+    update_warmup_margin,
     effective_state,
     room_comfort_mask,
     room_effective_state,
@@ -235,6 +236,9 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # None until first set -> initialised from the schedule at start-up
         self.occupancy_selected: str | None = None
         self.room_state: dict[str, dict[str, str]] = {}
+        self.warmup_margin: dict[str, int] = {}      # zone -> learned extra warm-up minutes (2.15.0)
+        self._warmup_seen: dict[str, str] = {}       # zone -> comfort start already evaluated (iso hour)
+        self._comfort_series: dict[str, tuple[datetime, list[bool]]] = {}   # eid -> (start, comfort per hour)
         self.ev_tx_cache: dict[str, int] = {}        # eid -> last valid transaction id of this plug-in (2.15.0)
         self.schedules = ScheduleStore()                  # own schedules (2.14.0)
         self._sa_started: dict[str, datetime] = {}       # simple appliance -> start of the run in progress   # bedroom -> {"state", "since"} (own sleep selector)
@@ -651,6 +655,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         sel = rt.get("occupancy_selected")
         self.occupancy_selected = sel if sel in OCC_SELECT_OPTIONS else None
         self.ev_tx_cache.update({k: int(v) for k, v in rt.get("ev_tx_cache", {}).items() if str(v).isdigit() and int(v) > 0})
+        self.warmup_margin.update({k: int(v) for k, v in rt.get("warmup_margin", {}).items() if str(v).isdigit()})
         self.room_state.update({k: dict(v) for k, v in rt.get("room_state", {}).items()
                                 if isinstance(v, dict) and v.get("state") in ROOM_STATES})
 
@@ -694,6 +699,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "occupancy_selected": self.occupancy_selected,
             "room_state": dict(self.room_state),
             "ev_tx_cache": dict(self.ev_tx_cache),
+            "warmup_margin": dict(self.warmup_margin),
             "ev_deadline_enabled": dict(self.ev_deadline_enabled),
             "ev_min_soc_enabled": dict(self.ev_min_soc_enabled),
             "ev_min_soc": dict(self.ev_min_soc),
@@ -1715,10 +1721,12 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 # while the bedroom sleeps it is never heated above eco – not even for a comfort period
                 # that an own / HA schedule starts at the same time (owner: heat only once awake)
                 mask = [m and not (i < len(sleep_72h) and sleep_72h[i]) for i, m in enumerate(mask)]
+            self._comfort_series[eid] = (self.occ_start or dt_util.now(), list(mask))
             spec.update(
                 room_type=self.room_type(eid),
                 sleep_72h=sleep_72h,
-                comfort_lead_min=comfort_lead_minutes(zone.status) if self.room_type(eid) == ROOM_LIVING else 0,
+                comfort_lead_min=max(comfort_lead_minutes(zone.status) if self.room_type(eid) == ROOM_LIVING else 0,
+                                     self.warmup_margin.get(zid, 0)),
                 zone_id=zid, alpha=zone.alpha, beta=zone.beta,
                 heating_coefficient=float(d.get(CONF_HEATING_COEFFICIENT, 1.0)),
                 current_temp=self._read_float(d.get(CONF_ROOM_TEMP_SENSOR)) or 20.0,
@@ -1978,6 +1986,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._update_appliances(now)
         self._update_simple_appliances(now)
         self._watch_temperature_settings(now)
+        self._learn_warmup(now)
 
         dist_inputs = []
         for eid in self.device_entries:
@@ -2086,6 +2095,55 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                         self.mode = GridMode.ARRIVING
                         self.schedule_save()
                         break
+
+    WARMUP_EVAL_S = 600            # the comfort start is judged within its first 10 minutes
+
+    def _comfort_at(self, eid: str, ts: datetime) -> bool | None:
+        ser = self._comfort_series.get(eid)
+        if not ser:
+            return None
+        start, mask = ser
+        i = int((ts - start.replace(minute=0, second=0, microsecond=0)).total_seconds() // 3600)
+        return mask[i] if 0 <= i < len(mask) else None
+
+    def _learn_warmup(self, now: datetime) -> None:
+        """Learned warm-up margin (2.15.0): at the start of a comfort period, how far below the
+        comfort temperature is the room? Too cold -> the zone starts earlier next time; warm in time
+        -> slowly later again. Skipped when the plan already knew it could not make it (capacity),
+        with open windows, in Away mode, or while power is limited."""
+        if self.mode == GridMode.AWAY or self.warning_active:
+            return
+        hour = now.replace(minute=0, second=0, microsecond=0)
+        if (now - hour).total_seconds() > self.WARMUP_EVAL_S:
+            return
+        short: dict[str, float] = {}
+        for eid in self.device_entries:
+            d = self.device_cfg(eid)
+            if d.get(CONF_DEVICE_TYPE) != DeviceType.CLIMATE_HEATING or not self.committed.get(eid):
+                continue
+            if not (self._comfort_at(eid, now) and self._comfort_at(eid, hour - timedelta(minutes=30)) is False):
+                continue
+            zid = d.get(CONF_ZONE_ID) or "default_zone"
+            if self._warmup_seen.get(zid) == hour.isoformat():
+                continue
+            if self.open_windows(self.zone_windows.get(zid)):
+                continue
+            comfort = self._read_float(d.get(CONF_COMFORT_TEMP_ENTITY))
+            room = self._read_float(d.get(CONF_ROOM_TEMP_SENSOR))
+            if comfort is None or room is None:
+                continue
+            pred = value_at(self.plan_result.predicted_temps.get(eid), max(0, self.plan_idx(now) - 1))
+            if pred is not None and float(pred) < comfort - 0.3:
+                continue                       # the plan knew it could not make it (e.g. capacity)
+            short[zid] = max(short.get(zid, -99.0), comfort - room)
+        for zid, sf in short.items():
+            self._warmup_seen[zid] = hour.isoformat()
+            new = update_warmup_margin(self.warmup_margin.get(zid, 0), sf)
+            _LOGGER.info("Warm-up %s: %.1f °C below comfort at the start -> margin %s min (was %s)",
+                         zid, sf, new, self.warmup_margin.get(zid, 0))
+            if new != self.warmup_margin.get(zid, 0):
+                self.warmup_margin[zid] = new
+                self.schedule_save()
 
     TEMP_SETTING_KEYS = (CONF_COMFORT_TEMP_ENTITY, CONF_ECO_TEMP_ENTITY, CONF_OOT_TEMP_ENTITY,
                          CONF_NOMINAL_TEMP_ENTITY, CONF_MIN_TEMP_ENTITY)
@@ -2224,6 +2282,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "window_sensor": wins[0] if wins else None, "window_sensors": wins,
                 "window_open": bool(open_wins), "windows_open": open_wins,
                 "predicted_24h": pred,
+                "warmup_margin_min": self.warmup_margin.get(zid, 0),
                 **zone.summary(),
             })
         return out

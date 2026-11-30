@@ -21,6 +21,14 @@ keep Charge Control on (see 2.14.5 below).
   id are written to the log. Tip: newer OCPP integration versions restore the id from the meter values.
 
 ### Heating
+- **Learned warm-up margin per zone (cold mornings).** At the start of each comfort period Power
+  Controller checks how far below the comfort temperature the room was. Too cold: the warm-up starts
+  15 min earlier per 0.5 °C (up to 30 min per morning, at most 2 h); warm in time: 5 min later again.
+  It applies to all room types and is shown under Settings → Thermal models (*Warm-up margin*). Not
+  learned with open windows, in Away mode, while power is limited, or when the plan already knew it
+  could not make it.
+- **Expected room temperature on the card.** The plan chart of a heating device shows the expected room
+  temperature (dashed line) next to the setpoint; the tooltip shows both.
 - **Comfort / eco changes replan at once.** A change of a comfort, eco, out-of-town or hot-water
   temperature entity starts a new plan about 15 s after the last change and sends the new setpoint at
   once – before, it waited for the next hourly plan.

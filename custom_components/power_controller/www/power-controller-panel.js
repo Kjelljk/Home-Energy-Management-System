@@ -97,6 +97,7 @@ const PCP_THERMAL_HELP = {
   tau: "Heat capacity ÷ heat loss: how quickly the room drifts towards the outdoor temperature without heating. A long time constant means pre-heating lasts longer.",
   hold: "Heat needed to keep 21 °C at the given outdoor temperature (before the heating coefficient – a heat pump uses less electricity).",
   cool: "How much the room cools in 2 hours without heating, starting at 21 °C with 0 °C outside.",
+  warm: "How much earlier than the model's estimate the warm-up starts. Learned at the start of each comfort period: if the room was below the comfort temperature, the margin grows by 15 min per 0.5 °C (up to 2 h); if it was warm in time, it shrinks by 5 min.",
   err: "How far the model's prediction was from the measured temperature, smoothed. Falling values mean the model is learning; below ~0.1 °C is good.",
   samples: "Number of 15-minute steps the model has learned from. Steps are skipped when the window is open or nothing changes (no heating and little indoor–outdoor difference). Learning: < 30 steps, settling: < 200 or error > 0.3 °C, then stable.",
 };
@@ -1547,6 +1548,7 @@ class PowerControllerPanel extends HTMLElement {
           ${fact("Time constant", H.tau, `${pF(z.time_constant_h, 0)} h`, `start ${pF(seed.time_constant_h, 0)} h`)}
           ${fact("To hold 21 °C", H.hold, `${pF(z.power_21_at_0_kw, 2)} kW`, `at 0 °C · ${pF(z.power_21_at_minus10_kw, 2)} kW at −10 °C`)}
           ${fact("Without heat, 2 h", H.cool, `−${pF(z.cooling_2h_c, 1)} °C`, "from 21 °C at 0 °C outside")}
+          ${fact("Warm-up margin", H.warm, `${z.warmup_margin_min || 0} min`, "learned at each comfort start")}
           ${fact("Prediction error", H.err, z.err_ema_c === null ? "–" : `${pF(z.err_ema_c, 2)} °C`, "typical per 15-min step")}
           ${fact("Learned from", H.samples, `${z.samples} steps`, `${z.skipped} skipped${z.last_update ? ` · last ${pDay(new Date(z.last_update))} ${pHH(new Date(z.last_update))}` : ""}`)}
         </div>
