@@ -1,5 +1,18 @@
 # Changelog
 
+## 2.15.2
+
+Fix found right after 2.15.1, on the heating cards.
+
+### Heating plan
+- **Planned heat now matches the setpoint** (most visible on on/off heaters). The plan could top up a
+  slowly cooling room during eco hours, while the setpoint sent was only eco + 2 °C – the thermostat never
+  switched on, so the bars on the card showed energy that was never used. Now a room that is warmer than
+  its requirement just cools; extra heat is only stored up to 2 °C above the requirement.
+- **Warm-up setpoint:** heat planned before a comfort period is sent with the temperature the plan aims
+  for (e.g. the comfort temperature), not capped at eco + 2 °C. Before, an on/off thermostat could not
+  start a warm-up larger than 2 °C until the comfort period itself began.
+
 ## 2.15.1
 
 Review of 2.15.0 in the panel and on the cards.
@@ -17,15 +30,6 @@ Review of 2.15.0 in the panel and on the cards.
 - **Card options are separate:** the bedroom buttons (*Follow the house / Sleeping / Awake*) have their own
   card option *Show bedroom sleep buttons* (`show_room_state`, on by default) – before, they were shown or
   hidden together with Comfort / Eco (*Show target controls*).
-
-### Heating plan
-- **Planned heat now matches the setpoint** (most visible on on/off heaters). The plan could top up a
-  slowly cooling room during eco hours, while the setpoint sent was only eco + 2 °C – the thermostat never
-  switched on, so the bars on the card showed energy that was never used. Now a room that is warmer than
-  its requirement just cools; extra heat is only stored up to 2 °C above the requirement.
-- **Warm-up setpoint:** heat planned before a comfort period is sent with the temperature the plan aims
-  for (e.g. the comfort temperature), not capped at eco + 2 °C. Before, an on/off thermostat could not
-  start a warm-up larger than 2 °C until the comfort period itself began.
 
 ### Notifications
 - **Receivers are chosen on the panel** (Settings → Notifications): add any number of notify services
