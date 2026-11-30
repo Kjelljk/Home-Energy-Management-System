@@ -6,6 +6,24 @@ Second round of the owner's operating experience. Also contains the last two 2.1
 were not in the merged 2.14.5 release: immediate setpoints after household changes, and EV pauses that
 keep Charge Control on (see 2.14.5 below).
 
+### House schedule (replaces the wake / leave / return / bedtime times)
+- **A week grid on the Schedules page** with three states – *Home & awake*, *Away*, *Sleeping* – painted in
+  30-minute cells, with *Copy Mon to Tue–Fri* and *Copy Sat to Sun*. Devices without their own schedule
+  (or Home Assistant schedule) follow it. The old times are converted into it automatically on the first
+  start; the six *time* entities (Workday Wake Time … Day Off Bedtime) are removed.
+- **Home-office days for every day of the week** (Mon–Sun): on those days *Away* means working from
+  home. One-off days (today / tomorrow) as before on the Plan page.
+- **Public holidays follow Sunday's pattern** (also other days off on a weekday, from the workday
+  calendar). The next public holidays are listed under the house schedule.
+- **The occupancy select has three live states:** *Home and awake*, *Sleeping*, *Away*. *Home office* is
+  no longer a live state (right now it is the same as Home and awake); a stored *Home office* becomes
+  *Home and awake*. This makes it easier to drive the select from presence detection.
+- **A bedroom with its own schedule wakes up with its schedule**, not at the house's wake-up time: the
+  house's sleeping hours count for it only outside its comfort blocks. Its *Sleeping / Awake* selector
+  still decides the next hours.
+- **Zones with mixed schedules:** the Schedules page warns when devices in one thermal zone follow
+  different schedules (they share one room temperature, so the warmest request decides).
+
 ### Grid tariff
 - **The accepted capacity step ends with the month.** The plan used this month's step in use (incl. an
   accepted higher step) also for the hours of the next month. Hours in the next month now use the

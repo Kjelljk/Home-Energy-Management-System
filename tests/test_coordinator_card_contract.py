@@ -1055,9 +1055,17 @@ def test_v2145_bedroom_spec_carries_its_sleeping_hours(coordinator):
     assert c._device_spec("HP", {})["sleep_72h"] is None
 
 
-def test_v2145_own_schedule_comfort_does_not_count_while_the_bedroom_sleeps(coordinator):
+def test_v2150_bedroom_own_schedule_decides_the_wake_up(coordinator):
+    """2.15.0 (owner): a bedroom with its own schedule wakes up when its comfort block starts, not
+    at the house's wake-up time; its own Sleeping selector still holds the heating back."""
+    import asyncio
     from custom_components.power_controller.schedules import Schedule
     c = coordinator
+    c.schedule_save = lambda: None
+
+    async def _changed(**_k):
+        return None
+    c.async_settings_changed = _changed
     c.device_entries["HP"].data["room_type"] = "bedroom"
     c.occ_hour_states = [{"sleep"}] * 3 + [{"home_awake"}] * 69
     c.occupancy_selected = None
@@ -1066,7 +1074,12 @@ def test_v2145_own_schedule_comfort_does_not_count_while_the_bedroom_sleeps(coor
     c.schedules.assign("HP", s.id)
     spec = c._device_spec("HP", {})
     eco, tg = spec["eco_temp"], spec["target_temps_72h"]
-    assert tg[:3] == [eco] * 3 and tg[3] > eco          # comfort only once the bedroom is awake
+    assert all(t > eco for t in tg[:4]) and not any(spec["sleep_72h"][:4])     # the schedule decides
+    c.occ_hour_states = [{"home_awake"}] * 72
+    c.occupancy_selected = "home_awake"
+    asyncio.run(c.async_set_bedroom_state("HP", "sleeping"))                   # someone still sleeps there
+    spec = c._device_spec("HP", {})
+    assert spec["target_temps_72h"][:3] == [eco, eco, spec["target_temps_72h"][2]] and spec["target_temps_72h"][2] > eco
 
 
 def test_v2145_ev_pause_keeps_charge_control_on_until_done(coordinator):

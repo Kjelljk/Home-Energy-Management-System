@@ -21,7 +21,7 @@ const PCP_STATUS = {
 };
 const PCP_OCC = {
   home_awake: ["Home & awake", "var(--success-color, #43a047)"], home_office: ["Home office", "#8b5cf6"],
-  away_work: ["Away (work)", "var(--divider-color, #ccc)"], sleep: ["Sleeping", "#3b4a8a"], out_of_town: ["Out of town", "#888"],
+  away_work: ["Away", "#9e9e9e"], sleep: ["Sleeping", "#3b4a8a"], out_of_town: ["Out of town", "#888"],
 };
 const PCP_TYPE = { climate_heating: "Heating", climate_hotwater: "Hot water", ev_charger: "EV charger", switch: "Switch", appliance: "Appliance", simple_appliance: "Simple appliance" };
 const PCP_TABS = [["ov", "Overview"], ["pr", "Price"], ["pl", "Plan"], ["di", "Distribution"], ["dv", "Devices"], ["po", "Priorities"], ["sc", "Schedules"], ["se", "Settings"]];
@@ -41,14 +41,7 @@ const PCP_HELP = {
   grid_default: "Grid energy charge (energiledd) for all hours that are not covered by a period, e.g. nights and weekends.",
   grid_fee: "Consumption tax (forbruksavgift) + Enova fee per kWh. Added to every hour.",
   grid_period: "Grid energy charge for this period of the price list in use. Hours, days and months are edited below under Grid tariff.",
-  workday_wake: "Workday: when you usually get up. Living rooms are warm from this time.",
-  workday_leave: "Workday: when you usually leave for work. After this the house counts as away (or home office).",
-  workday_back: "Workday: when you usually come home. Rooms are pre-heated to be warm at this time.",
-  workday_sleep: "Workday: when you usually go to bed. Night temperatures apply after this (may be after midnight).",
-  free_day_wake: "Day off (weekend/holiday): when you usually get up.",
-  free_day_sleep: "Day off: when you usually go to bed.",
-  mode: "Where the household is in the coming days – used for the long-term plan.",
-  occupancy_select: "The situation right now. Set it yourself or from an automation; it stays until changed. It decides the current hour until the next scheduled change (e.g. wake-up time); the times above decide later hours.",
+  occupancy_select: "The situation right now. Set it yourself or from an automation; it stays until changed. It decides the current hour until the next change in the house schedule (e.g. wake-up time); the house schedule (Schedules page) decides later hours.",
   priority_profile: "Temporarily shifts the weights of the plan priority list for groups of devices, without rearranging the list. Only affects planning, not real-time distribution.",
   arrival_time: "When you expect to be home again (with Mode Away/Arriving). Heating starts in time to be warm at arrival.",
   departure_time: "When you plan to leave (with Mode Home). Used for planning only – it never switches anything by itself.",
@@ -80,8 +73,7 @@ const PCP_OPT_HELP = {
   occupancy_select: {
     "Home and awake": "Comfort rooms are never lowered, even if the schedule says bedtime.",
     "Sleeping": "Night temperatures now; the morning follows the schedule.",
-    "Away (work)": "Lower now; pre-heating for the expected return follows the schedule. After the scheduled return the house is kept warm.",
-    "Home office": "Home-office rooms and the living room are warm now.",
+    "Away": "Lower now; pre-heating for the expected return follows the house schedule. After the scheduled return the house is kept warm.",
   },
   priority_profile: {
     "Normal": "The priority list as it is.",
@@ -450,7 +442,7 @@ class PowerControllerPanel extends HTMLElement {
           </div>
         </section>
 
-        <section id="v-sc" hidden><div class="setg tzg" id="schb"></div></section>
+        <section id="v-sc" hidden><div id="houseb"></div><div class="setg tzg" id="schb"></div></section>
         <section id="v-se" hidden>
           <div class="card mb"><div class="hd"><div><h2>Settings</h2><div class="hint">The values you change most often. Changes are saved and the plan is recalculated at once.
             Sensors, devices and zones are under Settings → Devices &amp; services.</div></div>
@@ -582,7 +574,7 @@ class PowerControllerPanel extends HTMLElement {
     this._applyLive();
     if (this._tab === "dv") this._renderCards(d);
     if (this._tab === "po") this._renderPrio();
-    if (this._tab === "sc") this._renderSchedules(d);
+    if (this._tab === "sc") { this._renderHouse(d); this._renderSchedules(d); }
     if (this._tab === "se") this._renderSettings(d);
   }
 
@@ -1252,6 +1244,76 @@ class PowerControllerPanel extends HTMLElement {
   // ------------------------------------------------------------------ SCHEDULES (2.14.0)
   /* Own schedules: a week grid of 30-minute cells (tap or drag to paint), assigned to devices.
      A device's own schedule wins over a Home Assistant schedule helper and over occupancy. */
+  // ------------------------------------------------------------------ HOUSE SCHEDULE (2.15.0)
+  /* The house schedule replaces the wake / leave / return / bedtime settings: a week grid with
+     three states, painted in 30-minute cells. Devices without their own schedule follow it. */
+  _renderHouse(d) {
+    const box = this.shadowRoot.getElementById("houseb");
+    if (!box) return;
+    const h = (d.schedules || {}).house;
+    if (!h) { box.innerHTML = ""; return; }
+    const DAYS = [["mon", "Mon"], ["tue", "Tue"], ["wed", "Wed"], ["thu", "Thu"], ["fri", "Fri"], ["sat", "Sat"], ["sun", "Sun"]];
+    const ST = { H: ["Home & awake", "home_awake"], A: ["Away", "away_work"], S: ["Sleeping", "sleep"] };
+    const sig = JSON.stringify(h);
+    if (this._hsDirty || sig === this._hsSig) return;
+    this._hsSig = sig;
+    this._hs = { week: Object.fromEntries(DAYS.map(([k]) => [k, (h.week[k] || "H".repeat(48)).split("")])), ho: new Set(h.home_office_weekdays || []), pen: this._hs?.pen || "H" };
+    const S = this._hs;
+    const col = (c) => PCP_OCC[ST[c][1]][1];
+    const hours = [...Array(8).keys()].map((i) => `<span style="grid-column:${2 + i * 6} / span 6">${String(i * 3).padStart(2, "0")}</span>`).join("");
+    const hol = (h.holidays || []).map((x) => new Date(`${x}T12:00:00`).toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" })).join(", ");
+    box.innerHTML = `<div class="card" id="hsc" style="margin-bottom:14px"><div class="hd"><h2>House schedule</h2><span class="hint">devices without their own schedule follow it</span></div>
+      <div class="hint" style="margin-bottom:8px">When the household is up, away and asleep. Living rooms are warm while someone is home and awake, bedrooms are lowered while the house sleeps, hot water is at its nominal temperature while someone is home. Choose a state, then tap or drag across the cells.</div>
+      <div class="seg wrapseg" role="radiogroup" aria-label="Paint state">${Object.entries(ST).map(([c, [lab]]) => `<button type="button" data-pen="${c}" aria-pressed="${S.pen === c}"><i class="sw" style="background:${col(c)}"></i> ${lab}</button>`).join("")}</div>
+      <div class="scw"><div class="scg hsg" id="hsg" role="grid" aria-label="House week schedule"><span></span>${hours}
+        ${DAYS.map(([k, l]) => `<span class="scd">${l}</span>${S.week[k].map((c, i) => `<i data-d="${k}" data-i="${i}" class="${i % 2 === 0 ? "hh" : ""}" style="background:${col(c)}" title="${l} ${String(Math.floor(i / 2)).padStart(2, "0")}:${i % 2 ? "30" : "00"} – ${ST[c][0]}"></i>`).join("")}`).join("")}
+      </div></div>
+      <div class="tzb"><button type="button" class="btn" data-hc="wd">Copy Mon to Tue–Fri</button><button type="button" class="btn" data-hc="we">Copy Sat to Sun</button></div>
+      <div class="tpl">Home-office days</div>
+      <div class="hint" style="margin-bottom:4px">On these days <i>Away</i> means working from home: the house is planned warm. One-off days are set on the Plan page (today / tomorrow).</div>
+      <div class="chips2" role="group" aria-label="Home-office days">${DAYS.map(([k, l]) => `<button type="button" class="chip3" data-ho="${k}" aria-pressed="${S.ho.has(k)}">${l}</button>`).join("")}</div>
+      <div class="hint" style="margin-top:8px">Public holidays on a weekday follow Sunday's pattern${hol ? ` – next: ${pE(hol)}` : ""}.${h.workday_sensor_today === false ? " Today is a day off." : ""}</div>
+      <div class="tzb"><button type="button" class="btn pri" id="hssave">Save</button><button type="button" class="btn" id="hsundo">Undo changes</button><span class="tpm hint" role="status" id="hsmsg"></span></div></div>`;
+    const msg = (t) => { const m = box.querySelector("#hsmsg"); if (m) m.textContent = t; };
+    const dirty = () => { this._hsDirty = true; box.querySelector("#hsc")?.classList.add("dirty"); msg("Not saved"); };
+    box.querySelectorAll("[data-pen]").forEach((b) => b.addEventListener("click", () => {
+      S.pen = b.dataset.pen; box.querySelectorAll("[data-pen]").forEach((x) => x.setAttribute("aria-pressed", x.dataset.pen === S.pen));
+    }));
+    const grid = box.querySelector("#hsg");
+    let painting = false;
+    const paint = (el) => {
+      if (!el || el.tagName !== "I" || !el.dataset.d) return;
+      const k = el.dataset.d, i = Number(el.dataset.i);
+      if (S.week[k][i] === S.pen) return;
+      S.week[k][i] = S.pen; el.style.background = col(S.pen); dirty();
+    };
+    grid.addEventListener("pointerdown", (ev) => { if (ev.target.tagName !== "I") return; ev.preventDefault(); painting = true; paint(ev.target); });
+    grid.addEventListener("pointermove", (ev) => { if (painting) paint(this.shadowRoot.elementFromPoint(ev.clientX, ev.clientY)); });
+    ["pointerup", "pointerleave", "pointercancel"].forEach((e) => grid.addEventListener(e, () => { painting = false; }));
+    const redraw = () => grid.querySelectorAll("i[data-d]").forEach((el) => { el.style.background = col(S.week[el.dataset.d][Number(el.dataset.i)]); });
+    box.querySelectorAll("[data-hc]").forEach((b) => b.addEventListener("click", () => {
+      if (b.dataset.hc === "wd") ["tue", "wed", "thu", "fri"].forEach((k) => { S.week[k] = S.week.mon.slice(); });
+      else S.week.sun = S.week.sat.slice();
+      redraw(); dirty();
+    }));
+    box.querySelectorAll("[data-ho]").forEach((b) => b.addEventListener("click", () => {
+      const on = b.getAttribute("aria-pressed") !== "true"; b.setAttribute("aria-pressed", on);
+      if (on) S.ho.add(b.dataset.ho); else S.ho.delete(b.dataset.ho);
+      dirty();
+    }));
+    box.querySelector("#hsundo").addEventListener("click", () => { this._hsDirty = false; this._hsSig = null; this._renderHouse(this._data); });
+    box.querySelector("#hssave").addEventListener("click", async () => {
+      msg("Saving…");
+      try {
+        const res = await this._hass.callWS({ type: "power_controller/schedule", action: "house",
+          week: Object.fromEntries(DAYS.map(([k]) => [k, S.week[k].join("")])), home_office_weekdays: [...S.ho] });
+        this._data.schedules = res; this._hsDirty = false; this._hsSig = null;
+        this._say("House schedule saved. Replanning."); this._renderHouse(this._data); this._renderSchedules(this._data);
+        setTimeout(() => this._fetch(), 1500);
+      } catch (err) { msg(`Not saved: ${err?.message || err}`); }
+    });
+  }
+
   _renderSchedules(d) {
     const box = this.shadowRoot.getElementById("schb");
     if (!box) return;
@@ -1279,15 +1341,16 @@ class PowerControllerPanel extends HTMLElement {
       const s0 = sp.schedules[0];
       this._sch = { id: s0.id, name: s0.name, cells: toCells(s0), devices: new Set(s0.devices) };
     }
-    const SRC = { own: "own schedule", ha_schedule: "Home Assistant schedule", occupancy: "occupancy (Power Controller times)" };
+    const SRC = { own: "own schedule", ha_schedule: "Home Assistant schedule", occupancy: "house schedule" };
     const list = `<div class="card"><div class="hd"><h2>Schedules</h2><button type="button" class="btn pri" id="schnew">New schedule</button></div>
-      <div class="hint" style="margin-bottom:8px">Heating: comfort temperature inside the blocks · hot water: nominal temperature · switch: the hours it may run. A device's own schedule wins over a Home Assistant schedule and over occupancy.</div>
+      <div class="hint" style="margin-bottom:8px">Heating: comfort temperature inside the blocks · hot water: nominal temperature · switch: the hours it may run. A device's own schedule wins over a Home Assistant schedule and over the house schedule.</div>
       ${sp.schedules.length ? `<div class="tvl">${sp.schedules.map((s) => `<button type="button" class="tvr" data-sid="${pE(s.id)}" aria-pressed="${this._sch && this._sch.id === s.id}">
         <b>${pE(s.name)}</b><span class="hint">${pE(s.summary)}</span>
         <span class="hint">${s.devices.length ? pE(s.devices.map((e) => devName[e] || e).join(", ")) : "not used by any device"}</span></button>`).join("")}</div>`
-        : `<div class="hint">No schedules yet. Devices follow occupancy (the Power Controller times) or a Home Assistant schedule chosen in their configuration.</div>`}
+        : `<div class="hint">No own schedules yet. Devices follow the house schedule above, or a Home Assistant schedule chosen in their configuration.</div>`}
       <div class="tpl" style="margin-top:12px">What each device follows now</div>
-      <div class="kv">${sp.devices.map((x) => `<span>${pE(x.name)}</span><b>${x.source === "own" ? pE(byId[x.schedule_id]?.name || "own schedule") : x.source === "ha_schedule" ? pE(x.ha_schedule) : SRC.occupancy}</b>`).join("") || "<span>No devices that use schedules.</span>"}</div></div>`;
+      <div class="kv">${sp.devices.map((x) => `<span>${pE(x.name)}</span><b>${x.source === "own" ? pE(byId[x.schedule_id]?.name || "own schedule") : x.source === "ha_schedule" ? pE(x.ha_schedule) : SRC.occupancy}</b>`).join("") || "<span>No devices that use schedules.</span>"}</div>
+      ${(sp.zone_warnings || []).map((w) => `<div class="hint warnline" style="margin-top:8px">⚠ ${pE(w)}</div>`).join("")}</div>`;
     let editor = `<div class="card"><div class="hint">Select a schedule or create a new one.</div></div>`;
     if (this._sch) {
       const S = this._sch;
@@ -1385,7 +1448,7 @@ class PowerControllerPanel extends HTMLElement {
     });
     box.querySelector("#schdel")?.addEventListener("click", (ev) => {
       const b = ev.currentTarget;
-      if (b.dataset.sure !== "1") { b.dataset.sure = "1"; b.textContent = "Really delete?"; msg().textContent = "The devices go back to their Home Assistant schedule or occupancy."; return; }
+      if (b.dataset.sure !== "1") { b.dataset.sure = "1"; b.textContent = "Really delete?"; msg().textContent = "The devices go back to their Home Assistant schedule or the house schedule."; return; }
       call({ action: "delete", schedule_id: this._sch.id }, "Schedule deleted.");
     });
   }
@@ -1628,9 +1691,9 @@ class PowerControllerPanel extends HTMLElement {
       const dt = new Date(`${day.date}T12:00:00`);
       const lbl = `${i === 0 ? "Today" : i === 1 ? "Tomorrow" : dt.toLocaleDateString(undefined, { weekday: "long" })} · ${dt.toLocaleDateString(undefined, { day: "numeric", month: "short" })}`;
       const seg = day.quarters.map((q) => `<i style="background:${(PCP_OCC[q] || ["", "#888"])[1]}"></i>`).join("");
-      const tog = !day.workday ? `<span class="hint">Day off</span>` : day.switch
+      const tog = day.holiday ? `<span class="hint">Public holiday / day off – like Sunday</span>` : day.switch
         ? `<button type="button" class="tg" role="switch" data-sw="${pE(day.switch)}" aria-checked="${day.home_office}">Home office<span class="k"></span></button>`
-        : `<span class="hint">${day.home_office ? "Home office" : "Workday"}</span>`;
+        : `<span class="hint">${day.home_office ? "Home office" : day.workday ? "Workday" : "Weekend"}</span>`;
       return `<div class="occ"><div class="t"><b>${lbl}</b>${tog}</div><div class="band">${seg}${i === 0 ? `<span class="now" style="left:${nowMin / 1440 * 100}%"></span>` : ""}</div>${i === 6 || i === 0 ? `<div class="ticks"><span>00</span><span>06</span><span>12</span><span>18</span><span>24</span></div>` : ""}</div>`;
     }).join("");
     r.querySelectorAll("#occ [data-sw]").forEach((b) => b.addEventListener("click", () => {

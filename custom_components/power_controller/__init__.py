@@ -184,7 +184,9 @@ def _register_websocket(hass: HomeAssistant) -> None:
     @websocket_api.require_admin
     @websocket_api.websocket_command({
         vol.Required("type"): "power_controller/schedule",
-        vol.Required("action"): vol.In(["save", "delete", "assign"]),
+        vol.Required("action"): vol.In(["save", "delete", "assign", "house"]),
+        vol.Optional("week"): {vol.In(["mon", "tue", "wed", "thu", "fri", "sat", "sun"]): str},
+        vol.Optional("home_office_weekdays"): [vol.In(["mon", "tue", "wed", "thu", "fri", "sat", "sun"])],
         vol.Optional("name"): str,
         vol.Optional("days"): {vol.In(["mon", "tue", "wed", "thu", "fri", "sat", "sun"]): [[vol.Coerce(int)]]},
         vol.Optional("devices"): [str],
@@ -225,6 +227,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         coordinator = PowerControllerCoordinator(hass, entry)
         await coordinator.async_initialize()
         hass.data[DOMAIN][entry.entry_id] = coordinator
+        _remove_old_time_entities(hass, entry)
         await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
         _register_services(hass)
         _register_websocket(hass)
@@ -243,6 +246,21 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     hass.async_create_task(coordinator.async_run_planner())
     entry.async_on_unload(entry.add_update_listener(_async_reload_entry))
     return True
+
+
+OLD_TIME_KEYS = ("workday_wake", "workday_leave", "workday_back", "workday_sleep", "free_day_wake", "free_day_sleep")
+
+
+def _remove_old_time_entities(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """2.15.0: the wake / leave / return / bedtime entities are replaced by the house schedule
+    (Schedules page). Their old times were converted into it; the entities are removed."""
+    from homeassistant.helpers import entity_registry as er
+
+    reg = er.async_get(hass)
+    for key in OLD_TIME_KEYS:
+        ent_id = reg.async_get_entity_id("time", DOMAIN, f"{entry.entry_id}_{key}")
+        if ent_id:
+            reg.async_remove(ent_id)
 
 
 async def _async_reload_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:

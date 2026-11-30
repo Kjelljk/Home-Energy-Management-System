@@ -164,7 +164,10 @@ from .occupancy import (
     ROOM_SLEEPING,
     ROOM_STATE_MAX_H,
     ROOM_STATES,
+    OVERRIDE_HOURS,
+    STATE_HOME,
     STATE_SLEEP,
+    WEEKDAY_KEYS,
     OccupancyProfile,
     apply_room_state,
     apply_selector,
@@ -230,6 +233,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.priority_profile: PriorityProfile = PriorityProfile.NORMAL
         # expected home/awake times and home-office days (drives comfort when not out of town)
         self.occupancy = OccupancyProfile()
+        self.occupancy.ensure_house_week()           # 2.15.0: a fresh install starts with a house schedule
         self.occ_hour_states: list[set[str]] = []
         self.occ_start: datetime | None = None
         # current situation from the Occupancy select (set by the user/an automation);
@@ -513,10 +517,40 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             devices.append({"entry_id": eid, "name": entry.title, "device_type": d.get(CONF_DEVICE_TYPE),
                             "schedule_id": own, "ha_schedule": ha,
                             "source": "own" if own else "ha_schedule" if ha else "occupancy"})
+        today = dt_util.now().date()
+        from .price_engine import norwegian_public_holidays
+        hols = sorted(h for y in (today.year, today.year + 1) for h in norwegian_public_holidays(y)
+                      if today <= h <= today + timedelta(days=120) and h.weekday() < 5)
+        occ = self.occupancy
         return {"schedules": [{**s.to_dict(), "summary": s.summary(),
                                "devices": [e for e, sid in self.schedules.assignments.items() if sid == s.id]}
                               for s in self.schedules.schedules.values()],
-                "devices": devices}
+                "devices": devices,
+                "zone_warnings": self._zone_schedule_warnings(devices),
+                "house": {"week": dict(occ.house_week), "home_office_weekdays": list(occ.home_office_weekdays),
+                          "home_office_upcoming": occ.upcoming_home_office(today, self.is_workday),
+                          "workday_sensor_today": self.is_workday(today),
+                          "holidays": [h.isoformat() for h in hols[:5]]}}
+
+    def _zone_schedule_warnings(self, devices: list[dict]) -> list[str]:
+        """A zone is ONE room temperature: its requirement is the highest target of its devices.
+        Devices in one zone that follow different schedules -> the warmest one decides."""
+        by_zone: dict[str, set] = {}
+        names: dict[str, list[str]] = {}
+        for x in devices:
+            d = self.device_cfg(x["entry_id"])
+            if d.get(CONF_DEVICE_TYPE) != DeviceType.CLIMATE_HEATING:
+                continue
+            zid = d.get(CONF_ZONE_ID) or "default_zone"
+            by_zone.setdefault(zid, set()).add(x["schedule_id"] or x["ha_schedule"] or "house")
+            names.setdefault(zid, []).append(x["name"])
+        out = []
+        for zid, srcs in by_zone.items():
+            if len(srcs) > 1:
+                zname = (self.zone_cfg.get(zid) or {}).get("name") or zid
+                out.append(f"{zname}: {', '.join(names[zid])} follow different schedules. They share one room "
+                           "temperature, so the room is warm whenever one of them asks for comfort.")
+        return out
 
     async def async_schedule_action(self, action: str, data: dict[str, Any]) -> dict[str, Any]:
         """save (create/update) | delete | assign – from the panel's Schedules page."""
@@ -531,6 +565,10 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 for eid in data["devices"] or []:
                     if eid in self.device_entries and self.device_cfg(eid).get(CONF_DEVICE_TYPE) in SCHEDULE_TYPES:
                         self.schedules.assign(eid, sid)
+        elif action == "house":
+            errors = self.occupancy.set_house_week(data.get("week") or {})
+            if not errors and "home_office_weekdays" in data:
+                self.occupancy.home_office_weekdays = [k for k in data["home_office_weekdays"] if k in WEEKDAY_KEYS]
         elif action == "delete":
             errors = self.schedules.delete(str(data.get("id") or ""))
         elif action == "assign":
@@ -541,7 +579,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             raise ValueError(f"Unknown action {action!r}")
         if errors:
             raise ValueError(" ".join(SCHEDULE_ERRORS.get(e, e) for e in errors))
-        await self.async_settings_changed(reprice=False)
+        await self.async_settings_changed(reprice=False, immediate=action == "house")
         return {**self.schedules_payload(), "new_id": new_id}
 
     def _tariff_signature(self) -> tuple:
@@ -631,6 +669,8 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if "priority_profile" in settings:
             self.priority_profile = PriorityProfile(settings["priority_profile"])
         self.occupancy = OccupancyProfile.from_dict(settings.get("occupancy"))
+        if self.occupancy.ensure_house_week():          # 2.15.0: old clock times -> house schedule
+            _LOGGER.info("Occupancy times converted into the house schedule")
         self.schedules = ScheduleStore.from_dict(settings.get("schedules"))
         self.control = ControlSettings.from_dict(settings.get("control"))
 
@@ -653,6 +693,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.ev_min_since.update({k: _dt(v) for k, v in rt.get("ev_min_since", {}).items()})
         self._ev_was_connected.update({k: bool(v) for k, v in rt.get("ev_connected", {}).items()})
         sel = rt.get("occupancy_selected")
+        sel = STATE_HOME if sel == "home_office" else sel          # 2.15.0: no live home-office state
         self.occupancy_selected = sel if sel in OCC_SELECT_OPTIONS else None
         self.ev_tx_cache.update({k: int(v) for k, v in rt.get("ev_tx_cache", {}).items() if str(v).isdigit() and int(v) > 0})
         self.warmup_margin.update({k: int(v) for k, v in rt.get("warmup_margin", {}).items() if str(v).isdigit()})
@@ -1684,6 +1725,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         dtype = DeviceType(d[CONF_DEVICE_TYPE])
         sched = d.get(CONF_SCHEDULE_ENTITY)
         own = self.schedules.for_device(eid) if dtype in SCHEDULE_TYPES else None
+        has_schedule = own is not None or bool(sched and sched in masks)
         if own is not None:
             mask = own.mask(self.occ_start or dt_util.now(), PLANNING_HORIZON_HOURS)   # own schedule wins
         elif sched and sched in masks:
@@ -1716,8 +1758,19 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             eco = self._read_float(d.get(CONF_ECO_TEMP_ENTITY)) or 18.0
             sleep_72h = None
             if self.room_type(eid) == ROOM_BEDROOM and self.occ_hour_states and self.mode != GridMode.AWAY:
-                states = apply_room_state(self.occ_hour_states, self.bedroom_state(eid))
-                sleep_72h = [STATE_SLEEP in st for st in states]
+                if has_schedule:
+                    # 2.15.0: the room's own schedule decides when it wakes up – the house's sleeping
+                    # hours count only outside its comfort blocks; the room's Sleeping / Awake
+                    # selector still decides the next hours
+                    house_sleep = [STATE_SLEEP in st for st in self.occ_hour_states]
+                    sleep_72h = [hs and not (i < len(mask) and mask[i]) for i, hs in enumerate(house_sleep)]
+                    rs = self.bedroom_state(eid)
+                    if rs in (ROOM_SLEEPING, ROOM_AWAKE):
+                        for i in range(min(OVERRIDE_HOURS, len(sleep_72h))):
+                            sleep_72h[i] = rs == ROOM_SLEEPING
+                else:
+                    states = apply_room_state(self.occ_hour_states, self.bedroom_state(eid))
+                    sleep_72h = [STATE_SLEEP in st for st in states]
                 # while the bedroom sleeps it is never heated above eco – not even for a comfort period
                 # that an own / HA schedule starts at the same time (owner: heat only once awake)
                 mask = [m and not (i < len(sleep_72h) and sleep_72h[i]) for i, m in enumerate(mask)]
@@ -3183,8 +3236,6 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             ("Price", [("select", "price_model"), ("number", "norgespris"), ("number", "norgespris_volume"),
                        ("number", "supplier_markup"), ("number", "support_threshold"), ("number", "support_rate"),
                        ("number", "vat"), ("select", "tariff"), ("select", "shadow_model"), ("number", "shadow_extra_fee")]),
-            ("Times (schedule)", [("time", "workday_wake"), ("time", "workday_leave"), ("time", "workday_back"),
-                                  ("time", "workday_sleep"), ("time", "free_day_wake"), ("time", "free_day_sleep")]),
             ("House", [("select", "mode"), ("select", "occupancy_select"), ("select", "priority_profile"),
                        ("datetime", "arrival_time"), ("datetime", "departure_time"),
                        ("number", "baseload_24h"), ("number", "baseload_daytime")]),
@@ -3265,7 +3316,8 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             occ_days.append({
                 "date": day.isoformat(),
                 "workday": self.is_workday(day),
-                "home_office": self.occupancy.is_home_office(day, True),
+                "holiday": day.weekday() < 5 and not self.is_workday(day),
+                "home_office": self.occupancy.is_home_office(day, self.is_workday(day)),
                 "switch": sw,
                 "quarters": [self.occupancy.state_at(base + timedelta(minutes=15 * q), self.is_workday) for q in range(96)],
             })

@@ -22,7 +22,6 @@ PLATFORMS: list[str] = [
     "number",
     "select",
     "datetime",
-    "time",
 ]
 
 # Entry types inside ConfigEntry.data["entry_type"]
@@ -272,8 +271,7 @@ APPLIANCE_ROLE_CONF = {   # role -> config key (explicit choice overrides auto-d
 OCCUPANCY_LABELS: dict[str, str] = {
     "home_awake": "Home and awake",
     "sleep": "Sleeping",
-    "away_work": "Away (work)",
-    "home_office": "Home office",
+    "away_work": "Away",
 }
 
 SHADOW_MODEL_LABELS: dict[str, str] = {
