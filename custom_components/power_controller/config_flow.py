@@ -628,7 +628,7 @@ class PowerControllerOptionsFlow(OptionsFlow):
             step_id="occupancy",
             data_schema=vol.Schema({
                 vol.Optional("home_office_weekdays", default=list(coord.occupancy.home_office_weekdays)):
-                    _select(DAY_OPTIONS[:5], multiple=True, mode="list"),
+                    _select(DAY_OPTIONS, multiple=True, mode="list"),
             }),
         )
 

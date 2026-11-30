@@ -76,18 +76,23 @@ records **plan vs. actual** and runs the **Norgespris vs. spot** shadow evaluati
   added as a flat, never-shifted forecast so the plan and limits reflect the real consumption:
   heating holds its own setpoint, hot water/switches use their daily amount spread over the day,
   and an EV only counts when it is connected **and** actually charging.
-- **When are we home?** The times on the Power Controller device (wake, leave, return, bedtime)
-  build the schedule. A device can instead follow one of Power Controller's **own schedules**
-  (made on the panel's Schedules page) or a Home Assistant *schedule* helper.
+- **When are we home?** The **house schedule** (Settings → Schedules) – a week grid with *Home &
+  awake*, *Away* and *Sleeping* in 30-minute cells, home-office days for any day of the week, and
+  public holidays planned like Sunday. A device can instead follow one of Power Controller's **own
+  schedules** (same page) or a Home Assistant *schedule* helper. A bedroom with its own schedule wakes
+  up with its schedule.
 - **Mode** (Home / Away / Arriving) is the long-term picture: Away uses out-of-town temperatures,
   Arriving pre-heats to the arrival time.
-- **Occupancy** (select) is the situation *now*: Home and awake, Sleeping, Away (work),
-  Home office. Set it yourself or from your own automation. It decides the current hour until the
-  next scheduled change (e.g. the wake-up time); the schedule decides the later hours. Rules:
+- **Occupancy** (select) is the situation *now*: Home and awake, Sleeping, Away. Set it yourself or
+  from your own automation (e.g. presence). It decides the current hour until the next change in the
+  house schedule (e.g. the wake-up time); the house schedule decides the later hours. Rules:
   - while the selector says *Home and awake*, rooms that need comfort are never lowered, even if
     the schedule says bedtime;
-  - *Away (work)* after the scheduled return keeps the house warm (you may arrive any minute);
+  - *Away* after the scheduled return keeps the house warm (you may arrive any minute);
   - Mode *Away* ignores the selector.
+- **Warmer / colder:** each heating device has a ± 2.5 °C correction (`number.pc_<device>_temp_offset`)
+  on top of comfort and eco, reset at bedtime. Show it on a dashboard card with the card option
+  *Show warmer / colder*.
 
 ### 3 · Distribution
 ![Distribution module](docs/img/distribution.svg)

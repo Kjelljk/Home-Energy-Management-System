@@ -7,7 +7,8 @@
  *   Plan          – 72 h plan (incl. forecast for uncommitted devices), occupancy 7 days, plan vs. actual
  *   Distribution  – live flow: grid → limiters → distribution → devices, incl. lending
  *   Devices       – the object cards
- *   Priorities    – drag/arrow ordering
+ *   Settings      – sub-menu: General, Schedules (house schedule + own schedules), Priorities,
+ *                   Grid tariff, Learned models (thermal / hot water / appliances), Notifications
  *
  * Data: websocket "power_controller/overview" every 10 s; recorder history/statistics every 60 s.
  * Styling: Home Assistant theme variables only. No external dependencies.
@@ -24,7 +25,9 @@ const PCP_OCC = {
   away_work: ["Away", "#9e9e9e"], sleep: ["Sleeping", "#3b4a8a"], out_of_town: ["Out of town", "#888"],
 };
 const PCP_TYPE = { climate_heating: "Heating", climate_hotwater: "Hot water", ev_charger: "EV charger", switch: "Switch", appliance: "Appliance", simple_appliance: "Simple appliance" };
-const PCP_TABS = [["ov", "Overview"], ["pr", "Price"], ["pl", "Plan"], ["di", "Distribution"], ["dv", "Devices"], ["po", "Priorities"], ["sc", "Schedules"], ["se", "Settings"]];
+const PCP_TABS = [["ov", "Overview"], ["pr", "Price"], ["pl", "Plan"], ["di", "Distribution"], ["dv", "Devices"], ["se", "Settings"]];
+// 2.15.0: Settings has its own menu; Schedules and Priorities moved in here
+const PCP_SUBS = [["gen", "General"], ["sch", "Schedules"], ["pri", "Priorities"], ["tar", "Grid tariff"], ["mod", "Learned models"], ["not", "Notifications"]];
 const PCP_CAT = { alarm: "Alarm", error: "Error", irregular: "Irregular", prewarning: "Early warning", decision: "Decision", info: "Info" };
 /* ---- help texts for the Settings page (key = entity key) ---- */
 const PCP_HELP = {
@@ -41,7 +44,7 @@ const PCP_HELP = {
   grid_default: "Grid energy charge (energiledd) for all hours that are not covered by a period, e.g. nights and weekends.",
   grid_fee: "Consumption tax (forbruksavgift) + Enova fee per kWh. Added to every hour.",
   grid_period: "Grid energy charge for this period of the price list in use. Hours, days and months are edited below under Grid tariff.",
-  occupancy_select: "The situation right now. Set it yourself or from an automation; it stays until changed. It decides the current hour until the next change in the house schedule (e.g. wake-up time); the house schedule (Schedules page) decides later hours.",
+  occupancy_select: "The situation right now. Set it yourself or from an automation; it stays until changed. It decides the current hour until the next change in the house schedule (e.g. wake-up time); the house schedule (Settings → Schedules) decides later hours.",
   priority_profile: "Temporarily shifts the weights of the plan priority list for groups of devices, without rearranging the list. Only affects planning, not real-time distribution.",
   arrival_time: "When you expect to be home again (with Mode Away/Arriving). Heating starts in time to be warm at arrival.",
   departure_time: "When you plan to leave (with Mode Home). Used for planning only – it never switches anything by itself.",
@@ -442,28 +445,17 @@ class PowerControllerPanel extends HTMLElement {
           </div>
         </section>
 
-        <section id="v-sc" hidden><div id="houseb"></div><div class="setg tzg" id="schb"></div></section>
         <section id="v-se" hidden>
-          <div class="card mb"><div class="hd"><div><h2>Settings</h2><div class="hint">The values you change most often. Changes are saved and the plan is recalculated at once.
+          <div class="seg subs" role="tablist" aria-label="Settings sections">${PCP_SUBS.map(([k, l], i) =>
+            `<button type="button" role="tab" data-sub="${k}" aria-selected="${i === 0}">${l}</button>`).join("")}</div>
+          <div data-subv="gen">
+          <div class="card mb"><div class="hd"><div><h2>General</h2><div class="hint">The values you change most often. Changes are saved and the plan is recalculated at once.
             Sensors, devices and zones are under Settings → Devices &amp; services.</div></div>
             <a class="btn" href="/config/integrations/integration/power_controller">Open integration settings</a></div></div>
           <div class="setg" id="setg"></div>
-          <div class="hd" style="margin:18px 0 10px"><div><h2>Grid tariff</h2><div class="hint">Price lists from your grid operator, each valid from a date: the price for other hours, the energy fee, the capacity steps and the periods (hours, days and months) with their own price. Enter next year's list in advance – it takes over on its date. Saving recalculates the plan at once.</div></div><span id="tfsel"></span></div>
-          <div class="setg tzg" id="tfe"></div>
-          <div class="hd" style="margin:18px 0 10px"><div><h2>Thermal models</h2><div class="hint">What Power Controller has learned about each zone (room). The planner uses this to pre-heat at the right time. Values improve over days to weeks.</div></div></div>
-          <div class="setg tzg" id="thz"></div>
-          <div class="hd" style="margin:18px 0 10px"><div><h2>Hot-water models</h2><div class="hint">Learned per water heater from the tank temperature and the element's power: standby loss and when hot water is used. The planner uses these instead of fixed defaults.</div></div></div>
-          <div class="setg tzg" id="hwm"></div>
-          <div class="hd" style="margin:18px 0 10px"><div><h2>Appliance program registers</h2><div class="hint">Energy and duration per program, learned from the power sensor each time a program finishes. Used to plan around delayed starts and running programs.</div></div></div>
-          <div class="setg tzg" id="apm"></div>
-          <div class="hd" style="margin:18px 0 10px"><div><h2>Notifications</h2><div class="hint">Errors and early warnings to one notify service (set under Configure → Sensors and general settings). Quiet hours: only errors. The same message at most once per hour.</div></div>
-            <button type="button" class="btn" id="ntest">Send test</button></div>
-          <div class="card" id="nlog"></div>
-        </section>
-
-        <section id="v-dv" hidden><div class="hd"><div><h2>Devices</h2><div class="hint">The cards for everyday dashboards. Add one with the card type “Power Controller object”.</div></div></div><div id="cards"></div></section>
-
-        <section id="v-po" hidden><div class="row">
+          </div>
+          <div data-subv="sch" hidden><div id="houseb"></div><div class="setg tzg" id="schb"></div></div>
+          <div data-subv="pri" hidden><div class="row">
           <div class="card"><div class="hd"><div><h2>Priority order</h2><div class="hint" id="prh"></div></div>
             <div class="seg" id="pt"><button type="button" data-t="plan" aria-pressed="true">Planning</button><button type="button" data-t="dist" aria-pressed="false">Distribution</button></div></div>
             <ol class="pl" id="pol"></ol>
@@ -472,15 +464,44 @@ class PowerControllerPanel extends HTMLElement {
             <div class="toast" id="toast" aria-live="polite"></div></div>
           <div class="card"><div class="hd"><h2>Service call</h2><span class="chip c-mut" id="dirty">No changes</span></div><pre id="yaml"></pre>
             <div class="hint" style="margin-top:10px">Drag rows or use the arrows. Priority now on a device always overrides this order.</div></div>
-        </div></section>
+</div></div>
+          <div data-subv="tar" hidden>
+          <div class="hd" style="margin:0 0 10px"><div><h2>Grid tariff</h2><div class="hint">Price lists from your grid operator, each valid from a date: the price for other hours, the energy fee, the capacity steps and the periods (hours, days and months) with their own price. Enter next year's list in advance – it takes over on its date. Saving recalculates the plan at once.</div></div><span id="tfsel"></span></div>
+          <div class="setg tzg" id="tfe"></div>
+          </div>
+          <div data-subv="mod" hidden>
+          <div class="hd" style="margin:0 0 10px"><div><h2>Thermal models</h2><div class="hint">What Power Controller has learned about each zone (room). The planner uses this to pre-heat at the right time. Values improve over days to weeks.</div></div></div>
+          <div class="setg tzg" id="thz"></div>
+          <div class="hd" style="margin:18px 0 10px"><div><h2>Hot-water models</h2><div class="hint">Learned per water heater from the tank temperature and the element's power: standby loss and when hot water is used. The planner uses these instead of fixed defaults.</div></div></div>
+          <div class="setg tzg" id="hwm"></div>
+          <div class="hd" style="margin:18px 0 10px"><div><h2>Appliance program registers</h2><div class="hint">Energy and duration per program, learned from the power sensor each time a program finishes. Used to plan around delayed starts and running programs.</div></div></div>
+          <div class="setg tzg" id="apm"></div>
+          </div>
+          <div data-subv="not" hidden>
+          <div class="hd" style="margin:0 0 10px"><div><h2>Notifications</h2><div class="hint">Errors and early warnings to one notify service (set under Configure → Sensors and general settings). Quiet hours: only errors. The same message at most once per hour.</div></div>
+            <button type="button" class="btn" id="ntest">Send test</button></div>
+          <div class="card" id="nlog"></div>
+          </div>
+        </section>
+
+        <section id="v-dv" hidden><div class="hd"><div><h2>Devices</h2><div class="hint">The cards for everyday dashboards. Add one with the card type “Power Controller object”.</div></div></div><div id="cards"></div></section>
+
+
         <div class="foot">Power Controller ${PCP_VERSION}</div>
       </div><span class="sr" aria-live="polite" id="live"></span>`;
     this._menu = document.createElement("ha-menu-button");
     this._menu.hass = this._hass; this._menu.narrow = this._narrow;
     r.getElementById("menu").appendChild(this._menu);
-    r.querySelectorAll("[role=tab]").forEach((b) => b.addEventListener("click", () => {
+    this._sub = this._sub || "gen";
+    r.querySelectorAll("[data-sub]").forEach((b) => b.addEventListener("click", () => {
+      this._sub = b.dataset.sub;
+      r.querySelectorAll("[data-sub]").forEach((x) => x.setAttribute("aria-selected", x === b ? "true" : "false"));
+      r.querySelectorAll("[data-subv]").forEach((v) => { v.hidden = v.dataset.subv !== this._sub; });
+      this._update();
+    }));
+    r.querySelectorAll("[data-tab]").forEach((b) => b.addEventListener("click", () => {
       this._tab = b.dataset.tab;
-      r.querySelectorAll("[role=tab]").forEach((x) => x.setAttribute("aria-selected", x === b ? "true" : "false"));
+      r.querySelectorAll("[data-tab]").forEach((x) => x.setAttribute("aria-selected", x === b ? "true" : "false"));
       PCP_TABS.forEach(([k]) => { r.getElementById(`v-${k}`).hidden = k !== this._tab; });
       this._update();
     }));
@@ -573,9 +594,11 @@ class PowerControllerPanel extends HTMLElement {
     this._redrawCharts();
     this._applyLive();
     if (this._tab === "dv") this._renderCards(d);
-    if (this._tab === "po") this._renderPrio();
-    if (this._tab === "sc") { this._renderHouse(d); this._renderSchedules(d); }
-    if (this._tab === "se") this._renderSettings(d);
+    if (this._tab === "se") {
+      if (this._sub === "pri") this._renderPrio();
+      else if (this._sub === "sch") { this._renderHouse(d); this._renderSchedules(d); }
+      else this._renderSettings(d);
+    }
   }
 
   _w(id) { return this.shadowRoot.getElementById(id)?.clientWidth || 600; }
@@ -2140,6 +2163,8 @@ class PowerControllerPanel extends HTMLElement {
     .dt small{display:block;color:var(--secondary-text-color);font-size:11.5px}.dt.h{border-top:0;font-size:11px;text-transform:uppercase;color:var(--secondary-text-color);font-weight:600}
     .dt .num{text-align:right;font-variant-numeric:tabular-nums}
     .tabs button{font-size:13px;padding:7px 14px}
+    .subs{margin:0 0 14px;flex-wrap:wrap}
+    .subs button{font-size:13px;padding:6px 12px}
     .fsable{position:relative}.fsb{position:absolute;top:10px;right:10px;z-index:3;width:30px;height:30px;border-radius:8px;border:1px solid var(--divider-color);background:var(--card-background-color);color:var(--secondary-text-color);cursor:pointer;display:grid;place-items:center;opacity:.7}
     .fsb:hover{opacity:1}.fsable>.hd{padding-right:38px}
     .card:fullscreen{background:var(--primary-background-color);padding:24px;overflow:auto;border-radius:0}

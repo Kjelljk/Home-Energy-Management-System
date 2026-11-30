@@ -1,10 +1,15 @@
 # Changelog
 
-## 2.15.0 (in progress)
+## 2.15.0
 
 Second round of the owner's operating experience. Also contains the last two 2.14.5 changes, which
 were not in the merged 2.14.5 release: immediate setpoints after household changes, and EV pauses that
 keep Charge Control on (see 2.14.5 below).
+
+### Panel
+- **Settings has its own menu:** General · Schedules · Priorities · Grid tariff · Learned models (thermal,
+  hot water, appliance registers) · Notifications. *Priorities* and *Schedules* moved there from the top
+  bar, which now has Overview · Price · Plan · Distribution · Devices · Settings.
 
 ### House schedule (replaces the wake / leave / return / bedtime times)
 - **A week grid on the Schedules page** with three states – *Home & awake*, *Away*, *Sleeping* – painted in
