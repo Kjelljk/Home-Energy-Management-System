@@ -294,7 +294,7 @@
       },
       "occupancy": {
         "title": "Home office weekdays",
-        "description": "Weekdays you normally work from home. Rooms set to 'Home office hours' are heated during work hours on these days. Wake/leave/return/bedtimes are adjusted with the time entities on the Power Controller device; single days with the 'Home Office Today/Tomorrow' switches or the set_home_office service.",
+        "description": "Days you normally work from home (any day of the week). On these days 'Away' in the house schedule means working from home, and rooms set to 'Home office hours' are heated. The house schedule itself is edited in the Power Controller panel under Settings → Schedules; single days with the 'Home Office Today/Tomorrow' switches or the set_home_office service.",
         "data": {
           "home_office_weekdays": "Recurring home-office weekdays"
         }

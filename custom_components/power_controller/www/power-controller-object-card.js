@@ -12,7 +12,7 @@
  * Styling: only Home Assistant theme variables – follows the active (custom) theme.
  * No external dependencies.
  */
-const PC_CARD_VERSION = "2.14.5";
+const PC_CARD_VERSION = "2.15.0";
 
 const PC_STATUS = {
   running: { label: "Running", color: "var(--success-color, #43a047)", pulse: true },
@@ -61,12 +61,12 @@ class PowerControllerObjectCard extends HTMLElement {
   static getStubConfig(hass) {
     const ent = Object.keys(hass.states).find((e) => e.startsWith("sensor.") && hass.states[e].attributes?.entry_id
       && hass.states[e].attributes?.entities);
-    return { entity: ent || "", show_plan: true, show_distribution: true, show_targets: true };
+    return { entity: ent || "", show_plan: true, show_distribution: true, show_targets: true, show_correction: false };
   }
 
   setConfig(config) {
     if (!config || !config.entity) throw new Error("Choose the device's plan sensor (sensor.pc_<device>_plan)");
-    this._config = { show_plan: true, show_distribution: true, show_targets: true, ...config };
+    this._config = { show_plan: true, show_distribution: true, show_targets: true, show_correction: false, ...config };
     this._sig = "";
     if (this._hass) this._render();
   }
@@ -209,7 +209,7 @@ class PowerControllerObjectCard extends HTMLElement {
       const p = a.program ? ` · ${a.program_name || a.program}` : "";
       if (a.appliance_state_class === "delayed" && a.start_at) return `Starts ${this._when(a.start_at)}${p}`;
       if (a.appliance_state_class === "running") return `Running${p}${a.finish_at ? ` · done ${pcHHMM(new Date(a.finish_at))}` : ""}`;
-      return `${PC_APPL_STATE[a.appliance_state_class] || "–"}${a.appliance_state ? ` (${a.appliance_state})` : ""}`;
+      return this._applState(a);
     }
     if (t === "simple_appliance") return a.running
       ? `Running${pcNum(a.remaining_min) !== null ? ` · ≈ ${Math.max(1, a.remaining_min)} min left` : ""}`
@@ -302,18 +302,28 @@ class PowerControllerObjectCard extends HTMLElement {
       const h = Math.max(v > 0.01 ? 2 : 1, (v / top) * (H - 3));
       o += `<rect x="${L + i * bw + bw * 0.12}" y="${H - h}" width="${bw * 0.76}" height="${h}" rx="1" class="b${i === 0 ? " now" : ""}" style="opacity:${v > 0.01 ? (forecast ? 0.45 : 0.9) : 0.2}"/>`;
     });
-    this._strip = { plan, sp: hasSp ? sp : null, start, L, bw, W, n: plan.length, forecast };
+    // 2.15.0: expected room temperature (heating) as a dashed line on the same °C axis
+    const pt = hasSp && a.device_type === "climate_heating" ? (a.predicted_temp_24h || []).map(pcNum).slice(0, plan.length) : [];
+    const hasPt = pt.some((v) => v !== null);
+    this._strip = { plan, sp: hasSp ? sp : null, pt: hasPt ? pt : null, start, L, bw, W, n: plan.length, forecast };
     if (hasSp) {
-      const vals = sp.filter((v) => v !== null);
+      const vals = sp.filter((v) => v !== null).concat(hasPt ? pt.filter((v) => v !== null) : []);
       const lo = Math.floor(Math.min(...vals) - 0.5), hi = Math.ceil(Math.max(...vals) + 0.5);
+      const yOf = (v) => H - ((v - lo) / (hi - lo)) * (H - 4) - 2;
       let d = "";
-      sp.forEach((v, i) => { if (v === null) return; const y = H - ((v - lo) / (hi - lo)) * (H - 4) - 2; d += `${d ? "L" : "M"}${L + i * bw},${y}L${L + (i + 1) * bw},${y}`; });
+      sp.forEach((v, i) => { if (v === null) return; const y = yOf(v); d += `${d ? "L" : "M"}${L + i * bw},${y}L${L + (i + 1) * bw},${y}`; });
       o += `<path d="${d}" class="spl"/><text x="${W - 1}" y="9" class="tl" text-anchor="end">${hi}°</text><text x="${W - 1}" y="${H - 2}" class="tl" text-anchor="end">${lo}°</text>`;
+      if (hasPt) {
+        // value at the END of each hour -> drawn at the hour's right edge, starting from now
+        let e = "";
+        pt.forEach((v, i) => { if (v === null) return; e += `${e ? "L" : `M${L},${yOf(v)}L`}${L + (i + 1) * bw},${yOf(v)}`; });
+        o += `<path d="${e}" class="ptl"/>`;
+      }
     }
     o += `<line class="cur" x1="0" x2="0" y1="0" y2="${H}" style="opacity:0"/>`;
     const labels = [0, 6, 12, 18, 24].map((h) => (h === 0 ? "Now" : pcHHMM(new Date(start.getTime() + h * 3600e3))));
     const kind = a.heater_kind ? ` · ${a.heater_kind === "stepless" ? "stepless" : "on/off"}` : "";
-    const legend = `<span><i class="lb"></i>kWh per hour${forecast ? " · forecast (not controlled)" : " · planned"}${kind}</span>${hasSp ? `<span><i class="ll"></i>setpoint °C</span>` : ""}`;
+    const legend = `<span><i class="lb"></i>kWh per hour${forecast ? " · forecast (not controlled)" : " · planned"}${kind}</span>${hasSp ? `<span><i class="ll"></i>setpoint °C</span>` : ""}${hasPt ? `<span><i class="lp"></i>expected room °C</span>` : ""}`;
     return `<div class="strip"><div class="sh">${legend}</div><b class="tipv" role="status" aria-live="polite" hidden></b>
       <svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Planned kWh per hour, next 24 hours" data-act="strip">${o}</svg>
       <div class="sl" style="padding-left:${(L / W) * 100}%;padding-right:${(R / W) * 100}%">${labels.map((l) => `<span>${l}</span>`).join("")}</div>
@@ -389,6 +399,16 @@ class PowerControllerObjectCard extends HTMLElement {
 
   _detailsOpen() { try { return localStorage.getItem(`pc-card-details:${this._config.entity}`) === "1"; } catch (_) { return false; } }
 
+  /* Friendly state only (2.15.0): the class text, plus the device's own state when it says more
+     (e.g. "Off / ready · Pause"). Raw Home Connect keys are never shown. */
+  _applState(a) {
+    const base = PC_APPL_STATE[a.appliance_state_class] || "–";
+    const own = a.appliance_state;
+    if (!own || /\.|EnumType/.test(own)) return base;
+    const same = base.toLowerCase().includes(own.toLowerCase()) || ["ready", "inactive", "run", "finished"].includes(own.toLowerCase());
+    return same ? base : `${base} · ${own}`;
+  }
+
   _when(iso) {
     const d = new Date(iso), now = new Date();
     const day = d.toDateString() === now.toDateString() ? "" : `${d.toLocaleDateString(undefined, { weekday: "short" })} `;
@@ -399,7 +419,7 @@ class PowerControllerObjectCard extends HTMLElement {
     const rows = [];
     const cls = a.appliance_state_class;
     const pname = a.program_name || a.program;
-    rows.push(["State", `${PC_APPL_STATE[cls] || "–"}${a.appliance_state ? ` (${a.appliance_state})` : ""}`]);
+    rows.push(["State", this._applState(a)]);
     if (a.program) rows.push(["Program", pname !== a.program ? `${pname} (${a.program})` : pname]);
     if (cls === "delayed" && a.start_at) rows.push(["Starts", this._when(a.start_at)]);
     if (a.finish_at && cls !== "idle") rows.push(["Finished", this._when(a.finish_at)]);
@@ -445,7 +465,8 @@ class PowerControllerObjectCard extends HTMLElement {
     const cur = svg.querySelector(".cur");
     if (i < 0 || i >= s.n) { if (out) out.hidden = true; if (cur) cur.style.opacity = 0; return; }
     const t = new Date(s.start.getTime() + i * 3600e3);
-    const spv = s.sp && s.sp[i] !== null && s.sp[i] !== undefined ? ` · ${Number(s.sp[i]).toFixed(1)} °C` : "";
+    const spv = (s.sp && s.sp[i] !== null && s.sp[i] !== undefined ? ` · set ${Number(s.sp[i]).toFixed(1)} °C` : "")
+      + (s.pt && s.pt[i] !== null && s.pt[i] !== undefined ? ` · room ≈ ${Number(s.pt[i]).toFixed(1)} °C` : "");
     if (out) {
       // floating tooltip over the chart (does not change the card's height); kept inside the card
       out.textContent = `${pcHHMM(t)} · ${s.plan[i].toFixed(2)} kWh${spv}`;
@@ -478,12 +499,19 @@ class PowerControllerObjectCard extends HTMLElement {
     const e = this._ents();
     const t = a.device_type;
     let f = "";
+    // 2.15.0: the household's ± correction (card option show_correction); comfort / eco stay as set
+    if (this._config.show_correction && t === "climate_heating" && e.temp_offset) {
+      const v = pcNum(this._val("offset", a.temp_offset)) ?? 0;
+      f += `<div class="stp corr"><button type="button" data-act="step" data-key="offset" data-d="-1" aria-label="Colder">−</button>
+        <output>${v > 0 ? "+" : v < 0 ? "−" : "±"}${Math.abs(v).toFixed(1)} °C<small>${v ? "Correction · until bedtime" : "Warmer / colder"}</small></output>
+        <button type="button" data-act="step" data-key="offset" data-d="1" aria-label="Warmer">+</button></div>`;
+    }
     if (this._config.show_targets) {
       if (t === "climate_heating") {
         const parts = [];
         if (e.comfort_temp) parts.push(this._stepper("comfort", this._val("comfort", a.comfort_temp), "°C", "Comfort", 1));
         if (e.eco_temp) parts.push(this._stepper("eco", this._val("eco", a.eco_temp), "°C", "Eco", 1));
-        if (parts.length) f = `<div class="${parts.length > 1 ? "row2" : ""}">${parts.join("")}</div>`;
+        if (parts.length) f += `<div class="${parts.length > 1 ? "row2" : ""}">${parts.join("")}</div>`;
         if (e.room_state) f += this._roomStateHtml(a);
       } else if (t === "climate_hotwater" && e.nominal_temp) {
         f = this._stepper("nominal", this._val("nominal", a.nominal_temp), "°C", "Nominal temperature", 0);
@@ -625,6 +653,7 @@ class PowerControllerObjectCard extends HTMLElement {
   _onStep(key, d, a, ctrl) {
     const e = this._ents();
     if (key === "car_limit") { const l = this._numLimits(e.car_current_limit, 6, 32, 1); this._step(key, a.car_current_limit_a, d, l.min, l.max, Math.max(1, l.step), (v) => this._setNumber(e.car_current_limit, v)); return; }
+    if (key === "offset") { this._step(key, a.temp_offset, d, -2.5, 2.5, 0.5, (v) => this._setNumber(e.temp_offset, v)); return; }
     if (key === "comfort") { const l = this._numLimits(e.comfort_temp, 10, 28, 0.5); this._step(key, a.comfort_temp, d, l.min, l.max, l.step, (v) => this._setNumber(e.comfort_temp, v)); }
     else if (key === "eco") { const l = this._numLimits(e.eco_temp, 5, 25, 0.5); this._step(key, a.eco_temp, d, l.min, l.max, l.step, (v) => this._setNumber(e.eco_temp, v)); }
     else if (key === "nominal") { const l = this._numLimits(e.nominal_temp, 40, 80, 1); this._step(key, a.nominal_temp, d, l.min, l.max, l.step, (v) => this._setNumber(e.nominal_temp, v)); }
@@ -700,11 +729,13 @@ class PowerControllerObjectCard extends HTMLElement {
       .sh span{display:inline-flex;align-items:center;gap:4px;margin-right:8px}.sh b{color:var(--ink);font-weight:600}
       .lb{display:inline-block;width:9px;height:9px;border-radius:2px;background:var(--c)}
       .ll{display:inline-block;width:12px;border-top:2px solid var(--ink)}
+      .lp{display:inline-block;width:12px;border-top:2px dashed var(--info-color, #039be5)}
       svg.chart{display:block;width:100%;height:auto;touch-action:pan-y;cursor:crosshair}
       svg.chart .b{fill:var(--c)}svg.chart .b.now{stroke:var(--ink);stroke-width:1}
       svg.chart .ax{stroke:color-mix(in srgb, var(--primary-text-color) 35%, transparent)}svg.chart .gl{stroke:color-mix(in srgb, var(--primary-text-color) 25%, transparent);stroke-dasharray:2 3}
       svg.chart .tl{fill:var(--mut);font-size:8.5px}
       svg.chart .spl{fill:none;stroke:var(--ink);stroke-width:1.4;vector-effect:non-scaling-stroke}
+      svg.chart .ptl{fill:none;stroke:var(--info-color, #039be5);stroke-width:1.4;stroke-dasharray:3 2;vector-effect:non-scaling-stroke}
       svg.chart .cur{stroke:var(--ink);stroke-width:1;vector-effect:non-scaling-stroke}
       details.gov{margin-top:10px;background:var(--soft);border-radius:calc(var(--r) * .7);padding:8px 10px;font-size:12.5px}
       details.gov summary{cursor:pointer;font-weight:600;color:var(--ink)}
@@ -775,6 +806,7 @@ class PowerControllerObjectCardEditor extends HTMLElement {
         entity: "Device plan sensor (sensor.pc_<device>_plan)", control_entity: "Control entity (optional, auto-detected)",
         name: "Name (optional)", icon: "Icon (optional)", show_plan: "Show 24-hour plan strip",
         show_distribution: "Show distribution status", show_targets: "Show target controls when committed",
+        show_correction: "Show warmer / colder (± 2.5 °C correction, reset at bedtime)",
       }[s.name] || s.name);
       this._form.addEventListener("value-changed", (ev) => {
         this._config = ev.detail.value;
@@ -790,8 +822,9 @@ class PowerControllerObjectCardEditor extends HTMLElement {
       { name: "show_plan", selector: { boolean: {} } },
       { name: "show_distribution", selector: { boolean: {} } },
       { name: "show_targets", selector: { boolean: {} } },
+      { name: "show_correction", selector: { boolean: {} } },
     ];
-    this._form.data = { show_plan: true, show_distribution: true, show_targets: true, ...this._config };
+    this._form.data = { show_plan: true, show_distribution: true, show_targets: true, show_correction: false, ...this._config };
   }
 }
 

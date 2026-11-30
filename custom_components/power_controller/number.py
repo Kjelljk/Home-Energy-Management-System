@@ -14,6 +14,7 @@ from homeassistant.util import slugify
 from .const import (
     CONF_DEVICE_TYPE,
     DOMAIN,
+    TEMP_OFFSET_MAX,
     DeviceType,
     ENTRY_TYPE_DEVICE,
     ENTRY_TYPE_HUB,
@@ -227,6 +228,8 @@ async def async_setup_entry(
             entities.append(DeviceEvMinSocNumber(coordinator, entry))
         elif dtype == DeviceType.SWITCH:
             entities.append(DeviceSwitchRuntimeNumber(coordinator, entry))
+        elif dtype == DeviceType.CLIMATE_HEATING:
+            entities.append(DeviceTempOffsetNumber(coordinator, entry))
         async_add_entities(entities)
 
 
@@ -340,6 +343,28 @@ class DeviceSwitchRuntimeNumber(_DeviceBaseNumber):
     async def async_set_native_value(self, value: float) -> None:
         self.coordinator.runtime_hours[self._eid] = float(value)
         await self.coordinator.async_settings_changed(reprice=False)
+
+
+class DeviceTempOffsetNumber(_DeviceBaseNumber):
+    """The household's ± correction (2.15.0): added to comfort and eco, which stay as configured.
+    Reset to 0 when the room goes to sleep (the house, or a bedroom itself)."""
+
+    _attr_native_unit_of_measurement = "°C"
+    _attr_native_min_value = -TEMP_OFFSET_MAX
+    _attr_native_max_value = TEMP_OFFSET_MAX
+    _attr_native_step = 0.5
+    _attr_icon = "mdi:thermometer-plus"
+    _attr_mode = NumberMode.SLIDER
+
+    def __init__(self, coordinator: PowerControllerCoordinator, entry: ConfigEntry) -> None:
+        super().__init__(coordinator, entry, "temp_offset")
+
+    @property
+    def native_value(self) -> float:
+        return float(self.coordinator.temp_offset.get(self._eid, 0.0))
+
+    async def async_set_native_value(self, value: float) -> None:
+        await self.coordinator.async_set_temp_offset(self._eid, value)
 
 
 class GridTariffPriceNumber(CoordinatorEntity[PowerControllerCoordinator], NumberEntity):

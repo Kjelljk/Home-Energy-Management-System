@@ -316,14 +316,21 @@ class EnergyPriceEngine:
         return round(max(base, today_peak, third_other), 3)
 
     def hourly_cap_series_72h(self, start_time: datetime, horizon: int = PLANNING_HORIZON_HOURS) -> list[float]:
-        """Per-hour kWh allowance for the planner (today uses today's peak, other days the step)."""
+        """Per-hour kWh allowance for the planner (today uses today's peak, other days the step).
+
+        2.15.0: the step in use (incl. an accepted higher step) only lasts until the month ends –
+        hours in the next month use the *selected* step, as the counters reset at midnight."""
         caps: list[float] = []
         today = start_time.date()
         base = max(0.2, self.active_tariff_kw - TARIFF_BUFFER_KWH)
+        next_month = max(0.2, self.selected_tariff_kw - TARIFF_BUFFER_KWH)
         today_cap = self.hourly_energy_allowance_kwh(today)
         for idx in range(horizon):
             d = (start_time + timedelta(hours=idx)).date()
-            caps.append(today_cap if d == today else base)
+            if (d.year, d.month) != (today.year, today.month):
+                caps.append(next_month)
+            else:
+                caps.append(today_cap if d == today else base)
         return caps
 
     # ------------------------------------------------------------------

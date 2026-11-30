@@ -141,5 +141,13 @@ def test_stepless_heater_gets_partial_power_on_off_needs_full():
     cur = {"L1": 2.0, "L2": 2.0, "L3": 2.0}
     a = d.distribute([_heater("stepless", 0.8, live=0.8)], 1.2, lim, cur)
     assert a["hp"].status == DistStatus.PRIORITIZED and a["hp"].allowed_kw == pytest.approx(0.8)
+    # 2.15.0: an on/off heater runs at full power while its thermostat has it on, but uses only its
+    # planned energy over the hour -> granted when the PLANNED rate fits the hour's budget
     b = d.distribute([_heater("on_off", 0.8, live=0.0)], 1.2, lim, cur)
-    assert b["hp"].status == DistStatus.HOLD                            # needs its full 2 kW
+    assert b["hp"].allowed_kw == pytest.approx(2.0) and b["hp"].status != DistStatus.HOLD
+    c = d.distribute([_heater("on_off", 1.5, live=0.0)], 1.2, lim, cur)
+    assert c["hp"].status == DistStatus.HOLD                            # planned 1.5 > budget 1.2
+    # the budget is charged with the planned rate: a second device still gets the rest
+    two = d.distribute([_heater("on_off", 0.8, live=2.0), {**_heater("stepless", 0.6, live=0.6), "entry_id": "hp2"}],
+                       1.5, lim, cur)
+    assert two["hp2"].allowed_kw == pytest.approx(0.6)                 # 1.5 − 0.8 planned (not − 2.0)

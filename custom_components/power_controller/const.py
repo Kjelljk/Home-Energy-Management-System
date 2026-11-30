@@ -12,7 +12,7 @@ except ImportError:
 
 DOMAIN = "power_controller"
 
-VERSION = "2.14.5"  # keep in sync with manifest.json (used for frontend cache busting)
+VERSION = "2.15.0"  # keep in sync with manifest.json (used for frontend cache busting)
 
 
 PLATFORMS: list[str] = [
@@ -22,7 +22,6 @@ PLATFORMS: list[str] = [
     "number",
     "select",
     "datetime",
-    "time",
 ]
 
 # Entry types inside ConfigEntry.data["entry_type"]
@@ -269,11 +268,12 @@ APPLIANCE_ROLE_CONF = {   # role -> config key (explicit choice overrides auto-d
     "progress": "appl_progress",
 }
 
+TEMP_OFFSET_MAX = 2.5      # ± correction of a heating device's temperatures (2.15.0)
+
 OCCUPANCY_LABELS: dict[str, str] = {
     "home_awake": "Home and awake",
     "sleep": "Sleeping",
-    "away_work": "Away (work)",
-    "home_office": "Home office",
+    "away_work": "Away",
 }
 
 SHADOW_MODEL_LABELS: dict[str, str] = {

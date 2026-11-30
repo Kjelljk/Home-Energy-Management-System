@@ -1,8 +1,83 @@
 # Changelog
 
+## 2.15.0
+
+Second round of the owner's operating experience. Also contains the last two 2.14.5 changes, which
+were not in the merged 2.14.5 release: immediate setpoints after household changes, and EV pauses that
+keep Charge Control on (see 2.14.5 below).
+
+### Panel
+- **Settings has its own menu:** General · Schedules · Priorities · Grid tariff · Learned models (thermal,
+  hot water, appliance registers) · Notifications. *Priorities* and *Schedules* moved there from the top
+  bar, which now has Overview · Price · Plan · Distribution · Devices · Settings.
+
+### House schedule (replaces the wake / leave / return / bedtime times)
+- **A week grid on the Schedules page** with three states – *Home & awake*, *Away*, *Sleeping* – painted in
+  30-minute cells, with *Copy Mon to Tue–Fri* and *Copy Sat to Sun*. Devices without their own schedule
+  (or Home Assistant schedule) follow it. The old times are converted into it automatically on the first
+  start; the six *time* entities (Workday Wake Time … Day Off Bedtime) are removed.
+- **Home-office days for every day of the week** (Mon–Sun): on those days *Away* means working from
+  home. One-off days (today / tomorrow) as before on the Plan page.
+- **Public holidays follow Sunday's pattern** (also other days off on a weekday, from the workday
+  calendar). The next public holidays are listed under the house schedule.
+- **The occupancy select has three live states:** *Home and awake*, *Sleeping*, *Away*. *Home office* is
+  no longer a live state (right now it is the same as Home and awake); a stored *Home office* becomes
+  *Home and awake*. This makes it easier to drive the select from presence detection.
+- **A bedroom with its own schedule wakes up with its schedule**, not at the house's wake-up time: the
+  house's sleeping hours count for it only outside its comfort blocks. Its *Sleeping / Awake* selector
+  still decides the next hours.
+- **Zones with mixed schedules:** the Schedules page warns when devices in one thermal zone follow
+  different schedules (they share one room temperature, so the warmest request decides).
+
+### Grid tariff
+- **The accepted capacity step ends with the month.** The plan used this month's step in use (incl. an
+  accepted higher step) also for the hours of the next month. Hours in the next month now use the
+  selected step, as the counters reset at midnight.
+
+### EV / OCPP
+- **Transaction id remembered during the session.** Older versions of the OCPP integration lose the
+  transaction id (the sensor shows 0) after an HA restart or a reconnect while the charger keeps
+  charging; Power Controller then could not change the current ("waiting for the transaction id").
+  The last valid id of the plug-in session is now remembered (also across restarts) and used while
+  Charge Control is on and the connector is Charging / Suspended. If the charger rejects it, it is
+  forgotten; it is also forgotten when the session ends (Available / Finishing / unplugged). Changes of the
+  id are written to the log. Tip: newer OCPP integration versions restore the id from the meter values.
+
+### Heating
+- **Warmer / colder correction (± 2.5 °C).** A new number per heating device,
+  `number.pc_<device>_temp_offset` (0.5 °C steps), is added to both comfort and eco – the comfort and eco
+  settings themselves stay as configured. A change replans and is sent at once. The correction is reset
+  to 0 when the room goes to sleep: the house for living rooms, the bedroom itself for bedrooms. The
+  object card shows − / + for it when the card option *Show warmer / colder* (`show_correction: true`) is
+  on – off by default, so it can be offered on some dashboards only. Comfort / eco stay on the card.
+- **On/off heaters: energy vs power.** An on/off heater runs at full power while its own thermostat has
+  it on, but over the hour it only uses its planned energy. The hour's energy budget (distribution and
+  the end-of-hour projection) now counts the planned energy, while the phase limits still count the full
+  power. Before, a heater that was on counted as full power for the rest of the hour, which held other
+  devices back and could trigger *Power is limited* although the hour was fine.
+- **Learned warm-up margin per zone (cold mornings).** At the start of each comfort period Power
+  Controller checks how far below the comfort temperature the room was. Too cold: the warm-up starts
+  15 min earlier per 0.5 °C (up to 30 min per morning, at most 2 h); warm in time: 5 min later again.
+  It applies to all room types and is shown under Settings → Thermal models (*Warm-up margin*). Not
+  learned with open windows, in Away mode, while power is limited, or when the plan already knew it
+  could not make it.
+- **Expected room temperature on the card.** The plan chart of a heating device shows the expected room
+  temperature (dashed line) next to the setpoint; the tooltip shows both.
+- **Comfort / eco changes replan at once.** A change of a comfort, eco, out-of-town or hot-water
+  temperature entity starts a new plan about 15 s after the last change and sends the new setpoint at
+  once – before, it waited for the next hourly plan.
+
+### Appliances
+- **No raw Home Connect keys on the card** (e.g. `BSH.Common.EnumType.OperationState.DelayedStart`):
+  only friendly texts ("Delayed start", "Finished"). The raw value stays available in the attributes.
+
 ## 2.14.5
 
 ### Heating
+- **New setpoints at once after a household change.** When the house is set to *Sleeping* (or another
+  occupancy state), a bedroom is set to *Sleeping / Awake*, or the mode changes, every device gets its
+  new setpoint right after the new plan – command patience (e.g. 30 min for a heat pump) is skipped for
+  that first command. Example: the heat pump goes from 26 to 21 °C at once instead of at 14:10.
 - **A sleeping bedroom is not heated above eco.** While the bedroom sleeps, the planner neither
   pre-heats it because power is cheap (e.g. 21 °C from 04:15 in a bedroom whose own schedule only asks
   for comfort 15–18) nor warms it up for a comfort period that starts later: comfort from 07:00 in a
@@ -21,6 +96,13 @@
     eco/away preset, window detection, or another automation.
   - Setpoints are kept within the device's own `min_temp`/`max_temp` and rounded to its
     `target_temp_step`, so a device with 1 °C steps is not counted as "not following".
+
+### EV / OCPP
+- **Charge Control stays on during pauses.** A pause between planned charging slots is now a 0 A
+  TxProfile on the running session; the session (and the charger's energy counter since plug-in)
+  continues. Charge Control is switched off only when no more charging is planned for this plug-in
+  (or there is no transaction id to send 0 A to). The card shows *pause hh:mm (0 A, Charge Control stays
+  on, next hh:mm)*.
 
 ## 2.14.4
 

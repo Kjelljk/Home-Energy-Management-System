@@ -388,8 +388,7 @@ class HubOccupancySensor(CoordinatorEntity[PowerControllerCoordinator], SensorEn
             "home_office_weekdays": occ.home_office_weekdays,
             "home_office_upcoming": occ.upcoming_home_office(dt_util.now().date(), self.coordinator.is_workday),
             "home_office_overrides": occ.home_office_dates,
-            "workday_times": occ.workday.__dict__,
-            "day_off_times": occ.free_day.__dict__,
+            "house_week": dict(occ.house_week),
         }
 
 

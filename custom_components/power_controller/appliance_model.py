@@ -155,6 +155,15 @@ def pretty_program(code: str | None) -> str | None:
     return s[:1].upper() + s[1:] if s else str(code)
 
 
+def pretty_state(raw: str | None) -> str | None:
+    """Readable operation state: 'BSH.Common.EnumType.OperationState.DelayedStart' -> 'Delayed start'
+    (2.15.0: raw Home Connect keys are never shown on the card)."""
+    p = pretty_program(raw)
+    if not p or p.lower() in ("unknown", "unavailable", "none"):
+        return None
+    return p[:1].upper() + p[1:].lower()
+
+
 KEY_SEP = " @ "     # program key with temperature: "LaundryCare.Washer.Program.Cotton @ 40 °C"
 
 

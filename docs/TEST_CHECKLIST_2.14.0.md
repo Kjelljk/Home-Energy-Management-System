@@ -70,3 +70,8 @@ stored values are only additions.
 - [ ] A living room may still show a short pre-heat in cheap hours.
 - [ ] *Device does not follow its setpoint*: the message now names the climate entity, and says either
       *rejected the setpoint: <reason>* or that something else changes it back.
+- [ ] Set the house to *Sleeping*: the heat pump and heaters get their new setpoints within a minute
+      (card: *last command* changes), not after the command patience.
+- [ ] EV with two charging blocks in the plan: between them the card says *pause … (0 A, Charge Control
+      stays on …)*, Charge Control stays on and the session energy keeps counting; after the last block
+      Charge Control turns off.

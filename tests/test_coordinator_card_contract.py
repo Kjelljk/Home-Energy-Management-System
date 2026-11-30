@@ -988,7 +988,8 @@ def test_v2144_only_tx_profiles_are_sent(coordinator):
     for k in range(3):                                                         # later changes
         c.allocations["EV"] = DeviceAllocation("EV", 2.0 + k, 9.0 + 4 * k, DistStatus.PRIORITIZED)
         run(NOW + timedelta(minutes=10 * (k + 1)))
-    c.allocations["EV"] = DeviceAllocation("EV", 0.0, 0.0, DistStatus.PRIORITIZED)   # stop
+    c.allocations["EV"] = DeviceAllocation("EV", 0.0, 0.0, DistStatus.PRIORITIZED)   # stop: charging done
+    c.plans_15m["EV"] = []
     run(NOW + timedelta(hours=1))
     rates = [x[2] for x in calls if x[1] == "set_charge_rate"]
     assert rates and all("limit_amps" not in r and "limit_watts" not in r for r in rates)
@@ -1054,9 +1055,17 @@ def test_v2145_bedroom_spec_carries_its_sleeping_hours(coordinator):
     assert c._device_spec("HP", {})["sleep_72h"] is None
 
 
-def test_v2145_own_schedule_comfort_does_not_count_while_the_bedroom_sleeps(coordinator):
+def test_v2150_bedroom_own_schedule_decides_the_wake_up(coordinator):
+    """2.15.0 (owner): a bedroom with its own schedule wakes up when its comfort block starts, not
+    at the house's wake-up time; its own Sleeping selector still holds the heating back."""
+    import asyncio
     from custom_components.power_controller.schedules import Schedule
     c = coordinator
+    c.schedule_save = lambda: None
+
+    async def _changed(**_k):
+        return None
+    c.async_settings_changed = _changed
     c.device_entries["HP"].data["room_type"] = "bedroom"
     c.occ_hour_states = [{"sleep"}] * 3 + [{"home_awake"}] * 69
     c.occupancy_selected = None
@@ -1065,4 +1074,208 @@ def test_v2145_own_schedule_comfort_does_not_count_while_the_bedroom_sleeps(coor
     c.schedules.assign("HP", s.id)
     spec = c._device_spec("HP", {})
     eco, tg = spec["eco_temp"], spec["target_temps_72h"]
-    assert tg[:3] == [eco] * 3 and tg[3] > eco          # comfort only once the bedroom is awake
+    assert all(t > eco for t in tg[:4]) and not any(spec["sleep_72h"][:4])     # the schedule decides
+    c.occ_hour_states = [{"home_awake"}] * 72
+    c.occupancy_selected = "home_awake"
+    asyncio.run(c.async_set_bedroom_state("HP", "sleeping"))                   # someone still sleeps there
+    spec = c._device_spec("HP", {})
+    assert spec["target_temps_72h"][:3] == [eco, eco, spec["target_temps_72h"][2]] and spec["target_temps_72h"][2] > eco
+
+
+def test_v2145_ev_pause_keeps_charge_control_on_until_done(coordinator):
+    """Owner: a pause between charging slots is 0 A on the session – Charge Control stays on (the
+    session energy keeps counting). Charge Control goes off only when no more charging is planned."""
+    import asyncio
+    import json
+    from custom_components.power_controller.const import DeviceAllocation, DistStatus
+
+    calls = []
+
+    class Services:
+        def has_service(self, d, s):
+            return True
+
+        async def async_call(self, d, s, data, blocking=False, return_response=False):
+            calls.append((d, s, data))
+
+    class _St:
+        def __init__(self, s): self.state, self.attributes = s, {}
+    c = coordinator
+    st = {"switch.charge": _St("on"), "sensor.tx": _St("812"), "sensor.status": _St("Charging")}
+    old_get = c.hass.states.get
+    c.hass.states = type("S", (), {"get": staticmethod(lambda e: st.get(e) or old_get(e))})()
+    c.hass.services = Services()
+    c.hass.async_create_task = lambda co: co.close()
+    c.schedule_save = lambda: None
+    c.device_entries["EV"].data.update(ev_charge_switch="switch.charge", ev_transaction_sensor="sensor.tx",
+                                       ev_status_sensor="sensor.status", ev_min_current_a=6, nominal_current_a=32)
+    c.plan_start, c.plan_spp = NOW, 4
+    c.plans_15m["EV"] = [0.0] * 8 + [7.0] * 8 + [0.0] * 272               # charging again in 2 h
+    c.allocations["EV"] = DeviceAllocation("EV", 0.0, 0.0, DistStatus.HOLD)
+    c._last_ev_target_a["EV"] = 16
+    c._last_switch_ts.pop("EV", None)
+    d = c.device_cfg("EV")
+    run = lambda t: asyncio.run(c._actuate_ev_charger(t, "EV", d, {"L1": 32.0, "L2": 32.0, "L3": 32.0}, 10.0))  # noqa: E731
+    run(NOW)
+    assert len(calls) == 1 and calls[0][1] == "set_charge_rate"
+    assert json.loads(calls[0][2]["custom_profile"])["chargingSchedule"]["chargingSchedulePeriod"][0]["limit"] == 0
+    assert "pause" in c._ev_last_action["EV"]
+    st["sensor.status"] = _St("SuspendedEVSE")
+    calls.clear()
+    run(NOW + timedelta(minutes=30))                                       # still paused: nothing more
+    assert calls == []
+    # the plan is done (no more charging): 0 A already, Charge Control off
+    c.plans_15m["EV"] = [0.0] * 288
+    run(NOW + timedelta(minutes=45))
+    assert calls == [("switch", "turn_off", {"entity_id": "switch.charge"})]
+
+
+def test_v2145_occupancy_change_skips_command_patience(coordinator):
+    """Owner: house set to sleep -> the heat pump goes 26 -> 21 at once, not after the 30 min wait."""
+    import asyncio
+    c = coordinator
+    c.schedule_save = lambda: None
+    c.device_entries["HP"].data["enable_pi_governor"] = True
+    c._started_at = NOW - timedelta(hours=2)
+    c._last_switch_ts["HP"] = NOW - timedelta(minutes=5)
+    assert c.command_interval_s("HP", NOW) == 1800.0
+
+    async def _noop(*_a, **_k):
+        return None
+    c.async_run_price_update = _noop
+    c.async_run_planner = _noop
+    c.async_request_refresh = _noop
+    asyncio.run(c.async_set_occupancy("sleep"))
+    assert c.command_interval_s("HP", NOW) == 0.0                         # first command after the change
+    c._last_switch_ts["HP"] = c._user_change_ts + timedelta(seconds=10)  # that command went out
+    assert c.command_interval_s("HP", NOW) == 1800.0
+
+
+def test_v2150_transaction_id_remembered_while_the_session_runs(coordinator):
+    """Owner's screenshot: charging at 13 A, Charge Control on, transaction id 0 -> 'waiting for the
+    transaction id'. The last valid id of this plug-in is used while the session runs."""
+    import asyncio
+    import json
+    from custom_components.power_controller.const import DeviceAllocation, DistStatus
+
+    calls = []
+    reject = {"on": False}
+
+    class Services:
+        def has_service(self, d, s):
+            return True
+
+        async def async_call(self, d, s, data, blocking=False, return_response=False):
+            calls.append((d, s, data))
+            if reject["on"] and s == "set_charge_rate":
+                raise RuntimeError("Rejected: unknown transaction")
+
+    class _St:
+        def __init__(self, s): self.state, self.attributes = s, {}
+    c = coordinator
+    st = {"switch.charge": _St("on"), "sensor.tx": _St("812"), "sensor.status": _St("Charging")}
+    old_get = c.hass.states.get
+    c.hass.states = type("S", (), {"get": staticmethod(lambda e: st.get(e) or old_get(e))})()
+    c.hass.services = Services()
+    c.hass.async_create_task = lambda co: co.close()
+    c.schedule_save = lambda: None
+    c.device_entries["EV"].data.update(ev_charge_switch="switch.charge", ev_transaction_sensor="sensor.tx",
+                                       ev_status_sensor="sensor.status", ev_min_current_a=6, nominal_current_a=32)
+    d = c.device_cfg("EV")
+    assert c.ev_transaction_id(d, "EV") == 812                      # seen once -> remembered
+    st["sensor.tx"] = _St("0")                                       # the OCPP integration lost it
+    assert c.ev_transaction_id(d) is None and c.ev_transaction_id(d, "EV") == 812
+    assert c._collect_store_data()["runtime"]["ev_tx_cache"]["EV"] == 812   # survives an HA restart
+    c.allocations["EV"] = DeviceAllocation("EV", 3.0, 13.0, DistStatus.PRIORITIZED)
+    c.phase_currents = {"L1": 3.0, "L2": 3.0, "L3": 3.0}
+    c._last_ev_cmd_kind.pop("EV", None)                              # as after a restart
+    asyncio.run(c._actuate_ev_charger(NOW, "EV", d, {"L1": 32.0, "L2": 32.0, "L3": 32.0}, 10.0))
+    assert json.loads(calls[-1][2]["custom_profile"])["transactionId"] == 812
+    assert "remembered" in c._ev_last_action["EV"]
+    # the charger does not know it any more -> forgotten, no false 'not accepted' alarm
+    reject["on"] = True
+    asyncio.run(c._send_ev_limit("EV", d, 10, NOW))
+    assert "EV" not in c.ev_tx_cache and "EV" not in c._ocpp_rejected
+    # a new session: new id; the session ends (Available) -> forgotten
+    reject["on"] = False
+    st["sensor.tx"] = _St("900")
+    assert c.ev_transaction_id(d, "EV") == 900
+    st["sensor.tx"], st["sensor.status"] = _St("0"), _St("Available")
+    assert c.ev_transaction_id(d, "EV") is None and "EV" not in c.ev_tx_cache
+
+
+def test_v2150_temperature_setting_change_replans_soon(coordinator):
+    from datetime import timedelta
+    c = coordinator
+    vals = {"input_number.comfort": "21.0"}
+
+    class _St:
+        def __init__(self, s): self.state, self.attributes, self.last_updated = s, {}, NOW
+    old_get = c.hass.states.get
+    c.hass.states = type("S", (), {"get": staticmethod(lambda e: _St(vals[e]) if e in vals else old_get(e))})()
+    c.device_entries["HP"].data["comfort_temp_entity"] = "input_number.comfort"
+    started = []
+    c.hass.async_create_task = lambda co: (started.append(co), co.close())
+    c._watch_temperature_settings(NOW)                               # baseline
+    vals["input_number.comfort"] = "22.0"
+    c._watch_temperature_settings(NOW + timedelta(seconds=10))       # changed: wait until it settles
+    c._watch_temperature_settings(NOW + timedelta(seconds=20))
+    assert started == []
+    c._watch_temperature_settings(NOW + timedelta(seconds=30))       # stable for 15 s -> replan
+    assert len(started) == 1
+    c._watch_temperature_settings(NOW + timedelta(seconds=40))
+    assert len(started) == 1
+
+
+def test_v2150_cold_comfort_start_moves_the_warmup_earlier(coordinator):
+    from datetime import timedelta
+    c = coordinator
+    c.schedule_save = lambda: None
+    vals = {"input_number.comfort": "22.0", "sensor.room": "20.6"}
+
+    class _St:
+        def __init__(self, s): self.state, self.attributes, self.last_updated, self.last_reported = s, {}, NOW, NOW
+    old_get = c.hass.states.get
+    c.hass.states = type("S", (), {"get": staticmethod(lambda e: _St(vals[e]) if e in vals else old_get(e))})()
+    c.device_entries["HP"].data.update(comfort_temp_entity="input_number.comfort", room_temp_sensor="sensor.room")
+    c.committed["HP"] = True
+    c.warning_active = False
+    start = NOW.replace(minute=0, second=0, microsecond=0)
+    c._comfort_series["HP"] = (start, [False] * 6 + [True] * 66)           # comfort from start + 6 h
+    zid = c.device_cfg("HP").get("zone_id") or "default_zone"
+    c._learn_warmup(start + timedelta(hours=6, minutes=2))
+    assert c.warmup_margin.get(zid) == 30                                   # 1.4 °C short: 2 steps
+    c._learn_warmup(start + timedelta(hours=6, minutes=5))                  # same start: once only
+    assert c.warmup_margin[zid] == 30
+    spec = c._device_spec("HP", {})
+    assert spec["comfort_lead_min"] >= 30
+
+
+def test_v2150_temperature_correction_and_reset_at_sleep(coordinator):
+    """± correction: added to comfort and eco (which stay as set), max ±2.5 °C, reset when the house
+    goes to sleep (living room) or the bedroom itself goes to sleep."""
+    import asyncio
+    c = coordinator
+    c.schedule_save = lambda: None
+
+    async def _changed(**_k):
+        return None
+    c.async_settings_changed = _changed
+    started = []
+    c.hass.async_create_task = lambda co: (started.append(co), co.close())
+    c.occ_hour_states = [{"home_awake"}] * 72
+    c.occupancy_selected = "home_awake"
+    base = c._device_spec("HP", {})["target_temps_72h"][0]
+    asyncio.run(c.async_set_temp_offset("HP", 1.2))                     # rounded to 0.5 steps
+    assert c.temp_offset["HP"] == 1.0
+    assert c._device_spec("HP", {})["target_temps_72h"][0] == base + 1.0
+    asyncio.run(c.async_set_temp_offset("HP", 9))
+    assert c.temp_offset["HP"] == 2.5
+    a = c.device_attributes("HP")
+    assert a["temp_offset"] == 2.5 and a["entities"]["temp_offset"]
+    assert c._collect_store_data()["runtime"]["temp_offset"]["HP"] == 2.5
+    c._reset_offsets_at_sleep()                                          # awake: kept
+    assert c.temp_offset["HP"] == 2.5
+    c.occupancy_selected = "sleep"
+    c._reset_offsets_at_sleep()                                          # the house goes to sleep
+    assert "HP" not in c.temp_offset and started
