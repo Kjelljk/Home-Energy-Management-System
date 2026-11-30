@@ -513,7 +513,16 @@ class EnergyPlanner:
             s_lo = V.add(H, cost=w * dt)
             s_hi = V.add(H, cost=20.0 * dt)
             s_sleep = V.add(H, cost=1000.0 * dt) if any(sleep) else s_hi
-            passive = self._simulate(temp0, decay, 0.0, cout, [0.0] * H, t_out)
+            # 2.15.1: the warmest the room may be without storing extra heat: it is kept at its
+            # requirement and otherwise cools freely (from a comfort period into eco, say). Heat
+            # beyond this is limited to MAX_PREHEAT_C above the requirement – so the plan never
+            # tops up a slowly cooling room in eco hours (a setpoint at eco + 2 °C could never make
+            # an on/off thermostat deliver that heat).
+            ref = []
+            prev = temp0
+            for t in range(H):
+                prev = max(req_end[t], decay * prev + cout * float(t_out[t]))
+                ref.append(prev)
             for t in range(H):
                 eq = {T + t: 1.0}
                 if t > 0:
@@ -524,10 +533,10 @@ class EnergyPlanner:
                 R.add({T + t: -1.0, s_lo + t: -1.0}, -req_end[t])
                 if sleep[t] and not away[t]:
                     # a firm limit: dearer than missing comfort, so the warm-up waits for the wake-up
-                    R.add({T + t: 1.0, s_hi + t: -1.0, s_sleep + t: -1.0}, max(req[t], passive[t]))
+                    R.add({T + t: 1.0, s_hi + t: -1.0, s_sleep + t: -1.0}, max(req[t], ref[t]))
                     R.add({s_hi + t: 1.0}, 0.0)
                 else:
-                    R.add({T + t: 1.0, s_hi + t: -1.0}, max(req[t], passive[t]) + MAX_PREHEAT_C)
+                    R.add({T + t: 1.0, s_hi + t: -1.0}, max(req_end[t] + MAX_PREHEAT_C, ref[t]))
             zone_meta[zid] = dict(decay=decay, gain=gain, cout=cout, temp0=temp0, req=req, s_lo=s_lo)
 
         # --- device specific constraints
@@ -771,12 +780,16 @@ class EnergyPlanner:
 
     @staticmethod
     def _heating_setpoints(plan, req, temps) -> list[float]:
-        """Planned heat -> setpoint = predicted temperature (pre-heat), else slot target."""
+        """Planned heat -> setpoint = predicted temperature (warm-up / pre-heat), else slot target.
+
+        2.15.1: not capped at target + MAX_PREHEAT_C any more – a warm-up from eco to comfort
+        needs the comfort temperature as setpoint, or an on/off thermostat never switches on.
+        The planner's upper temperature bound keeps the predicted temperature sensible."""
         out = []
         for t, p in enumerate(plan):
             target = req[t]
             if p and p > 0.05:
-                sp = min(target + MAX_PREHEAT_C, max(target, temps[t]))
+                sp = max(target, temps[t])
             else:
                 sp = target
             out.append(round(sp * 2.0) / 2.0)

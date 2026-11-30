@@ -98,3 +98,25 @@ def test_notification_receivers_and_errors_only():
     legacy = Notifier(settings=NotifySettings(service="notify.mobile_app_old"))
     assert [c[1] for c in legacy.service_calls(warn)] == ["mobile_app_old"]
     assert Notifier().service_calls(warn) == []                         # nothing hard-coded
+
+
+def test_heating_plan_matches_setpoint_in_a_slowly_cooling_room():
+    """2.15.1: no top-up heat in eco hours of a warm room; warm-up gets the comfort setpoint."""
+    from custom_components.power_controller.const import DeviceType, GridMode, PhasePair
+    from custom_components.power_controller.planner import EnergyPlanner
+
+    now = datetime(2026, 11, 30, 20, tzinfo=timezone.utc)
+    tg = ([30.0] * 4 + [22.0] * 8 + [30.0] * 2 + [22.0] * 6 + [30.0] * 4) * 3
+    dev = {"entry_id": "b", "device_type": DeviceType.CLIMATE_HEATING, "zone_id": "z",
+           "phase_pair": PhasePair.L1_L2, "nominal_power_kw": 1.0, "plan_priority": 1, "committed": True,
+           "alpha": 8.0, "beta": 0.01, "current_temp": 30.0, "target_temps_72h": tg}
+    prices = [1.0 + 0.3 * ((h % 24) in range(7, 21)) for h in range(72)]
+    p = EnergyPlanner()
+    plan = p.optimize_72h(now, GridMode.HOME, prices, [0.0] * 72, [0.3] * 72, 10.0, 63.0, [dev])["b"]
+    sp = p.last_result.setpoints["b"]
+    for h in range(24):
+        if plan[h] > 0.05:
+            # heat is only planned where the setpoint can deliver it
+            assert sp[h] >= p.last_result.predicted_temps["b"][h] - 0.25
+    assert all(plan[h] < 0.05 for h in range(4, 11))       # eco hours: the warm room just cools
+    assert plan[11] > 0.05 and sp[11] == 30.0               # warm-up into comfort at the comfort setpoint

@@ -54,5 +54,7 @@ the update (new Python code); hard-refresh the browser for the panel and cards.
       above both grids.
 - [ ] Settings → Notifications: your old notify service is listed as a receiver. Add a second phone, mark
       one *Errors only*, *Send test* → both phones get it. Remove one → it gets nothing more.
+- [ ] Heating card of an on/off heater (e.g. a bathroom): no bars in eco hours while the room is warmer than
+      eco; a bar before a comfort period has the comfort temperature as setpoint (white line steps up with it).
 - [ ] Card editor of a bedroom card: *Show target controls* off hides Comfort / Eco but keeps the sleep
       buttons; *Show bedroom sleep buttons* off hides only them.
