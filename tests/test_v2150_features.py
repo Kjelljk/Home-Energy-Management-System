@@ -84,3 +84,17 @@ def test_house_week_validation_and_live_states():
     assert "home_office" not in OCC_SELECT_OPTIONS and len(OCC_SELECT_OPTIONS) == 3
     back = OccupancyProfile.from_dict(p.to_dict())
     assert back.house_week == p.house_week
+
+
+def test_notification_receivers_and_errors_only():
+    from custom_components.power_controller.notifier import Notifier, NotifySettings
+    n = Notifier(settings=NotifySettings(receivers=[{"service": "notify.mobile_app_a", "errors_only": False},
+                                                    {"service": "notify.mobile_app_b", "errors_only": True}]))
+    warn = {"key": "x", "level": "warning", "title": "t", "message": "m", "actions": []}
+    err = {**warn, "level": "error"}
+    assert [c[1] for c in n.service_calls(warn)] == ["mobile_app_a"]
+    assert [c[1] for c in n.service_calls(err)] == ["mobile_app_a", "mobile_app_b"]
+    assert len(n.service_calls(warn, everyone=True)) == 2               # the test message
+    legacy = Notifier(settings=NotifySettings(service="notify.mobile_app_old"))
+    assert [c[1] for c in legacy.service_calls(warn)] == ["mobile_app_old"]
+    assert Notifier().service_calls(warn) == []                         # nothing hard-coded

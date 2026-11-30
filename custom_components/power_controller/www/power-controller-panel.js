@@ -467,6 +467,7 @@ class PowerControllerPanel extends HTMLElement {
 </div></div>
           <div data-subv="tar" hidden>
           <div class="hd" style="margin:0 0 10px"><div><h2>Grid tariff</h2><div class="hint">Price lists from your grid operator, each valid from a date: the price for other hours, the energy fee, the capacity steps and the periods (hours, days and months) with their own price. Enter next year's list in advance – it takes over on its date. Saving recalculates the plan at once.</div></div><span id="tfsel"></span></div>
+          <div class="setg mb" id="tarset"></div>
           <div class="setg tzg" id="tfe"></div>
           </div>
           <div data-subv="mod" hidden>
@@ -478,8 +479,9 @@ class PowerControllerPanel extends HTMLElement {
           <div class="setg tzg" id="apm"></div>
           </div>
           <div data-subv="not" hidden>
-          <div class="hd" style="margin:0 0 10px"><div><h2>Notifications</h2><div class="hint">Errors and early warnings to one notify service (set under Configure → Sensors and general settings). Quiet hours: only errors. The same message at most once per hour.</div></div>
+          <div class="hd" style="margin:0 0 10px"><div><h2>Notifications</h2><div class="hint">Errors and early warnings to the receivers below. Quiet hours (Configure → Sensors and general settings): only errors. The same message at most once per hour.</div></div>
             <button type="button" class="btn" id="ntest">Send test</button></div>
+          <div class="card mb" id="nrec"></div>
           <div class="card" id="nlog"></div>
           </div>
         </section>
@@ -981,9 +983,13 @@ class PowerControllerPanel extends HTMLElement {
     const active = this.shadowRoot.activeElement;
     const typing = active && ["INPUT", "SELECT"].includes(active.tagName);
     if (!(typing && box.contains(active))) this._renderSettingFields(d, box);
+    const tb = this.shadowRoot.getElementById("tarset");
+    if (tb && !(typing && tb.contains(active))) this._renderSettingFields(d, tb, "tar");
     const nl = this.shadowRoot.getElementById("nlog"), nt = d.notifications || {};
+    const nr = this.shadowRoot.getElementById("nrec");
+    if (nr && !(typing && nr.contains(active))) this._renderReceivers(nt, nr);
     if (nl) {
-      nl.innerHTML = `<div class="kv"><span>Service</span><b>${pE(nt.service || "not configured")}</b><span>Active conditions</span><b>${pE((nt.active || []).join(", ") || "none")}</b></div>`
+      nl.innerHTML = `<div class="kv"><span>Active conditions</span><b>${pE((nt.active || []).join(", ") || "none")}</b></div>`
         + ((nt.log || []).slice().reverse().map((m) => `<div class="nrow"><span class="chip c-${m.level === "error" ? "bad" : m.category === "decision" ? "info" : "warn"}">${m.icon ? `<ha-icon icon="${pE(m.icon)}" style="--mdc-icon-size:16px"></ha-icon> ` : ""}${pE(PCP_CAT[m.category] || m.level)}</span><b>${pE(m.title.replace("Power Controller: ", ""))}</b><span class="hint">${pE(m.message)}</span><small class="hint">${pDay(new Date(m.ts))} ${pHH(new Date(m.ts))}</small></div>`).join("")
           || `<div class="hint">No messages sent yet.</div>`);
       const nb = this.shadowRoot.getElementById("ntest");
@@ -999,12 +1005,43 @@ class PowerControllerPanel extends HTMLElement {
     if (tz && !(typing && tz.contains(active))) this._renderThermal(d, tz);
   }
 
+  // 2.15.0: notification receivers – any number of notify services, chosen here (none hard-coded)
+  _renderReceivers(nt, box) {
+    const recs = nt.receivers || [], avail = (nt.available || []).filter((x) => !recs.some((r) => r.service === x));
+    const sig = JSON.stringify([recs, avail]);
+    if (sig === this._nrSig) return;
+    this._nrSig = sig;
+    const ws = async (payload, done) => {
+      try {
+        const res = await this._hass.callWS({ type: "power_controller/notify", ...payload });
+        this._data.notifications = { ...this._data.notifications, ...res }; this._nrSig = null;
+        this._renderReceivers(this._data.notifications, box); if (done) this._say(done);
+      } catch (err) { this._say(`Not saved: ${err?.message || err}`); }
+    };
+    box.innerHTML = `<div class="hd"><h2>Receivers</h2></div>
+      ${recs.length ? recs.map((r) => `<div class="nrow rcv"><b>${pE(r.service.replace(/^notify\./, ""))}</b>
+          <button type="button" class="tg" role="switch" data-eo="${pE(r.service)}" aria-checked="${!!r.errors_only}">Errors only<span class="k"></span></button>
+          <button type="button" class="btn" data-rm="${pE(r.service)}">Remove</button></div>`).join("")
+        : `<div class="hint">No receivers yet – nothing is sent. Add the phones (mobile app notify services) that should get Power Controller's messages.</div>`}
+      <div class="tzb" style="margin-top:10px">${avail.length
+        ? `<select id="nadd" aria-label="Notify service to add">${avail.map((x) => `<option value="${pE(x)}">${pE(x.replace(/^notify\./, ""))}</option>`).join("")}</select>
+           <button type="button" class="btn pri" id="naddb">Add receiver</button>`
+        : `<span class="hint">${recs.length ? "All notify services in Home Assistant are receivers." : "No notify services found in Home Assistant (install the companion app or another notify integration)."}</span>`}</div>
+      <div class="hint" style="margin-top:6px"><i>Errors only</i>: this receiver gets errors, not early warnings or information. The test message goes to everyone.</div>`;
+    box.querySelectorAll("[data-rm]").forEach((b) => b.addEventListener("click", () => ws({ action: "remove", service: b.dataset.rm }, "Receiver removed")));
+    box.querySelectorAll("[data-eo]").forEach((b) => b.addEventListener("click", () => {
+      const v = b.getAttribute("aria-checked") !== "true"; b.setAttribute("aria-checked", v);
+      ws({ action: "errors_only", service: b.dataset.eo, value: v });
+    }));
+    box.querySelector("#naddb")?.addEventListener("click", () => ws({ action: "add", service: box.querySelector("#nadd").value }, "Receiver added"));
+  }
+
   _help(text, extra = "") {
     if (!text) return "";
     return `<span class="hq" tabindex="0" role="button" aria-label="Help"><span aria-hidden="true">?</span><span class="tipbox" role="tooltip">${text}${extra}</span></span>`;
   }
 
-  _renderSettingFields(d, box) {
+  _renderSettingFields(d, box, section) {
     const st = (id) => this._hass?.states?.[id];
     const name = (e) => e.label || (st(e.id)?.attributes?.friendly_name || e.id).replace(/^Power Controller /, "");
     const field = (e) => {
@@ -1027,7 +1064,7 @@ class PowerControllerPanel extends HTMLElement {
       const cur = opts && opts[s.state] ? `<em class="optcur">${pE(s.state)}: ${opts[s.state]}</em>` : "";
       return `<label class="sf"><span>${pE(name(e))}${this._help(PCP_HELP[e.key], optHtml)}<small>${pE(id)}</small>${cur}</span><span class="sc2">${ctl}</span></label>`;
     };
-    box.innerHTML = (d.settings || []).map((g) => `<div class="card"><h2>${pE(g.title)}</h2><div class="sfl">${g.entities.map((e) => field(typeof e === "string" ? { id: e } : e)).join("")}</div></div>`).join("");
+    box.innerHTML = (d.settings || []).filter((g) => (g.section || undefined) === section).map((g) => `<div class="card"><h2>${pE(g.title)}</h2><div class="sfl">${g.entities.map((e) => field(typeof e === "string" ? { id: e } : e)).join("")}</div></div>`).join("");
     box.querySelectorAll("[data-eid]").forEach((el) => el.addEventListener("change", () => {
       const id = el.dataset.eid, dom = id.split(".")[0];
       if (dom === "number") {
@@ -1283,7 +1320,7 @@ class PowerControllerPanel extends HTMLElement {
     this._hs = { week: Object.fromEntries(DAYS.map(([k]) => [k, (h.week[k] || "H".repeat(48)).split("")])), ho: new Set(h.home_office_weekdays || []), pen: this._hs?.pen || "H" };
     const S = this._hs;
     const col = (c) => PCP_OCC[ST[c][1]][1];
-    const hours = [...Array(8).keys()].map((i) => `<span style="grid-column:${2 + i * 6} / span 6">${String(i * 3).padStart(2, "0")}</span>`).join("");
+    const hours = [...Array(24).keys()].map((i) => `<span class="sch-h" style="grid-column:${2 + i * 2} / span 2">${String(i).padStart(2, "0")}</span>`).join("");
     const hol = (h.holidays || []).map((x) => new Date(`${x}T12:00:00`).toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" })).join(", ");
     box.innerHTML = `<div class="card" id="hsc" style="margin-bottom:14px"><div class="hd"><h2>House schedule</h2><span class="hint">devices without their own schedule follow it</span></div>
       <div class="hint" style="margin-bottom:8px">When the household is up, away and asleep. Living rooms are warm while someone is home and awake, bedrooms are lowered while the house sleeps, hot water is at its nominal temperature while someone is home. Choose a state, then tap or drag across the cells.</div>
@@ -1364,6 +1401,7 @@ class PowerControllerPanel extends HTMLElement {
       const s0 = sp.schedules[0];
       this._sch = { id: s0.id, name: s0.name, cells: toCells(s0), devices: new Set(s0.devices) };
     }
+    const SCOL = (on) => (on ? PCP_OCC.home_awake[1] : PCP_OCC.sleep[1]);     // 2.15.0: like the house schedule
     const SRC = { own: "own schedule", ha_schedule: "Home Assistant schedule", occupancy: "house schedule" };
     const list = `<div class="card"><div class="hd"><h2>Schedules</h2><button type="button" class="btn pri" id="schnew">New schedule</button></div>
       <div class="hint" style="margin-bottom:8px">Heating: comfort temperature inside the blocks · hot water: nominal temperature · switch: the hours it may run. A device's own schedule wins over a Home Assistant schedule and over the house schedule.</div>
@@ -1377,12 +1415,14 @@ class PowerControllerPanel extends HTMLElement {
     let editor = `<div class="card"><div class="hint">Select a schedule or create a new one.</div></div>`;
     if (this._sch) {
       const S = this._sch;
-      const hours = [...Array(8).keys()].map((i) => `<span style="grid-column:${2 + i * 6} / span 6">${String(i * 3).padStart(2, "0")}</span>`).join("");
+      const hours = [...Array(24).keys()].map((i) => `<span class="sch-h" style="grid-column:${2 + i * 2} / span 2">${String(i).padStart(2, "0")}</span>`).join("");
       editor = `<div class="card tp${this._schDirty ? " dirty" : ""}" id="sched"><div class="hd"><label class="tpn"><span class="sr">Name</span><input type="text" id="schname" value="${pE(S.name)}" maxlength="40" placeholder="e.g. Living room weekdays" aria-label="Schedule name"></label></div>
-        <div class="hint" style="margin-bottom:6px">Tap or drag across the cells to switch 30-minute blocks on or off.</div>
+        <div class="hint" style="margin-bottom:6px">Choose Awake or Sleep, then tap or drag across the 30-minute cells.</div>
+        <div class="seg wrapseg" role="radiogroup" aria-label="Paint state">${[[true, "Awake · comfort"], [false, "Sleep · eco"]].map(([v, lab]) =>
+          `<button type="button" data-spen="${v}" aria-pressed="${(this._schPen ?? true) === v}"><i class="sw" style="background:${SCOL(v)}"></i> ${lab}</button>`).join("")}</div>
         <div class="scw"><div class="scg" id="scg" role="grid" aria-label="Week schedule">
           <span></span>${hours}
-          ${DAYS.map(([k, l]) => `<span class="scd">${l}</span>${S.cells[k].map((on, i) => `<i data-d="${k}" data-i="${i}" class="${on ? "on" : ""}${i % 2 === 0 ? " hh" : ""}" title="${l} ${String(Math.floor(i / 2)).padStart(2, "0")}:${i % 2 ? "30" : "00"}"></i>`).join("")}`).join("")}
+          ${DAYS.map(([k, l]) => `<span class="scd">${l}</span>${S.cells[k].map((on, i) => `<i data-d="${k}" data-i="${i}" class="${i % 2 === 0 ? "hh" : ""}" style="background:${SCOL(on)}" title="${l} ${String(Math.floor(i / 2)).padStart(2, "0")}:${i % 2 ? "30" : "00"} – ${on ? "Awake (comfort)" : "Sleep (eco)"}"></i>`).join("")}`).join("")}
         </div></div>
         <div class="tzb"><button type="button" class="btn" data-c="wd">Copy Mon to Tue–Fri</button><button type="button" class="btn" data-c="all">Copy Mon to all days</button><button type="button" class="btn" data-c="clr">Clear</button></div>
         <div class="tps hint" id="schsum" aria-live="polite"></div>
@@ -1423,12 +1463,16 @@ class PowerControllerPanel extends HTMLElement {
       if (!el || el.tagName !== "I" || !el.dataset.d) return;
       const k = el.dataset.d, i = Number(el.dataset.i);
       if (this._sch.cells[k][i] === paint) return;
-      this._sch.cells[k][i] = paint; el.classList.toggle("on", paint); dirty();
+      this._sch.cells[k][i] = paint; el.style.background = SCOL(paint); dirty();
     };
+    box.querySelectorAll("[data-spen]").forEach((b) => b.addEventListener("click", () => {
+      this._schPen = b.dataset.spen === "true";
+      box.querySelectorAll("[data-spen]").forEach((x) => x.setAttribute("aria-pressed", x === b));
+    }));
     grid.addEventListener("pointerdown", (ev) => {
       const el = ev.target; if (el.tagName !== "I") return;
       ev.preventDefault();
-      paint = !this._sch.cells[el.dataset.d][Number(el.dataset.i)];
+      paint = this._schPen ?? true;
       setCell(el);
     });
     grid.addEventListener("pointermove", (ev) => { if (paint === null) return; setCell(this.shadowRoot.elementFromPoint(ev.clientX, ev.clientY)); });
@@ -1438,7 +1482,7 @@ class PowerControllerPanel extends HTMLElement {
       const c = this._sch.cells, mon = c.mon.slice();
       if (b.dataset.c === "clr") DAYS.forEach(([k]) => { c[k] = Array(N).fill(false); });
       else DAYS.forEach(([k]) => { if (k !== "mon" && (b.dataset.c === "all" || !["sat", "sun"].includes(k))) c[k] = mon.slice(); });
-      grid.querySelectorAll("i[data-d]").forEach((el) => el.classList.toggle("on", c[el.dataset.d][Number(el.dataset.i)]));
+      grid.querySelectorAll("i[data-d]").forEach((el) => { el.style.background = SCOL(c[el.dataset.d][Number(el.dataset.i)]); });
       dirty();
     }));
     box.querySelectorAll("[data-dev]").forEach((b) => b.addEventListener("click", () => {
@@ -1897,27 +1941,24 @@ class PowerControllerPanel extends HTMLElement {
     const key = d.devices.map((x) => `${x.entry_id}:${x.device_type}:${x.entities?.plan || ""}`).join("|");
     if (this._cardKey !== key) {
       box.innerHTML = ""; this._cards = {};
-      // grouped by type (2.14.0): ONE masonry flow with the headings in it – a group does not start a new row
-      const GROUPS = [["climate_heating", "Heating"], ["ev_charger", "EV charging"], ["appliance", "Appliances"],
-        ["simple_appliance", "Appliances"], ["climate_hotwater", "Hot water"], ["switch", "Switches"]];
-      const items = [];
-      const order = [...new Set(GROUPS.map(([, t]) => t)), "Other"];
+      // grouped by type (2.15.0): each group is a framed block with its heading and its own masonry
+      // columns; small groups sit side by side in a row, so the page stays compact AND it is clear
+      // which group a card belongs to
+      const GROUPS = [["climate_heating", "Heating", "mdi:radiator"], ["ev_charger", "EV charging", "mdi:ev-station"],
+        ["appliance", "Appliances", "mdi:washing-machine"], ["simple_appliance", "Appliances", "mdi:washing-machine"],
+        ["climate_hotwater", "Hot water", "mdi:water-boiler"], ["switch", "Switches", "mdi:toggle-switch-outline"]];
       const titleOf = (x) => (GROUPS.find(([t]) => t === x.device_type) || [null, "Other"])[1];
-      order.forEach((title) => {
-        const devs = d.devices.filter((x) => x.entities?.plan && titleOf(x) === title);
-        devs.forEach((x, i) => {
+      const iconOf = (t) => (GROUPS.find(([, g]) => g === t) || [null, null, "mdi:devices"])[2];
+      const groups = [];
+      [...new Set(GROUPS.map(([, t]) => t)), "Other"].forEach((title) => {
+        const cards = d.devices.filter((x) => x.entities?.plan && titleOf(x) === title).map((x) => {
           const c = document.createElement("power-controller-object-card");
           c.setConfig({ entity: x.entities.plan }); c.hass = this._hass; this._cards[x.entry_id] = c;
-          if (i === 0) {
-            // the heading travels with the group's first card (never alone at the bottom of a column)
-            const wrap = document.createElement("div");
-            wrap.className = "dgw";
-            wrap.innerHTML = `<h3 class="dgh">${pE(title)}</h3>`;
-            wrap.appendChild(c);
-            items.push(wrap);
-          } else items.push(c);
+          return c;
         });
+        if (cards.length) groups.push({ title, icon: iconOf(title), cards });
       });
+      const items = groups;
       this._cardItems = items;
       this._cardKey = key;
       this._masN = 0;
@@ -1935,23 +1976,36 @@ class PowerControllerPanel extends HTMLElement {
      Re-laid out only when the device list or the number of columns changes (or once after the
      first render), never on value updates, so cards do not move while you use them. */
   _layoutCards(force = false) {
-    const box = this.shadowRoot.getElementById("cards"), items = this._cardItems;
-    if (!box || !items || !items.length) return;
+    const box = this.shadowRoot.getElementById("cards"), groups = this._cardItems;
+    if (!box || !groups || !groups.length) return;
     const width = box.clientWidth;
     if (!width) return;                                   // page hidden: lay out when it is shown
     const gap = 14, n = Math.max(1, Math.floor((width + gap) / (340 + gap)));
     if (n === this._masN && !force) return;
     this._masN = n;
-    const mas = document.createElement("div");
-    mas.className = "dmas";
-    const cols = [...Array(n)].map(() => { const c = document.createElement("div"); c.className = "dcol"; mas.appendChild(c); return c; });
-    box.replaceChildren(mas);
-    const h = Array(n).fill(0);
-    items.forEach((el) => {
-      const k = h.indexOf(Math.min(...h));
-      cols[k].appendChild(el);
-      h[k] += (el.offsetHeight || 200) + gap;
+    const wrap = document.createElement("div");
+    wrap.className = "dgrid";
+    // full-width groups first (in their order), then the small ones packed side by side
+    const ordered = [...groups.filter((g) => g.cards.length >= n), ...groups.filter((g) => g.cards.length < n)];
+    ordered.forEach((g) => {
+      const k = Math.min(n, g.cards.length);
+      const sec = document.createElement("section");
+      sec.className = "dgrp";
+      sec.style.width = `calc((100% - ${(n - 1) * gap}px) * ${k / n} + ${(k - 1) * gap}px)`;
+      sec.innerHTML = `<h3 class="dgh"><ha-icon icon="${g.icon}"></ha-icon>${pE(g.title)}<span>${g.cards.length}</span></h3>`;
+      const mas = document.createElement("div");
+      mas.className = "dmas";
+      const cols = [...Array(k)].map(() => { const c = document.createElement("div"); c.className = "dcol"; mas.appendChild(c); return c; });
+      sec.appendChild(mas);
+      wrap.appendChild(sec);
+      const h = Array(k).fill(0);
+      g.cards.forEach((el) => {
+        const j = h.indexOf(Math.min(...h));
+        cols[j].appendChild(el);
+        h[j] += (el.offsetHeight || 200) + gap;
+      });
     });
+    box.replaceChildren(wrap);
   }
 
   // ------------------------------------------------------------------ priorities
@@ -2096,12 +2150,18 @@ class PowerControllerPanel extends HTMLElement {
     .scw{overflow-x:auto;margin:4px 0 8px}
     .scg{display:grid;grid-template-columns:34px repeat(48,minmax(6px,1fr));row-gap:2px;user-select:none;-webkit-user-select:none;touch-action:none;min-width:320px}
     .scg span{font-size:11px;color:var(--secondary-text-color);line-height:18px}
+    .scg .sch-h{font-size:9.5px;text-align:left;border-left:1px solid var(--divider-color);padding-left:2px;overflow:hidden}
     .scg .scd{line-height:26px}
     .scg i{display:block;height:26px;background:var(--pc-soft);cursor:pointer}
     .scg i.hh{border-left:1px solid var(--divider-color)}
     .scg i.on{background:var(--primary-color)}
-    .dgh{font-size:15px;font-weight:650;margin:2px 0 8px;color:var(--secondary-text-color)}
-    .dgw>power-controller-object-card{display:block}
+    .dgrid{display:flex;flex-wrap:wrap;gap:14px;align-items:flex-start}
+    .dgrp{box-sizing:border-box;border:1px solid var(--divider-color);border-radius:16px;padding:10px 10px 12px;background:var(--pc-soft);min-width:0}
+    .dgrp .dmas{gap:10px}
+    .dgrp .dcol{gap:10px}
+    .dgh{display:flex;align-items:center;gap:8px;font-size:15px;font-weight:650;margin:0 4px 10px;color:var(--primary-text-color)}
+    .dgh ha-icon{--mdc-icon-size:20px;color:var(--primary-color)}
+    .dgh span{margin-left:auto;font-size:12px;font-weight:500;color:var(--secondary-text-color)}
     .dmas{display:flex;gap:14px;align-items:flex-start}
     .dcol{flex:1 1 0;min-width:0;display:flex;flex-direction:column;gap:14px}
     .dcol>*{display:block}
@@ -2164,6 +2224,7 @@ class PowerControllerPanel extends HTMLElement {
     .dt .num{text-align:right;font-variant-numeric:tabular-nums}
     .tabs button{font-size:13px;padding:7px 14px}
     .subs{margin:0 0 14px;flex-wrap:wrap}
+    .nrow.rcv{grid-template-columns:1fr auto auto;align-items:center}
     .subs button{font-size:13px;padding:6px 12px}
     .fsable{position:relative}.fsb{position:absolute;top:10px;right:10px;z-index:3;width:30px;height:30px;border-radius:8px;border:1px solid var(--divider-color);background:var(--card-background-color);color:var(--secondary-text-color);cursor:pointer;display:grid;place-items:center;opacity:.7}
     .fsb:hover{opacity:1}.fsable>.hd{padding-right:38px}

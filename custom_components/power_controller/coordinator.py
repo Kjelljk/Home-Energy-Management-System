@@ -339,6 +339,8 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.last_call_error: str | None = None
         self._climate_error: dict[str, str] = {}
         self.on_off_correction_kw = 0.0
+        self.notify_receivers: list[dict] = []                # 2.15.0: chosen on the panel
+        self._notify_migrated = False
         self._temp_sig: tuple | None = None                   # temperature settings signature (2.15.0)
         self._temp_changed_at: datetime | None = None
         self._user_change_ts: datetime | None = None         # occupancy / bedroom / mode changed (2.14.5)             # eid -> "HH:MM error" of the last rejected setpoint
@@ -469,8 +471,14 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def _apply_notify_settings(self) -> None:
         from datetime import time as _time
         cfg = self._hub_cfg()
+        legacy = (cfg.get(CONF_NOTIFY_SERVICE) or "").strip()
+        if legacy and not self.notify_receivers and not self._notify_migrated:
+            # 2.15.0: the single service from the integration options becomes the first receiver
+            self.notify_receivers = [{"service": legacy if "." in legacy else f"notify.{legacy}", "errors_only": False}]
+            self.schedule_save()
+        self._notify_migrated = True
         self.notifier.settings = NotifySettings(
-            service=cfg.get(CONF_NOTIFY_SERVICE) or None,
+            receivers=[dict(r) for r in self.notify_receivers],
             quiet_start=parse_hhmm(cfg.get(CONF_NOTIFY_QUIET_START), _time(23, 0)),
             quiet_end=parse_hhmm(cfg.get(CONF_NOTIFY_QUIET_END), _time(7, 0)),
         )
@@ -676,6 +684,9 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if self.occupancy.ensure_house_week():          # 2.15.0: old clock times -> house schedule
             _LOGGER.info("Occupancy times converted into the house schedule")
         self.schedules = ScheduleStore.from_dict(settings.get("schedules"))
+        self.notify_receivers = [{"service": str(r.get("service")), "errors_only": bool(r.get("errors_only"))}
+                                 for r in settings.get("notify_receivers") or [] if isinstance(r, dict) and r.get("service")]
+        self._notify_migrated = bool(settings.get("notify_migrated"))
         self.control = ControlSettings.from_dict(settings.get("control"))
 
     def _restore_runtime(self, rt: dict[str, Any]) -> None:
@@ -735,6 +746,8 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "occupancy": self.occupancy.to_dict(),
             "control": self.control.to_dict(),
             "schedules": self.schedules.to_dict(),
+            "notify_receivers": [dict(r) for r in self.notify_receivers],
+            "notify_migrated": True,
         }
         iso = lambda v: v.isoformat() if v else None  # noqa: E731
         d["runtime"] = {
@@ -1407,8 +1420,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return
         for msg in msgs:
             _LOGGER.info("Power Controller %s: %s – %s", msg["level"], msg["title"], msg["message"])
-            call = self.notifier.service_call(msg)
-            if call:
+            for call in self.notifier.service_calls(msg):
                 await self._safe_call(*call)
         if msgs:
             self.schedule_save()
@@ -1458,10 +1470,49 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                "message": "Notifications from Power Controller reach this device.",
                "actions": [{"action": f"{ACTION_IGNORE}|test", "title": "Ignore today"}], "ts": dt_util.now().isoformat(),
                "category": "info", "icon": "mdi:bell-check-outline", "color": "#039be5"}
-        call = self.notifier.service_call(msg)
-        if call is None:
-            raise ValueError("No notify service configured (Configure → Sensors and general settings)")
-        await self._safe_call(*call)
+        calls = self.notifier.service_calls(msg, everyone=True)
+        if not calls:
+            raise ValueError("No receivers – add one under Settings → Notifications")
+        for call in calls:
+            await self._safe_call(*call)
+
+    def notify_services_available(self) -> list[str]:
+        try:
+            names = self.hass.services.async_services().get("notify") or {}
+        except AttributeError:          # no service registry (tests)
+            names = {}
+        return sorted(f"notify.{n}" for n in names if n not in ("send_message", "persistent_notification"))
+
+    def notifications_payload(self) -> dict[str, Any]:
+        return {"receivers": [dict(r) for r in self.notifier.receivers()],
+                "available": self.notify_services_available(),
+                "log": self.notifier.log[-10:], "active": sorted(self.notifier.active)}
+
+    async def async_notify_action(self, action: str, data: dict[str, Any]) -> dict[str, Any]:
+        """Receivers from the panel (2.15.0): add / remove / errors_only."""
+        svc = str(data.get("service") or "").strip()
+        if svc and "." not in svc:
+            svc = f"notify.{svc}"
+        recs = [dict(r) for r in self.notify_receivers]
+        if action == "add":
+            if not svc.startswith("notify.") or not self.hass.services.has_service("notify", svc.split(".", 1)[1]):
+                raise ValueError(f"{svc or 'The service'} is not a notify service in Home Assistant")
+            if not any(r["service"] == svc for r in recs):
+                recs.append({"service": svc, "errors_only": bool(data.get("errors_only"))})
+        elif action == "remove":
+            recs = [r for r in recs if r["service"] != svc]
+        elif action == "errors_only":
+            for r in recs:
+                if r["service"] == svc:
+                    r["errors_only"] = bool(data.get("value"))
+        else:
+            raise ValueError(f"Unknown action {action!r}")
+        self.notify_receivers = recs
+        self._notify_migrated = True
+        self.notifier.settings.receivers = [dict(r) for r in recs]
+        self.notifier.settings.service = None
+        self.schedule_save()
+        return self.notifications_payload()
 
     async def _async_process_hourly_rollover(self, now: datetime, closed: ClosedHour) -> None:
         """Book the hour that just ended (called from the fast loop in the step that saw the
@@ -3294,7 +3345,9 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         groups = [
             ("Price", [("select", "price_model"), ("number", "norgespris"), ("number", "norgespris_volume"),
                        ("number", "supplier_markup"), ("number", "support_threshold"), ("number", "support_rate"),
-                       ("number", "vat"), ("select", "tariff"), ("select", "shadow_model"), ("number", "shadow_extra_fee")]),
+                       ("number", "vat"), ("select", "shadow_model"), ("number", "shadow_extra_fee")]),
+            # 2.15.0: shown on Settings → Grid tariff, next to the price lists
+            ("Capacity step", [("select", "tariff")]),
             ("House", [("select", "mode"), ("select", "occupancy_select"), ("select", "priority_profile"),
                        ("datetime", "arrival_time"), ("datetime", "departure_time"),
                        ("number", "baseload_24h"), ("number", "baseload_daytime")]),
@@ -3305,7 +3358,8 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         out = []
         for title, items in groups:
             ids = [{"id": ent(dom, key), "key": key} for dom, key in items]
-            out.append({"title": title, "entities": [i for i in ids if i["id"]]})
+            out.append({"title": title, "entities": [i for i in ids if i["id"]],
+                        **({"section": "tar"} if title == "Capacity step" else {})})
         return out
 
     def _last_command_info(self, eid: str) -> dict | None:
@@ -3510,8 +3564,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "p_avg_60m_kw": self.p_avg_60m_kw,
                 "month_source": self.month_source,
             },
-            "notifications": {"service": self.notifier.settings.service, "log": self.notifier.log[-10:],
-                              "active": sorted(self.notifier.active)},
+            "notifications": self.notifications_payload(),
             "phases": {
                 ph: {"amps": round(self.phase_currents.get(ph, 0.0), 2), "rated_a": rated.get(ph),
                      **self.limiters.oa.snapshot().get(ph, {})}

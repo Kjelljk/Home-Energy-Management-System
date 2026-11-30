@@ -1279,3 +1279,32 @@ def test_v2150_temperature_correction_and_reset_at_sleep(coordinator):
     c.occupancy_selected = "sleep"
     c._reset_offsets_at_sleep()                                          # the house goes to sleep
     assert "HP" not in c.temp_offset and started
+
+
+def test_v2150_notification_receivers_from_the_panel(coordinator):
+    import asyncio
+    c = coordinator
+    c.schedule_save = lambda: None
+
+    class Sv:
+        def has_service(self, d, s):
+            return d == "notify" and s in ("mobile_app_a", "mobile_app_b")
+
+        def async_services(self):
+            return {"notify": {"mobile_app_a": 1, "mobile_app_b": 1, "send_message": 1}}
+    c.hass.services = Sv()
+    res = asyncio.run(c.async_notify_action("add", {"service": "mobile_app_a"}))
+    assert res["receivers"] == [{"service": "notify.mobile_app_a", "errors_only": False}]
+    assert res["available"] == ["notify.mobile_app_a", "notify.mobile_app_b"]
+    asyncio.run(c.async_notify_action("add", {"service": "notify.mobile_app_b"}))
+    asyncio.run(c.async_notify_action("errors_only", {"service": "notify.mobile_app_b", "value": True}))
+    assert c.notifier.receivers()[1]["errors_only"] is True
+    assert c._collect_store_data()["settings"]["notify_receivers"][1]["service"] == "notify.mobile_app_b"
+    with pytest.raises(ValueError):
+        asyncio.run(c.async_notify_action("add", {"service": "notify.unknown"}))
+    asyncio.run(c.async_notify_action("remove", {"service": "notify.mobile_app_a"}))
+    assert [r["service"] for r in c.notifier.receivers()] == ["notify.mobile_app_b"]
+    # the capacity-step selector is shown under Grid tariff, not under Price
+    groups = c._settings_entities()
+    assert not any(e["key"] == "tariff" for g in groups if g["title"] == "Price" for e in g["entities"])
+    assert any(g.get("section") == "tar" and g["title"] == "Capacity step" for g in groups)

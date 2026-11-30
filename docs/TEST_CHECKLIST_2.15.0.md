@@ -47,3 +47,12 @@ the update (new Python code); hard-refresh the browser for the panel and cards.
 ## Panel
 - [ ] Top bar: Overview · Price · Plan · Distribution · Devices · Settings. Settings sub-menu works, also at
       phone width; Priorities (drag, apply) and Schedules work from there.
+- [ ] Settings → Grid tariff: the capacity step selector is there (and no longer under General → Price).
+- [ ] Devices: framed groups with icon, name and count; one-card groups side by side; cards stay in place
+      while values update; check also at phone width.
+- [ ] Settings → Schedules: own schedules show green (Awake · comfort) and blue (Sleep · eco); hours 00–23
+      above both grids.
+
+## Notifications
+- [ ] Settings → Notifications: your old notify service is listed as a receiver. Add a second phone, mark
+      one *Errors only*, *Send test* → both phones get it. Remove one → it gets nothing more.

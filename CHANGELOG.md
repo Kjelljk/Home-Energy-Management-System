@@ -10,6 +10,19 @@ keep Charge Control on (see 2.14.5 below).
 - **Settings has its own menu:** General · Schedules · Priorities · Grid tariff · Learned models (thermal,
   hot water, appliance registers) · Notifications. *Priorities* and *Schedules* moved there from the top
   bar, which now has Overview · Price · Plan · Distribution · Devices · Settings.
+- **Capacity step selector** moved from General → Price to Settings → Grid tariff, next to the price lists.
+- **Devices page, new layout:** each group (Heating, EV charging, Appliances, Hot water, Switches) is a
+  framed block with an icon, its name and the number of devices; its cards are packed in columns inside
+  it. Small groups sit side by side in one row, so the page stays compact and it is clear where a card
+  belongs.
+- **Schedules:** own schedules are painted like the house schedule – *Awake · comfort* (green) and
+  *Sleep · eco* (blue) instead of on/off. Both grids show every hour (00–23) on top.
+
+### Notifications
+- **Receivers are chosen on the panel** (Settings → Notifications): add any number of notify services
+  from a list of the ones Home Assistant has, remove them, and mark a receiver *Errors only*. Nothing is
+  hard-coded; the single service field in the integration options is gone – a service entered there
+  before becomes the first receiver. The test message goes to every receiver.
 
 ### House schedule (replaces the wake / leave / return / bedtime times)
 - **A week grid on the Schedules page** with three states – *Home & awake*, *Away*, *Sleeping* – painted in

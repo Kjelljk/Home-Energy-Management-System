@@ -48,7 +48,6 @@ from .const import (
     CONF_HOUR_ENERGY_SENSOR,
     CONF_NOTIFY_QUIET_END,
     CONF_NOTIFY_QUIET_START,
-    CONF_NOTIFY_SERVICE,
     CONF_HEATER_KIND,
     CONF_ROOM_TYPE,
     CONF_HEATING_COEFFICIENT,
@@ -185,7 +184,6 @@ def _hub_schema(defaults: dict[str, Any] | None = None) -> vol.Schema:
             _opt(CONF_VOLTAGE_L12_SENSOR, d): selector.EntitySelector(selector.EntitySelectorConfig(domain="sensor")),
             _opt(CONF_VOLTAGE_L23_SENSOR, d): selector.EntitySelector(selector.EntitySelectorConfig(domain="sensor")),
             _opt(CONF_VOLTAGE_L31_SENSOR, d): selector.EntitySelector(selector.EntitySelectorConfig(domain="sensor")),
-            _opt(CONF_NOTIFY_SERVICE, d): selector.TextSelector(selector.TextSelectorConfig()),
             vol.Optional(CONF_NOTIFY_QUIET_START, default=d.get(CONF_NOTIFY_QUIET_START) or "23:00"): str,
             vol.Optional(CONF_NOTIFY_QUIET_END, default=d.get(CONF_NOTIFY_QUIET_END) or "07:00"): str,
             vol.Optional(
