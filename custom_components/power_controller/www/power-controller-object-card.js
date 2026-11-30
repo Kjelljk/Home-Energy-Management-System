@@ -61,12 +61,12 @@ class PowerControllerObjectCard extends HTMLElement {
   static getStubConfig(hass) {
     const ent = Object.keys(hass.states).find((e) => e.startsWith("sensor.") && hass.states[e].attributes?.entry_id
       && hass.states[e].attributes?.entities);
-    return { entity: ent || "", show_plan: true, show_distribution: true, show_targets: true };
+    return { entity: ent || "", show_plan: true, show_distribution: true, show_targets: true, show_correction: false };
   }
 
   setConfig(config) {
     if (!config || !config.entity) throw new Error("Choose the device's plan sensor (sensor.pc_<device>_plan)");
-    this._config = { show_plan: true, show_distribution: true, show_targets: true, ...config };
+    this._config = { show_plan: true, show_distribution: true, show_targets: true, show_correction: false, ...config };
     this._sig = "";
     if (this._hass) this._render();
   }
@@ -499,12 +499,19 @@ class PowerControllerObjectCard extends HTMLElement {
     const e = this._ents();
     const t = a.device_type;
     let f = "";
+    // 2.15.0: the household's ± correction (card option show_correction); comfort / eco stay as set
+    if (this._config.show_correction && t === "climate_heating" && e.temp_offset) {
+      const v = pcNum(this._val("offset", a.temp_offset)) ?? 0;
+      f += `<div class="stp corr"><button type="button" data-act="step" data-key="offset" data-d="-1" aria-label="Colder">−</button>
+        <output>${v > 0 ? "+" : v < 0 ? "−" : "±"}${Math.abs(v).toFixed(1)} °C<small>${v ? "Correction · until bedtime" : "Warmer / colder"}</small></output>
+        <button type="button" data-act="step" data-key="offset" data-d="1" aria-label="Warmer">+</button></div>`;
+    }
     if (this._config.show_targets) {
       if (t === "climate_heating") {
         const parts = [];
         if (e.comfort_temp) parts.push(this._stepper("comfort", this._val("comfort", a.comfort_temp), "°C", "Comfort", 1));
         if (e.eco_temp) parts.push(this._stepper("eco", this._val("eco", a.eco_temp), "°C", "Eco", 1));
-        if (parts.length) f = `<div class="${parts.length > 1 ? "row2" : ""}">${parts.join("")}</div>`;
+        if (parts.length) f += `<div class="${parts.length > 1 ? "row2" : ""}">${parts.join("")}</div>`;
         if (e.room_state) f += this._roomStateHtml(a);
       } else if (t === "climate_hotwater" && e.nominal_temp) {
         f = this._stepper("nominal", this._val("nominal", a.nominal_temp), "°C", "Nominal temperature", 0);
@@ -646,6 +653,7 @@ class PowerControllerObjectCard extends HTMLElement {
   _onStep(key, d, a, ctrl) {
     const e = this._ents();
     if (key === "car_limit") { const l = this._numLimits(e.car_current_limit, 6, 32, 1); this._step(key, a.car_current_limit_a, d, l.min, l.max, Math.max(1, l.step), (v) => this._setNumber(e.car_current_limit, v)); return; }
+    if (key === "offset") { this._step(key, a.temp_offset, d, -2.5, 2.5, 0.5, (v) => this._setNumber(e.temp_offset, v)); return; }
     if (key === "comfort") { const l = this._numLimits(e.comfort_temp, 10, 28, 0.5); this._step(key, a.comfort_temp, d, l.min, l.max, l.step, (v) => this._setNumber(e.comfort_temp, v)); }
     else if (key === "eco") { const l = this._numLimits(e.eco_temp, 5, 25, 0.5); this._step(key, a.eco_temp, d, l.min, l.max, l.step, (v) => this._setNumber(e.eco_temp, v)); }
     else if (key === "nominal") { const l = this._numLimits(e.nominal_temp, 40, 80, 1); this._step(key, a.nominal_temp, d, l.min, l.max, l.step, (v) => this._setNumber(e.nominal_temp, v)); }
@@ -798,6 +806,7 @@ class PowerControllerObjectCardEditor extends HTMLElement {
         entity: "Device plan sensor (sensor.pc_<device>_plan)", control_entity: "Control entity (optional, auto-detected)",
         name: "Name (optional)", icon: "Icon (optional)", show_plan: "Show 24-hour plan strip",
         show_distribution: "Show distribution status", show_targets: "Show target controls when committed",
+        show_correction: "Show warmer / colder (± 2.5 °C correction, reset at bedtime)",
       }[s.name] || s.name);
       this._form.addEventListener("value-changed", (ev) => {
         this._config = ev.detail.value;
@@ -813,8 +822,9 @@ class PowerControllerObjectCardEditor extends HTMLElement {
       { name: "show_plan", selector: { boolean: {} } },
       { name: "show_distribution", selector: { boolean: {} } },
       { name: "show_targets", selector: { boolean: {} } },
+      { name: "show_correction", selector: { boolean: {} } },
     ];
-    this._form.data = { show_plan: true, show_distribution: true, show_targets: true, ...this._config };
+    this._form.data = { show_plan: true, show_distribution: true, show_targets: true, show_correction: false, ...this._config };
   }
 }
 

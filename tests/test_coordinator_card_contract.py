@@ -1249,3 +1249,33 @@ def test_v2150_cold_comfort_start_moves_the_warmup_earlier(coordinator):
     assert c.warmup_margin[zid] == 30
     spec = c._device_spec("HP", {})
     assert spec["comfort_lead_min"] >= 30
+
+
+def test_v2150_temperature_correction_and_reset_at_sleep(coordinator):
+    """± correction: added to comfort and eco (which stay as set), max ±2.5 °C, reset when the house
+    goes to sleep (living room) or the bedroom itself goes to sleep."""
+    import asyncio
+    c = coordinator
+    c.schedule_save = lambda: None
+
+    async def _changed(**_k):
+        return None
+    c.async_settings_changed = _changed
+    started = []
+    c.hass.async_create_task = lambda co: (started.append(co), co.close())
+    c.occ_hour_states = [{"home_awake"}] * 72
+    c.occupancy_selected = "home_awake"
+    base = c._device_spec("HP", {})["target_temps_72h"][0]
+    asyncio.run(c.async_set_temp_offset("HP", 1.2))                     # rounded to 0.5 steps
+    assert c.temp_offset["HP"] == 1.0
+    assert c._device_spec("HP", {})["target_temps_72h"][0] == base + 1.0
+    asyncio.run(c.async_set_temp_offset("HP", 9))
+    assert c.temp_offset["HP"] == 2.5
+    a = c.device_attributes("HP")
+    assert a["temp_offset"] == 2.5 and a["entities"]["temp_offset"]
+    assert c._collect_store_data()["runtime"]["temp_offset"]["HP"] == 2.5
+    c._reset_offsets_at_sleep()                                          # awake: kept
+    assert c.temp_offset["HP"] == 2.5
+    c.occupancy_selected = "sleep"
+    c._reset_offsets_at_sleep()                                          # the house goes to sleep
+    assert "HP" not in c.temp_offset and started

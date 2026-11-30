@@ -39,6 +39,17 @@ keep Charge Control on (see 2.14.5 below).
   id are written to the log. Tip: newer OCPP integration versions restore the id from the meter values.
 
 ### Heating
+- **Warmer / colder correction (± 2.5 °C).** A new number per heating device,
+  `number.pc_<device>_temp_offset` (0.5 °C steps), is added to both comfort and eco – the comfort and eco
+  settings themselves stay as configured. A change replans and is sent at once. The correction is reset
+  to 0 when the room goes to sleep: the house for living rooms, the bedroom itself for bedrooms. The
+  object card shows − / + for it when the card option *Show warmer / colder* (`show_correction: true`) is
+  on – off by default, so it can be offered on some dashboards only. Comfort / eco stay on the card.
+- **On/off heaters: energy vs power.** An on/off heater runs at full power while its own thermostat has
+  it on, but over the hour it only uses its planned energy. The hour's energy budget (distribution and
+  the end-of-hour projection) now counts the planned energy, while the phase limits still count the full
+  power. Before, a heater that was on counted as full power for the rest of the hour, which held other
+  devices back and could trigger *Power is limited* although the hour was fine.
 - **Learned warm-up margin per zone (cold mornings).** At the start of each comfort period Power
   Controller checks how far below the comfort temperature the room was. Too cold: the warm-up starts
   15 min earlier per 0.5 °C (up to 30 min per morning, at most 2 h); warm in time: 5 min later again.

@@ -137,18 +137,28 @@ class PowerDistributor:
             modulating = self._modulating(dev, dtype)
             want_kw = p_nom if (not modulating or dev.get("priority_now")) else max(min_kw, min(p_nom, planned_kw))
             phase_headroom_kw = it_phase_amps_to_power_kw(min(avail_phase_a[p1], avail_phase_a[p2]))
-            max_grant_kw = min(want_kw, avail_tariff_kw, phase_headroom_kw)
+            on_off_heat = dtype == DeviceType.CLIMATE_HEATING and not modulating and not dev.get("priority_now")
+            # on/off heater: the budget must hold its planned energy rate, the phases its full power
+            tariff_need = min(want_kw, planned_kw) if on_off_heat else want_kw
+            max_grant_kw = min(want_kw, phase_headroom_kw) if avail_tariff_kw >= tariff_need - 1e-6 \
+                else min(want_kw, avail_tariff_kw, phase_headroom_kw)
 
             if max_grant_kw >= min_kw:
                 grant_kw = max_grant_kw if modulating else p_nom
                 grant_a = power_kw_to_it_phase_amps(grant_kw)
-                avail_tariff_kw -= grant_kw
+                # 2.15.0: an on/off heater gets full power while its own thermostat has it on (the
+                # phases must carry it), but over the hour it only uses its PLANNED energy – the
+                # thermostat cycles. The hour's energy budget is charged with that, not with p_nom.
+                on_off_heater = dtype == DeviceType.CLIMATE_HEATING and not modulating and not dev.get("priority_now")
+                avail_tariff_kw -= min(grant_kw, planned_kw) if on_off_heater else grant_kw
                 avail_phase_a[p1] -= grant_a
                 avail_phase_a[p2] -= grant_a
 
                 # Lending: the unused part of the reservation (on/off: all of it while idle;
                 # stepless: grant − live − margin). EV chargers do not lend (they ramp).
                 lend = 0.0 if dtype == DeviceType.EV_CHARGER else lendable_kw(grant_kw, live_kw, modulating)
+                if on_off_heater:
+                    lend = min(lend, min(grant_kw, planned_kw))   # never lend more than it took from the budget
                 if lend > 0.0:
                     lend_a = power_kw_to_it_phase_amps(lend)
                     lenders.append([eid, lend, lend])
