@@ -13,7 +13,7 @@
  * Data: websocket "power_controller/overview" every 10 s; recorder history/statistics every 60 s.
  * Styling: Home Assistant theme variables only. No external dependencies.
  */
-const PCP_VERSION = "2.15.2";
+const PCP_VERSION = "2.16.0";
 const PCP_IMG = "/power_controller_frontend/img";
 const PCP_COLORS = ["#f97316", "#8b5cf6", "#06b6d4", "#22c55e", "#ec4899", "#eab308", "#3b82f6", "#14b8a6", "#ef4444", "#a855f7"];
 const PCP_STATUS = {
@@ -27,7 +27,7 @@ const PCP_OCC = {
 const PCP_TYPE = { climate_heating: "Heating", climate_hotwater: "Hot water", ev_charger: "EV charger", switch: "Switch", appliance: "Appliance", simple_appliance: "Simple appliance" };
 const PCP_TABS = [["ov", "Overview"], ["pr", "Price"], ["pl", "Plan"], ["di", "Distribution"], ["dv", "Devices"], ["se", "Settings"]];
 // 2.15.0: Settings has its own menu; Schedules and Priorities moved in here
-const PCP_SUBS = [["gen", "General"], ["sch", "Schedules"], ["pri", "Priorities"], ["tar", "Grid tariff"], ["mod", "Learned models"], ["not", "Notifications"]];
+const PCP_SUBS = [["gen", "General"], ["sch", "Schedules"], ["prs", "Presence"], ["pri", "Priorities"], ["tar", "Grid tariff"], ["mod", "Learned models"], ["not", "Notifications"]];
 const PCP_CAT = { alarm: "Alarm", error: "Error", irregular: "Irregular", prewarning: "Early warning", decision: "Decision", info: "Info" };
 /* ---- help texts for the Settings page (key = entity key) ---- */
 const PCP_HELP = {
@@ -455,6 +455,13 @@ class PowerControllerPanel extends HTMLElement {
           <div class="setg" id="setg"></div>
           </div>
           <div data-subv="sch" hidden><div id="houseb"></div><div class="setg tzg" id="schb"></div></div>
+          <div data-subv="prs" hidden>
+          <div class="hd" style="margin:0 0 10px"><div><h2>Presence</h2><div class="hint">Connect your presence automation through a text entity (input_text). For each choice of
+            Mode and Occupancy, list the texts that mean it. With <i>Auto change</i> on, Power Controller switches when the text changes to one of them.
+            Upper/lower case and spaces around the text do not matter.</div></div></div>
+          <div class="card mb" id="prsst"></div>
+          <div class="setg tzg" id="prsmap"></div>
+          </div>
           <div data-subv="pri" hidden><div class="row">
           <div class="card"><div class="hd"><div><h2>Priority order</h2><div class="hint" id="prh"></div></div>
             <div class="seg" id="pt"><button type="button" data-t="plan" aria-pressed="true">Planning</button><button type="button" data-t="dist" aria-pressed="false">Distribution</button></div></div>
@@ -599,6 +606,7 @@ class PowerControllerPanel extends HTMLElement {
     if (this._tab === "se") {
       if (this._sub === "pri") this._renderPrio();
       else if (this._sub === "sch") { this._renderHouse(d); this._renderSchedules(d); }
+      else if (this._sub === "prs") this._renderPresence(d);
       else this._renderSettings(d);
     }
   }
@@ -1034,6 +1042,77 @@ class PowerControllerPanel extends HTMLElement {
       ws({ action: "errors_only", service: b.dataset.eo, value: v });
     }));
     box.querySelector("#naddb")?.addEventListener("click", () => ws({ action: "add", service: box.querySelector("#nadd").value }, "Receiver added"));
+  }
+
+  // 2.15.2: presence input_text -> Mode / Occupancy
+  _renderPresence(d) {
+    const r = this.shadowRoot, st = r.getElementById("prsst"), mp = r.getElementById("prsmap");
+    if (!st || !mp) return;
+    const p = d.presence || {};
+    const active = r.activeElement;
+    const ws = async (payload, done) => {
+      try {
+        const res = await this._hass.callWS({ type: "power_controller/presence", ...payload });
+        this._data.presence = res; this._prsSig = null; this._prsMapSig = null;
+        this._renderPresence(this._data); if (done) this._say(done);
+      } catch (err) { this._say(`Not saved: ${err?.message || err}`); }
+    };
+    const occL = Object.fromEntries((p.options?.occupancy || []).map(([k, l]) => [k, l]));
+    const ent = p.entity ? this._hass?.states?.[p.entity] : null;
+    const sig = JSON.stringify([p.entity, p.value, p.auto, p.matches, p.current, p.last]);
+    if (sig !== this._prsSig) {
+      this._prsSig = sig;
+      const val = p.value === null || p.value === undefined ? "–" : (p.value === "" ? "(empty)" : p.value);
+      const m = p.matches || {}, matchTxt = [m.mode ? `Mode ${m.mode}` : "", m.occupancy ? `Occupancy ${occL[m.occupancy] || m.occupancy}` : ""].filter(Boolean).join(" · ");
+      const last = p.last;
+      st.innerHTML = p.entity ? `<div class="hd"><h2>${pE(ent?.attributes?.friendly_name || p.entity)}</h2>
+          <button type="button" class="tg" role="switch" id="prsauto" aria-checked="${!!p.auto}">Auto change<span class="k"></span></button></div>
+        <div class="kv"><span>Entity</span><b>${pE(p.entity)}</b>
+          <span>Text now</span><b>${pE(val)}</b>
+          <span>Means</span><b>${pE(matchTxt || "nothing (no match below)")}</b>
+          <span>Power Controller now</span><b>Mode ${pE(p.current?.mode || "–")} · ${pE(occL[p.current?.occupancy] || "Occupancy not set")}</b>
+          ${last ? `<span>Last change from presence</span><b>${pHH(new Date(last.ts))} “${pE(last.value)}” → ${Object.keys(last.changed || {}).length ? pE(Object.entries(last.changed).map(([k, v]) => k === "mode" ? `Mode ${v}` : `Occupancy ${occL[v] || v}`).join(" · ")) : "already set"}</b>` : ""}</div>
+        <div class="hint">${p.auto ? "Auto change is on: a new text that matches below sets Mode and/or Occupancy at once (the current text was applied when you turned it on). You can still change the selects by hand; the next change of the text wins."
+          : "Auto change is off: the text is only shown here. Turn it on to let the presence automation set Mode and Occupancy."}</div>`
+        : `<div class="hd"><h2>No presence entity</h2><a class="btn" href="/config/integrations/integration/power_controller">Open integration settings</a></div>
+           <div class="hint">Choose your input_text under Configure → Sensors and general settings → <i>Presence state from your presence automation</i>. You can still prepare the texts below.</div>`;
+      st.querySelector("#prsauto")?.addEventListener("click", (e) => {
+        const v = e.currentTarget.getAttribute("aria-checked") !== "true";
+        ws({ action: "auto", value: v }, v ? "Auto change on" : "Auto change off");
+      });
+    }
+    if (active && mp.contains(active) && active.tagName === "INPUT") return;   // typing: keep the field
+    const msig = JSON.stringify([p.map, p.seen, p.options]);
+    if (msig === this._prsMapSig) return;
+    this._prsMapSig = msig;
+    const titles = { mode: ["Mode", "Home, Away or Arriving. Away lowers heating to the out-of-town temperature; Arriving heats up for the arrival time."],
+      occupancy: ["Occupancy", "The situation right now: home and awake, sleeping or away. Later hours follow the house schedule."] };
+    const seen = p.seen || [];
+    mp.innerHTML = ["mode", "occupancy"].map((sel) => `<div class="card"><div class="hd"><div><h2>${titles[sel][0]}</h2><div class="hint">${titles[sel][1]}</div></div></div>
+      ${(p.options?.[sel] || []).map(([opt, label]) => {
+        const list = p.map?.[sel]?.[opt] || [];
+        return `<div class="prow"><b>${pE(label)}</b><div class="pchips">${list.map((x, i) => `<span class="chip c-info pchip">${pE(x)}<button type="button" aria-label="Remove ${pE(x)}" data-del="${sel}|${pE(opt)}|${i}">×</button></span>`).join("") || `<span class="hint">no texts</span>`}</div>
+          <div class="tzb sf"><input type="text" maxlength="255" list="prs-seen" placeholder="Add text…" aria-label="Text that means ${pE(label)}" data-add="${sel}|${pE(opt)}"><button type="button" class="btn" data-addb="${sel}|${pE(opt)}">Add</button></div></div>`;
+      }).join("")}</div>`).join("")
+      + `<datalist id="prs-seen">${seen.map((x) => `<option value="${pE(x)}"></option>`).join("")}</datalist>`
+      + (seen.length ? `<div class="card"><div class="hd"><h2>Texts seen recently</h2></div><div class="pchips">${seen.map((x) => `<span class="chip c-mut">${pE(x)}</span>`).join("")}</div>
+          <div class="hint" style="margin-top:6px">The last values the presence entity had. They are offered when you type in the fields above.</div></div>` : "");
+    const save = (sel, opt, list, done) => ws({ action: "set_states", selector: sel, option: opt, states: list }, done);
+    mp.querySelectorAll("[data-del]").forEach((b) => b.addEventListener("click", () => {
+      const [sel, opt, i] = b.dataset.del.split("|");
+      const list = (p.map?.[sel]?.[opt] || []).filter((_, k) => k !== Number(i));
+      save(sel, opt, list, "Text removed");
+    }));
+    const add = (key) => {
+      const [sel, opt] = key.split("|");
+      const inp = mp.querySelector(`[data-add="${CSS.escape(key)}"]`), v = (inp?.value || "").trim();
+      if (!v) return;
+      inp.value = ""; inp.blur();
+      const other = Object.entries(p.map?.[sel] || {}).find(([o, l]) => o !== opt && l.some((x) => x.trim().toLowerCase() === v.toLowerCase()));
+      save(sel, opt, [...(p.map?.[sel]?.[opt] || []), v], other ? `“${v}” moved here from ${sel === "occupancy" ? occL[other[0]] || other[0] : other[0]}` : "Text added");
+    };
+    mp.querySelectorAll("[data-addb]").forEach((b) => b.addEventListener("click", () => add(b.dataset.addb)));
+    mp.querySelectorAll("[data-add]").forEach((i) => i.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); add(i.dataset.add); } }));
   }
 
   _help(text, extra = "") {
@@ -2225,6 +2304,12 @@ class PowerControllerPanel extends HTMLElement {
     .tabs button{font-size:13px;padding:7px 14px}
     .subs{margin:0 0 14px;flex-wrap:wrap}
     .nrow.rcv{grid-template-columns:1fr auto auto;align-items:center}
+    .prow{display:grid;grid-template-columns:minmax(110px,auto) 1fr auto;gap:8px;align-items:center;padding:8px 0;border-top:1px solid var(--divider-color);font-size:13px}
+    .prow .tzb{margin-top:0;flex-wrap:nowrap}
+    @media (max-width:640px){.prow{grid-template-columns:1fr}}
+    .pchips{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+    .pchip{display:inline-flex;align-items:center;gap:4px;font-size:12px}
+    .pchip button{border:0;background:none;color:inherit;cursor:pointer;font:inherit;font-size:14px;line-height:1;padding:0 2px}
     .subs button{font-size:13px;padding:6px 12px}
     .fsable{position:relative}.fsb{position:absolute;top:10px;right:10px;z-index:3;width:30px;height:30px;border-radius:8px;border:1px solid var(--divider-color);background:var(--card-background-color);color:var(--secondary-text-color);cursor:pointer;display:grid;place-items:center;opacity:.7}
     .fsb:hover{opacity:1}.fsable>.hd{padding-right:38px}

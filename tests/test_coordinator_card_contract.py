@@ -1308,3 +1308,44 @@ def test_v2150_notification_receivers_from_the_panel(coordinator):
     groups = c._settings_entities()
     assert not any(e["key"] == "tariff" for g in groups if g["title"] == "Price" for e in g["entities"])
     assert any(g.get("section") == "tar" and g["title"] == "Capacity step" for g in groups)
+
+
+def test_v2152_presence_input_text_sets_mode_and_occupancy(coordinator):
+    import asyncio
+    c = coordinator
+    c.schedule_save = lambda: None
+    calls = []
+
+    async def _changed(**k):
+        calls.append(k)
+    c.async_settings_changed = _changed
+    c.async_update_listeners = lambda: None
+    tasks = []
+    c.hass.async_create_task = lambda co: tasks.append(co)
+    c.hub_entry.data["presence_entity"] = "input_text.presence"
+    states = {"input_text.presence": _State("home")}
+    old_get = c.hass.states.get
+    c.hass.states.get = lambda e: states.get(e) or old_get(e)
+
+    asyncio.run(c.async_presence_action("set_states", {"selector": "mode", "option": "Away", "states": ["away"]}))
+    asyncio.run(c.async_presence_action("set_states", {"selector": "occupancy", "option": "away_work", "states": ["away"]}))
+    asyncio.run(c.async_presence_action("set_states", {"selector": "occupancy", "option": "sleep", "states": ["sleep"]}))
+    assert not calls                                                   # Auto change off: nothing set
+
+    ev = lambda old, new: types.SimpleNamespace(data={"old_state": _State(old), "new_state": _State(new)})  # noqa: E731
+    c._handle_presence_event(ev("home", "away"))
+    assert not tasks and c.mode.value == "Home" and c.presence.seen[0] == "away"
+
+    states["input_text.presence"] = _State("sleep")
+    p = asyncio.run(c.async_presence_action("auto", {"value": True}))  # on: the current text applies at once
+    assert c.occupancy_selected == "sleep" and calls[-1] == {"immediate": True}
+    assert p["auto"] and p["matches"] == {"occupancy": "sleep"} and p["last"]["changed"] == {"occupancy": "sleep"}
+
+    c._handle_presence_event(ev("sleep", "Away "))
+    asyncio.run(tasks.pop())
+    assert c.mode.value == "Away" and c.occupancy_selected == "away_work"
+    n = len(calls)
+    c._handle_presence_event(ev("Away ", "Away "))                     # attribute change only
+    assert not tasks and len(calls) == n
+    assert c._collect_store_data()["settings"]["presence"]["auto"] is True
+    assert c.overview_payload()["presence"]["entity"] == "input_text.presence"

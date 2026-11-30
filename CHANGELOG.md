@@ -1,5 +1,20 @@
 # Changelog
 
+## 2.16.0
+
+### Presence from your own automation
+- **New optional setting:** *Presence state from your presence automation* (Configure → Sensors and
+  general settings). Choose the input_text your presence automation writes to.
+- **New page Settings → Presence:** for each choice of **Mode** (Home, Away, Arriving) and **Occupancy**
+  (Home and awake, Sleeping, Away), list the texts that mean it. Recently seen texts are suggested while
+  you type. A text belongs to one choice per select (adding it elsewhere moves it); the same text may set
+  both Mode and Occupancy. Case and surrounding spaces are ignored.
+- **Auto change** toggle: when on, Power Controller sets Mode and/or Occupancy as soon as the text
+  changes to a listed value, and replans at once (the new setpoints go out without command patience).
+  Turning it on applies the current text immediately. Manual changes of the selects still work; the next
+  change of the text wins. The page shows the text now, what it means, and the last change it caused.
+- The setting is stored with the other panel settings (`presence` in the store: auto, map, seen).
+
 ## 2.15.2
 
 Fix found right after 2.15.1, on the heating cards.
