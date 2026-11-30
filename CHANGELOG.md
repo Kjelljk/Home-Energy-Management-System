@@ -1,5 +1,29 @@
 # Changelog
 
+## 2.15.1
+
+Review of 2.15.0 in the panel and on the cards.
+
+### Panel
+- **Capacity step selector** moved from General → Price to Settings → Grid tariff, next to the price lists.
+- **Devices page, new layout:** each group (Heating, EV charging, Appliances, Hot water, Switches) is a
+  framed block with an icon, its name and the number of devices; its cards are packed in columns inside
+  it. Small groups sit side by side in one row, so the page stays compact and it is clear where a card
+  belongs.
+- **Schedules:** own schedules are painted like the house schedule – *Awake · comfort* (green) and
+  *Sleep · eco* (blue) instead of on/off. Both grids show every hour (00–23) on top.
+
+### Cards
+- **Card options are separate:** the bedroom buttons (*Follow the house / Sleeping / Awake*) have their own
+  card option *Show bedroom sleep buttons* (`show_room_state`, on by default) – before, they were shown or
+  hidden together with Comfort / Eco (*Show target controls*).
+
+### Notifications
+- **Receivers are chosen on the panel** (Settings → Notifications): add any number of notify services
+  from a list of the ones Home Assistant has, remove them, and mark a receiver *Errors only*. Nothing is
+  hard-coded; the single service field in the integration options is gone – a service entered there
+  before becomes the first receiver. The test message goes to every receiver.
+
 ## 2.15.0
 
 Second round of the owner's operating experience. Also contains the last two 2.14.5 changes, which
@@ -10,19 +34,6 @@ keep Charge Control on (see 2.14.5 below).
 - **Settings has its own menu:** General · Schedules · Priorities · Grid tariff · Learned models (thermal,
   hot water, appliance registers) · Notifications. *Priorities* and *Schedules* moved there from the top
   bar, which now has Overview · Price · Plan · Distribution · Devices · Settings.
-- **Capacity step selector** moved from General → Price to Settings → Grid tariff, next to the price lists.
-- **Devices page, new layout:** each group (Heating, EV charging, Appliances, Hot water, Switches) is a
-  framed block with an icon, its name and the number of devices; its cards are packed in columns inside
-  it. Small groups sit side by side in one row, so the page stays compact and it is clear where a card
-  belongs.
-- **Schedules:** own schedules are painted like the house schedule – *Awake · comfort* (green) and
-  *Sleep · eco* (blue) instead of on/off. Both grids show every hour (00–23) on top.
-
-### Notifications
-- **Receivers are chosen on the panel** (Settings → Notifications): add any number of notify services
-  from a list of the ones Home Assistant has, remove them, and mark a receiver *Errors only*. Nothing is
-  hard-coded; the single service field in the integration options is gone – a service entered there
-  before becomes the first receiver. The test message goes to every receiver.
 
 ### House schedule (replaces the wake / leave / return / bedtime times)
 - **A week grid on the Schedules page** with three states – *Home & awake*, *Away*, *Sleeping* – painted in
@@ -63,9 +74,6 @@ keep Charge Control on (see 2.14.5 below).
   to 0 when the room goes to sleep: the house for living rooms, the bedroom itself for bedrooms. The
   object card shows − / + for it when the card option *Show warmer / colder* (`show_correction: true`) is
   on – off by default, so it can be offered on some dashboards only. Comfort / eco stay on the card.
-- **Card options are separate:** the bedroom buttons (*Follow the house / Sleeping / Awake*) have their own
-  card option *Show bedroom sleep buttons* (`show_room_state`, on by default) – before, they were shown or
-  hidden together with Comfort / Eco (*Show target controls*).
 - **On/off heaters: energy vs power.** An on/off heater runs at full power while its own thermostat has
   it on, but over the hour it only uses its planned energy. The hour's energy budget (distribution and
   the end-of-hour projection) now counts the planned energy, while the phase limits still count the full
