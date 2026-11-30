@@ -12,7 +12,7 @@
  * Styling: only Home Assistant theme variables – follows the active (custom) theme.
  * No external dependencies.
  */
-const PC_CARD_VERSION = "2.14.5";
+const PC_CARD_VERSION = "2.15.0";
 
 const PC_STATUS = {
   running: { label: "Running", color: "var(--success-color, #43a047)", pulse: true },
@@ -209,7 +209,7 @@ class PowerControllerObjectCard extends HTMLElement {
       const p = a.program ? ` · ${a.program_name || a.program}` : "";
       if (a.appliance_state_class === "delayed" && a.start_at) return `Starts ${this._when(a.start_at)}${p}`;
       if (a.appliance_state_class === "running") return `Running${p}${a.finish_at ? ` · done ${pcHHMM(new Date(a.finish_at))}` : ""}`;
-      return `${PC_APPL_STATE[a.appliance_state_class] || "–"}${a.appliance_state ? ` (${a.appliance_state})` : ""}`;
+      return this._applState(a);
     }
     if (t === "simple_appliance") return a.running
       ? `Running${pcNum(a.remaining_min) !== null ? ` · ≈ ${Math.max(1, a.remaining_min)} min left` : ""}`
@@ -389,6 +389,16 @@ class PowerControllerObjectCard extends HTMLElement {
 
   _detailsOpen() { try { return localStorage.getItem(`pc-card-details:${this._config.entity}`) === "1"; } catch (_) { return false; } }
 
+  /* Friendly state only (2.15.0): the class text, plus the device's own state when it says more
+     (e.g. "Off / ready · Pause"). Raw Home Connect keys are never shown. */
+  _applState(a) {
+    const base = PC_APPL_STATE[a.appliance_state_class] || "–";
+    const own = a.appliance_state;
+    if (!own || /\.|EnumType/.test(own)) return base;
+    const same = base.toLowerCase().includes(own.toLowerCase()) || ["ready", "inactive", "run", "finished"].includes(own.toLowerCase());
+    return same ? base : `${base} · ${own}`;
+  }
+
   _when(iso) {
     const d = new Date(iso), now = new Date();
     const day = d.toDateString() === now.toDateString() ? "" : `${d.toLocaleDateString(undefined, { weekday: "short" })} `;
@@ -399,7 +409,7 @@ class PowerControllerObjectCard extends HTMLElement {
     const rows = [];
     const cls = a.appliance_state_class;
     const pname = a.program_name || a.program;
-    rows.push(["State", `${PC_APPL_STATE[cls] || "–"}${a.appliance_state ? ` (${a.appliance_state})` : ""}`]);
+    rows.push(["State", this._applState(a)]);
     if (a.program) rows.push(["Program", pname !== a.program ? `${pname} (${a.program})` : pname]);
     if (cls === "delayed" && a.start_at) rows.push(["Starts", this._when(a.start_at)]);
     if (a.finish_at && cls !== "idle") rows.push(["Finished", this._when(a.finish_at)]);

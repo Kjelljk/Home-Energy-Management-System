@@ -4,7 +4,7 @@
 without the earlier conversation. Read this first, then `README.md` (features) and
 `CHANGELOG.md` (per version).
 
-**Current version:** 2.14.5. **Repository:** https://github.com/Kjelljk/Home-Energy-Management-System (public). **Status:**
+**Current version:** 2.15.0 (in progress). **Repository:** https://github.com/Kjelljk/Home-Energy-Management-System (public). **Status:**
 - Pure-Python engines: unit-tested (154 tests pass, ~2 s).
 - HA layer: options flow and the card contract/panel feed are exercised with HA stubs. Running in
   the owner's Home Assistant since 2.13.1; 2.14.0 reviewed in HA, 2.14.2 run there (EV start still failed → 2.14.3).

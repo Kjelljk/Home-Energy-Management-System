@@ -175,7 +175,7 @@ from .occupancy import (
 )
 from .hotwater_model import HotWaterModel
 from .appliance_model import (
-    ApplianceModel, classify as appl_classify, detect_roles, parse_duration_h, parse_timestamp, program_key,
+    ApplianceModel, classify as appl_classify, detect_roles, parse_duration_h, parse_timestamp, pretty_state, program_key,
 )
 from .shadow import ShadowEvaluator
 from .status_text import build_status
@@ -235,6 +235,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # None until first set -> initialised from the schedule at start-up
         self.occupancy_selected: str | None = None
         self.room_state: dict[str, dict[str, str]] = {}
+        self.ev_tx_cache: dict[str, int] = {}        # eid -> last valid transaction id of this plug-in (2.15.0)
         self.schedules = ScheduleStore()                  # own schedules (2.14.0)
         self._sa_started: dict[str, datetime] = {}       # simple appliance -> start of the run in progress   # bedroom -> {"state", "since"} (own sleep selector)
         # plan vs. actual per finished hour (7 days)
@@ -326,6 +327,8 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._setpoint_mismatch_since: dict[str, datetime] = {}
         self.last_call_error: str | None = None
         self._climate_error: dict[str, str] = {}
+        self._temp_sig: tuple | None = None                   # temperature settings signature (2.15.0)
+        self._temp_changed_at: datetime | None = None
         self._user_change_ts: datetime | None = None         # occupancy / bedroom / mode changed (2.14.5)             # eid -> "HH:MM error" of the last rejected setpoint
         self._ocpp_rejected: dict[str, datetime] = {}
         # EV start sequence (2.14.2): Charge Control on -> wait for the session -> then the current
@@ -647,6 +650,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._ev_was_connected.update({k: bool(v) for k, v in rt.get("ev_connected", {}).items()})
         sel = rt.get("occupancy_selected")
         self.occupancy_selected = sel if sel in OCC_SELECT_OPTIONS else None
+        self.ev_tx_cache.update({k: int(v) for k, v in rt.get("ev_tx_cache", {}).items() if str(v).isdigit() and int(v) > 0})
         self.room_state.update({k: dict(v) for k, v in rt.get("room_state", {}).items()
                                 if isinstance(v, dict) and v.get("state") in ROOM_STATES})
 
@@ -689,6 +693,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "runtime_hours": dict(self.runtime_hours),
             "occupancy_selected": self.occupancy_selected,
             "room_state": dict(self.room_state),
+            "ev_tx_cache": dict(self.ev_tx_cache),
             "ev_deadline_enabled": dict(self.ev_deadline_enabled),
             "ev_min_soc_enabled": dict(self.ev_min_soc_enabled),
             "ev_min_soc": dict(self.ev_min_soc),
@@ -1972,6 +1977,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._update_ev_checks(now)
         self._update_appliances(now)
         self._update_simple_appliances(now)
+        self._watch_temperature_settings(now)
 
         dist_inputs = []
         for eid in self.device_entries:
@@ -2080,6 +2086,29 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                         self.mode = GridMode.ARRIVING
                         self.schedule_save()
                         break
+
+    TEMP_SETTING_KEYS = (CONF_COMFORT_TEMP_ENTITY, CONF_ECO_TEMP_ENTITY, CONF_OOT_TEMP_ENTITY,
+                         CONF_NOMINAL_TEMP_ENTITY, CONF_MIN_TEMP_ENTITY)
+    SETTING_SETTLE_S = 15          # wait until the value has stopped changing (e.g. several + presses)
+
+    def _watch_temperature_settings(self, now: datetime) -> None:
+        """Comfort / eco / out-of-town / hot-water temperatures are entities chosen by the user
+        (e.g. input_number). A change replans within ~15 s and sends the new setpoint at once
+        (2.15.0) instead of waiting for the next hourly plan."""
+        sig = tuple((eid, k, self._read_float(self.device_cfg(eid).get(k)))
+                    for eid in sorted(self.device_entries) for k in self.TEMP_SETTING_KEYS
+                    if self.device_cfg(eid).get(k))
+        if self._temp_sig is None:
+            self._temp_sig = sig
+            return
+        if sig != self._temp_sig:
+            self._temp_sig = sig
+            self._temp_changed_at = now
+            return
+        if self._temp_changed_at is not None and (now - self._temp_changed_at).total_seconds() >= self.SETTING_SETTLE_S:
+            self._temp_changed_at = None
+            _LOGGER.info("Temperature setting changed – replanning")
+            self.hass.async_create_task(self.async_settings_changed(reprice=False, immediate=True))
 
     def _can_switch(self, eid: str, now: datetime, min_s: int) -> bool:
         last = self._last_switch_ts.get(eid)
@@ -2587,7 +2616,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # more charging is planned is the session ended. Without a transaction id 0 A cannot be
             # sent, so the session is ended instead (the car must not keep charging).
             more = self.ev_plugged_in(d) and self.planned_next_start(eid, now) is not None
-            if active and more and self.ev_transaction_id(d) is not None:
+            if active and more and self.ev_transaction_id(d, eid) is not None:
                 if self._last_ev_target_a.get(eid) != 0 and may:
                     if await self._send_ev_limit(eid, d, 0, now):
                         self._last_switch_ts[eid] = now
@@ -2597,7 +2626,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 return
             # done (or no session to pause): 0 A on the running transaction first, then Charge Control off
             if (active or switch_on) and may:
-                if self._last_ev_target_a.get(eid) != 0 and self.ev_transaction_id(d) is not None:
+                if self._last_ev_target_a.get(eid) != 0 and self.ev_transaction_id(d, eid) is not None:
                     await self._send_ev_limit(eid, d, 0, now)
                 if charge_sw and await self._safe_call("switch", "turn_off", {"entity_id": charge_sw}, blocking=True):
                     self._last_switch_ts[eid] = now
@@ -2640,7 +2669,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         last_cmd = self._last_ocpp_cmd_ts.get(eid)
         # a transaction appeared since the last command (charging just started): bind the
         # current to it at once with a TxProfile
-        tx_new = self.ev_transaction_id(d) is not None and self._last_ev_cmd_kind.get(eid) != "tx_profile"
+        tx_new = self.ev_transaction_id(d, eid) is not None and self._last_ev_cmd_kind.get(eid) != "tx_profile"
         # patient: only meaningful changes, at most every few minutes; reductions go out at
         # once only when the hour allowance or a phase is at risk (never increases)
         if just_started or tx_new or should_send_command(prev, target_a, last_cmd, now, self.control.ev_min_delta_a,
@@ -2735,14 +2764,44 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             p = min(p, self.ev_max_current_a(d) * 230.0 / 1000.0)
         return p
 
-    def ev_transaction_id(self, d: dict) -> int | None:
+    def ev_transaction_id(self, d: dict, eid: str | None = None) -> int | None:
+        """Transaction id from the OCPP sensor. With ``eid`` (2.15.0): the last valid id of this
+        plug-in is remembered (also across HA restarts) and used while the sensor shows 0 but the
+        session clearly runs – Charge Control on and the connector Charging / Suspended. Older OCPP
+        integration versions lose the id on a restart or reconnect while the charger keeps charging."""
         ent = d.get(CONF_EV_TRANSACTION_SENSOR)
         st = self.hass.states.get(ent) if ent else None
-        return parse_transaction_id(st.state if st else None)
+        tid = parse_transaction_id(st.state if st else None)
+        if eid is None:
+            return tid
+        if tid is not None:
+            if self.ev_tx_cache.get(eid) != tid:
+                _LOGGER.info("EV %s: transaction id %s (was %s)", eid, tid, self.ev_tx_cache.get(eid))
+                self.ev_tx_cache[eid] = tid
+                self.schedule_save()
+            return tid
+        cached = self.ev_tx_cache.get(eid)
+        if cached is None:
+            return None
+        raw, _ = self.ev_status(d)
+        norm = raw.replace(" ", "").replace("_", "").lower() if raw else None
+        sw = d.get(CONF_EV_CHARGE_SWITCH)
+        sw_st = self.hass.states.get(sw) if sw else None
+        running = (norm in ("charging", "suspendedev", "suspendedevse")
+                   and (sw_st is None or sw_st.state == "on") and self.ev_plugged_in(d))
+        if running:
+            return cached
+        if norm in ("available", "finishing", "unavailable", "faulted") or not self.ev_plugged_in(d):
+            _LOGGER.info("EV %s: session ended – forgetting transaction id %s", eid, cached)
+            self.ev_tx_cache.pop(eid, None)
+            self.schedule_save()
+        return None
 
     async def _send_ev_limit(self, eid: str, d: dict, limit_a: int, now: datetime) -> bool:
         """ocpp.set_charge_rate with a TxProfile on the active transaction – nothing without one."""
-        data = ocpp_charge_rate_data(limit_a, int(d.get(CONF_EV_CONN_ID) or 1), self.ev_transaction_id(d))
+        tid = self.ev_transaction_id(d, eid)
+        from_cache = tid is not None and self.ev_transaction_id(d) is None
+        data = ocpp_charge_rate_data(limit_a, int(d.get(CONF_EV_CONN_ID) or 1), tid)
         if data is None:
             self._ev_last_action[eid] = ("waiting for the transaction id – no current sent" if d.get(CONF_EV_TRANSACTION_SENSOR)
                                          else "no transaction sensor configured – the current cannot be set")
@@ -2752,6 +2811,14 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._last_ev_target_a[eid] = int(limit_a)
             self._last_ocpp_cmd_ts[eid] = now
             self._last_ev_cmd_kind[eid] = "tx_profile"
+            if from_cache:
+                self._ev_last_action[eid] = f"{limit_a} A on transaction {tid} (remembered – the sensor shows 0)"
+        elif from_cache:
+            # the remembered transaction is gone: forget it (the charger keeps its last limit)
+            _LOGGER.info("EV %s: remembered transaction %s rejected – forgetting it", eid, tid)
+            self.ev_tx_cache.pop(eid, None)
+            self.schedule_save()
+            self._ev_last_action[eid] = f"remembered transaction {tid} not accepted {now:%H:%M}"
         else:
             _LOGGER.warning("EV %s: set_charge_rate %s A was not accepted (data: %s)", eid, limit_a, data)
             self._ocpp_rejected[eid] = now
@@ -2978,7 +3045,8 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             s_ = self.appliance_status(eid, now)
             entities.update(committed=None, priority_now=None, **{f"appl_{k}": v for k, v in s_["roles"].items()})
             iso = lambda v: v.isoformat() if v else None  # noqa: E731
-            extra = {"appliance_state": s_["state"], "appliance_state_class": s_["state_class"],
+            extra = {"appliance_state": pretty_state(s_["state"]), "appliance_state_raw": s_["state"],
+                     "appliance_state_class": s_["state_class"],
                      "program": s_["program"], "program_name": s_["program_name"],
                      "start_at": iso(s_["start_at"]), "finish_at": iso(s_["finish_at"]),
                      "remaining_h": s_["remaining_h"], "progress": s_["progress"],

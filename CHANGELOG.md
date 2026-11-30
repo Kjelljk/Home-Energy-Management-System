@@ -1,5 +1,34 @@
 # Changelog
 
+## 2.15.0 (in progress)
+
+Second round of the owner's operating experience. Also contains the last two 2.14.5 changes, which
+were not in the merged 2.14.5 release: immediate setpoints after household changes, and EV pauses that
+keep Charge Control on (see 2.14.5 below).
+
+### Grid tariff
+- **The accepted capacity step ends with the month.** The plan used this month's step in use (incl. an
+  accepted higher step) also for the hours of the next month. Hours in the next month now use the
+  selected step, as the counters reset at midnight.
+
+### EV / OCPP
+- **Transaction id remembered during the session.** Older versions of the OCPP integration lose the
+  transaction id (the sensor shows 0) after an HA restart or a reconnect while the charger keeps
+  charging; Power Controller then could not change the current ("waiting for the transaction id").
+  The last valid id of the plug-in session is now remembered (also across restarts) and used while
+  Charge Control is on and the connector is Charging / Suspended. If the charger rejects it, it is
+  forgotten; it is also forgotten when the session ends (Available / Finishing / unplugged). Changes of the
+  id are written to the log. Tip: newer OCPP integration versions restore the id from the meter values.
+
+### Heating
+- **Comfort / eco changes replan at once.** A change of a comfort, eco, out-of-town or hot-water
+  temperature entity starts a new plan about 15 s after the last change and sends the new setpoint at
+  once – before, it waited for the next hourly plan.
+
+### Appliances
+- **No raw Home Connect keys on the card** (e.g. `BSH.Common.EnumType.OperationState.DelayedStart`):
+  only friendly texts ("Delayed start", "Finished"). The raw value stays available in the attributes.
+
 ## 2.14.5
 
 ### Heating

@@ -1136,3 +1136,79 @@ def test_v2145_occupancy_change_skips_command_patience(coordinator):
     assert c.command_interval_s("HP", NOW) == 0.0                         # first command after the change
     c._last_switch_ts["HP"] = c._user_change_ts + timedelta(seconds=10)  # that command went out
     assert c.command_interval_s("HP", NOW) == 1800.0
+
+
+def test_v2150_transaction_id_remembered_while_the_session_runs(coordinator):
+    """Owner's screenshot: charging at 13 A, Charge Control on, transaction id 0 -> 'waiting for the
+    transaction id'. The last valid id of this plug-in is used while the session runs."""
+    import asyncio
+    import json
+    from custom_components.power_controller.const import DeviceAllocation, DistStatus
+
+    calls = []
+    reject = {"on": False}
+
+    class Services:
+        def has_service(self, d, s):
+            return True
+
+        async def async_call(self, d, s, data, blocking=False, return_response=False):
+            calls.append((d, s, data))
+            if reject["on"] and s == "set_charge_rate":
+                raise RuntimeError("Rejected: unknown transaction")
+
+    class _St:
+        def __init__(self, s): self.state, self.attributes = s, {}
+    c = coordinator
+    st = {"switch.charge": _St("on"), "sensor.tx": _St("812"), "sensor.status": _St("Charging")}
+    old_get = c.hass.states.get
+    c.hass.states = type("S", (), {"get": staticmethod(lambda e: st.get(e) or old_get(e))})()
+    c.hass.services = Services()
+    c.hass.async_create_task = lambda co: co.close()
+    c.schedule_save = lambda: None
+    c.device_entries["EV"].data.update(ev_charge_switch="switch.charge", ev_transaction_sensor="sensor.tx",
+                                       ev_status_sensor="sensor.status", ev_min_current_a=6, nominal_current_a=32)
+    d = c.device_cfg("EV")
+    assert c.ev_transaction_id(d, "EV") == 812                      # seen once -> remembered
+    st["sensor.tx"] = _St("0")                                       # the OCPP integration lost it
+    assert c.ev_transaction_id(d) is None and c.ev_transaction_id(d, "EV") == 812
+    assert c._collect_store_data()["runtime"]["ev_tx_cache"]["EV"] == 812   # survives an HA restart
+    c.allocations["EV"] = DeviceAllocation("EV", 3.0, 13.0, DistStatus.PRIORITIZED)
+    c.phase_currents = {"L1": 3.0, "L2": 3.0, "L3": 3.0}
+    c._last_ev_cmd_kind.pop("EV", None)                              # as after a restart
+    asyncio.run(c._actuate_ev_charger(NOW, "EV", d, {"L1": 32.0, "L2": 32.0, "L3": 32.0}, 10.0))
+    assert json.loads(calls[-1][2]["custom_profile"])["transactionId"] == 812
+    assert "remembered" in c._ev_last_action["EV"]
+    # the charger does not know it any more -> forgotten, no false 'not accepted' alarm
+    reject["on"] = True
+    asyncio.run(c._send_ev_limit("EV", d, 10, NOW))
+    assert "EV" not in c.ev_tx_cache and "EV" not in c._ocpp_rejected
+    # a new session: new id; the session ends (Available) -> forgotten
+    reject["on"] = False
+    st["sensor.tx"] = _St("900")
+    assert c.ev_transaction_id(d, "EV") == 900
+    st["sensor.tx"], st["sensor.status"] = _St("0"), _St("Available")
+    assert c.ev_transaction_id(d, "EV") is None and "EV" not in c.ev_tx_cache
+
+
+def test_v2150_temperature_setting_change_replans_soon(coordinator):
+    from datetime import timedelta
+    c = coordinator
+    vals = {"input_number.comfort": "21.0"}
+
+    class _St:
+        def __init__(self, s): self.state, self.attributes, self.last_updated = s, {}, NOW
+    old_get = c.hass.states.get
+    c.hass.states = type("S", (), {"get": staticmethod(lambda e: _St(vals[e]) if e in vals else old_get(e))})()
+    c.device_entries["HP"].data["comfort_temp_entity"] = "input_number.comfort"
+    started = []
+    c.hass.async_create_task = lambda co: (started.append(co), co.close())
+    c._watch_temperature_settings(NOW)                               # baseline
+    vals["input_number.comfort"] = "22.0"
+    c._watch_temperature_settings(NOW + timedelta(seconds=10))       # changed: wait until it settles
+    c._watch_temperature_settings(NOW + timedelta(seconds=20))
+    assert started == []
+    c._watch_temperature_settings(NOW + timedelta(seconds=30))       # stable for 15 s -> replan
+    assert len(started) == 1
+    c._watch_temperature_settings(NOW + timedelta(seconds=40))
+    assert len(started) == 1
