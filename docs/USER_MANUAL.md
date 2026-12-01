@@ -1,0 +1,691 @@
+# Power Controller – User Manual
+
+For version 2.20. This manual describes what Power Controller does, how to set it up, how to use it
+every day and what to do when something looks wrong. The [CHANGELOG](../CHANGELOG.md) lists what
+changed in each version.
+
+**Contents**
+
+1. [What Power Controller does](#1-what-power-controller-does)
+2. [Before you start](#2-before-you-start)
+3. [Installation](#3-installation)
+4. [Setup, step by step](#4-setup-step-by-step)
+5. [Key ideas](#5-key-ideas)
+6. [Everyday use](#6-everyday-use)
+7. [The panel, page by page](#7-the-panel-page-by-page)
+8. [The object card](#8-the-object-card)
+9. [Prices](#9-prices)
+10. [When is the house occupied?](#10-when-is-the-house-occupied)
+11. [Notifications](#11-notifications)
+12. [Automations and services](#12-automations-and-services)
+13. [Entity reference](#13-entity-reference)
+14. [Troubleshooting and FAQ](#14-troubleshooting-and-faq)
+15. [Glossary](#15-glossary)
+
+---
+
+## 1. What Power Controller does
+
+Power Controller is a home energy management system for a Norwegian household on a 230 V IT grid.
+It decides **when** your controllable loads use power and **how much** they may use right now, so that
+the total cost of electricity and grid tariff is as low as possible while you keep your comfort and
+stay inside your capacity step (*kapasitetsledd*) and your main fuse.
+
+It works in three steps:
+
+| Step | When | What it does |
+|---|---|---|
+| **Price** | every hour and when new prices arrive | Works out what one kWh costs in each of the next 72 hours: energy price after your price model, supplier mark-up, grid energy charge, fees and VAT. |
+| **Plan** | every hour at :59 and after every change | Plans each device for 72 hours in 15-minute slots: when to heat, charge or run, given prices, comfort, deadlines and the capacity step. |
+| **Distribution** | every 10 seconds | Decides how much each device may use *right now* without exceeding the hour's allowance, the main fuse or a phase, and sends the commands. |
+
+In the background it learns how fast each room heats up and cools down, learns your hot-water use
+and your appliances' programs, and keeps a record of what the house used and what it cost.
+
+**What it controls:** heaters and heat pumps (setpoint, and – if you allow it – mode and fan), water
+heaters, EV chargers (OCPP) and switches. **What it only watches:** household appliances (dishwasher,
+washer, oven) and simple appliances (coffee maker, kettle). It plans around them but never controls them.
+
+**Safety rules built in:**
+
+- It never plans or distributes above your main fuse or a phase limit.
+- A higher capacity step is **never** taken by itself – you approve it (section 9.4).
+- If the grid meter stops reporting, it goes into **safe mode** and limits the house (section 5.8).
+- EV chargers only get charging profiles on the running charging session (*TxProfile*). Power
+  Controller never changes the charger's *Maximum Current* setting or stores a default profile on it,
+  as those are operational settings that can wear the charger.
+
+---
+
+## 2. Before you start
+
+You need these in Home Assistant first:
+
+| What | Why | Example |
+|---|---|---|
+| Grid power sensor (kW or W) | live consumption | HAN reader (Tibber Pulse, AMS reader) |
+| Grid energy meter, total kWh (recommended) | rebuilds the month and fills the reports from history | the same HAN reader's import counter |
+| Current per phase L1, L2, L3 (A) | phase limits | HAN reader |
+| Nord Pool spot price sensor | prices | the Nord Pool integration (NOK, your price area) |
+| Outdoor temperature sensor | heating plan | weather station or the weather integration |
+| Weather forecast entity (recommended) | outdoor temperature ahead | Met.no |
+| Workday binary sensor (recommended) | weekdays vs. public holidays | the Workday integration, country Norway |
+| For each heater: the climate entity and a room temperature sensor | control and learning | heat pump, panel thermostat |
+| Comfort / eco / out-of-town temperature helpers (`input_number`) per heater | the temperatures you want | `input_number.living_room_comfort` |
+| For the EV charger: the OCPP integration | charging control | [lbbrhzn/ocpp](https://github.com/lbbrhzn/ocpp) |
+
+A power sensor per device is optional but makes everything more accurate: the distribution, the
+learning and the reports. A smart plug's power sensor works too.
+
+---
+
+## 3. Installation
+
+1. In HACS, add this repository as a custom repository (category *Integration*), install
+   **Power Controller** and restart Home Assistant.
+2. Go to *Settings → Devices & services → Add integration → Power Controller*.
+3. The first entry is the **hub**: the house's sensors and general settings (section 4.1).
+4. Add the **thermal zones** (rooms) and then **one entry per device** with *Add integration → Power
+   Controller* again (sections 4.2 and 4.3).
+5. Open the **Power Controller** panel in the sidebar (admins only) and check *Settings → Prices*.
+
+The `numpy` and `scipy` libraries are installed automatically.
+
+**Updating:** update in HACS, restart Home Assistant and refresh the browser (Ctrl/Cmd + Shift + R) so
+the panel and cards load the new version. The panel footer shows the version.
+
+---
+
+## 4. Setup, step by step
+
+### 4.1 The hub
+
+*Settings → Devices & services → Power Controller → Configure → Sensors and general settings.*
+
+| Field | What to enter |
+|---|---|
+| Grid Active Power Sensor | your live grid power (kW or W – both work) |
+| Grid Energy Import Meter, total | the meter's total import counter (kWh). Used to rebuild the month after a restart and to fill earlier days in the report. |
+| Current Phase L1 / L2 / L3 | phase currents (A) |
+| Nordpool Spot Price Sensor | the Nord Pool sensor (NOK/kWh or øre/kWh, 15-minute prices are used when available) |
+| Workday Binary Sensor | Workday integration (public holidays count as days off) |
+| Outdoor Temperature Sensor / Weather Forecast Entity | outdoor temperature now and ahead |
+| External Shared Grid Limiter [A] (optional) | a current limit from outside, e.g. a shared main fuse |
+| Sensor Stale Fallback Timeout | how long the grid sensor may be silent before safe mode |
+| Overload acceptance (several fields) | how long small overloads are tolerated before the limit ramps down (section 5.7) |
+| Voltage L1-L2 … (optional) | for the history charts only |
+| Energy this hour sensor (optional) | a utility meter that resets every hour, if you have one; otherwise the energy is integrated from the grid power |
+| Quiet hours start / end | only errors are sent between these times |
+| Presence state (optional) | an `input_text` your presence automation writes to (section 10.4) |
+| Spot price forecast sensor (optional) | a sensor with forecast prices in an attribute (section 9.6) |
+
+The hub also creates the first thermal zone (name, floor area, insulation class).
+
+### 4.2 Thermal zones
+
+A zone is a room, or rooms heated together. Heaters in the same zone share one temperature model.
+
+| Field | Meaning |
+|---|---|
+| Zone Name | e.g. *Living room* |
+| Floor Area, Insulation Class (Old / Standard / TEK17) | start values for the model; it then learns from the room's real behaviour |
+| Window and door sensors (optional) | while any of them is open, the zone does not learn |
+
+The learned values are shown on *Settings → Learned models* and can be reset or set by hand.
+
+### 4.3 Devices
+
+Add one entry per device with *Add integration → Power Controller* and choose the type. All types
+have a **Name** and an optional **Name in the status text** (the Nynorsk name shown in the status
+sensor, e.g. *Oppvaskmaskin*). Every controllable device needs its **phase pair** (L1-L2, L2-L3 or
+L1-L3 on a 230 V IT grid) and its **nominal power / current**.
+
+#### Heating (heat pump, panel heater, floor heating)
+
+| Field | Meaning |
+|---|---|
+| Entity to Control | the climate entity |
+| Room Temperature Sensor | the room's own temperature |
+| Thermodynamic Zone | the room |
+| Heater type | *Stepless* (modulates, e.g. heat pump) or *On/off* (full power or nothing, e.g. panel heater, cable) |
+| Room type | *Living room* (warm when the comfort period starts) or *Bedroom* (kept at eco while someone sleeps; gets its own Sleeping / Awake select) |
+| Comfort / Eco / Out of Town Temperature Entity | the `input_number` helpers with your temperatures |
+| Comfort temperature during | when this room needs comfort: *Home and awake*, *Home office hours*, *Night (sleeping)* |
+| Heating Coefficient | how much of the device's power warms this zone (1.0 = all) |
+| Enable External Room PI Setpoint Governor | for heat pumps that measure the temperature at the indoor unit: Power Controller adjusts the setpoint until the *room* sensor reaches the target |
+| Heater mode / Fan speed while controlled | the mode and fan the heater is kept in while controlled (default *heat* / *auto*; empty = never changed), see section 5.11 |
+| Home Assistant Schedule Helper (optional) | a schedule helper the room follows instead of the house schedule |
+| Live Active Power Sensor (optional) | the heater's power; without it, an on/off heater's power is taken from its `hvac_action` |
+
+#### Hot water (water heater)
+
+| Field | Meaning |
+|---|---|
+| Entity to Control | the switch or water-heater/climate entity |
+| Water Temperature Sensor (recommended) | the tank temperature – lets Power Controller learn standby loss and your use, and check legionella |
+| Nominal / Minimum Operating Temperature Entity | the normal and the lowest allowed tank temperature |
+| Daily Runtime Quota Fallback | hours per day used while nothing is learned (or without a sensor) |
+
+If the tank sensor has been silent for 30 minutes you get a warning. After 2 hours without a
+temperature the heater goes into **hot-water safe mode** and heats, so you are never without hot water.
+
+#### EV charger (OCPP)
+
+| Field | Meaning |
+|---|---|
+| Charge Control Switch | the OCPP *Charge Control* switch (starts and stops a session) |
+| EV Connected Binary Sensor | plugged in or not |
+| OCPP Transaction ID Sensor (recommended) | the running session's id – needed for the charging current commands |
+| OCPP Connector ID | usually 1 |
+| Charger Availability Switch (optional) | the OCPP availability switch |
+| Minimum Charging Current | usually 6 A |
+| EV Battery Capacity | kWh |
+| EV Battery SoC Sensor (optional) | the car's state of charge; without it 50 % is assumed |
+| Car's target SoC (optional) | the car's own charge limit, used as the target |
+| Connector status / offered current / session energy / measured current / car's current limiter (optional) | shown on the card and used for checks |
+
+Power Controller switches *Charge Control* on to start a session, sends the current as a charging
+profile on the running session, sends 0 A when the plan pauses, and switches *Charge Control* off when
+the charging for this plug-in is done.
+
+#### Switch
+
+A relay or smart plug (water heater on a relay, pump, dehumidifier). Set the runtime it needs per day
+on its card or with `number.pc_<device>_runtime_hours`. An optional schedule limits when it may run.
+
+#### Household appliance (read only)
+
+Dishwasher, washer, dryer or oven – e.g. from *Home Connect Alt*. Choose the **Device**; its
+entities (operation state, program, start time, remaining time …) are found automatically. Power
+Controller learns the energy and duration of each program (for washers also per temperature) and
+adds a delayed start or a running program to the plan as a fixed load. It never controls the appliance.
+
+#### Simple appliance (read only)
+
+Coffee maker, kettle, toaster: **energy per run**, **runs per day**, and optionally a power sensor or
+an *on while it runs* entity. A short run does not trigger the capacity protection.
+
+### 4.4 First checks
+
+1. Panel → **Overview**: grid power, phases and every device are shown with plausible values.
+2. Panel → **Settings → Prices**: price model, Norgespris / strømstøtte values, your **grid tariff**
+   (compare with your grid operator's price list) and your **supplier's mark-up and monthly fee**.
+3. Panel → **Settings → Schedules**: draw your **house schedule** (section 10.1).
+4. Set each device to **Committed** when you want Power Controller to control it (section 5.1).
+   Start with one heater, watch it for a day, then add the rest.
+
+---
+
+## 5. Key ideas
+
+### 5.1 Committed or not
+
+Each device has a **Committed** switch (`switch.pc_<device>_committed`):
+
+- **Committed** – Power Controller controls the device.
+- **Not committed** (manual) – you control it yourself. Power Controller still counts its expected
+  use as a fixed, never-shifted load, so the plan and limits stay correct.
+
+When you set a device to not committed, it is handed back in a sane state (heater at comfort,
+water heater and switches on, the EV charger released).
+
+### 5.2 Priorities
+
+Two priority lists decide who comes first:
+
+- **Planning priority** – when the hour's energy is not enough for everything, which device's needs
+  are planned first.
+- **Distribution priority** – when the power right now must be reduced, which devices are reduced
+  last.
+
+Edit them on *Settings → Priorities* (drag and drop). **Priority profile** (Normal, Comfort, EV Boost,
+Economy) shifts the planning weights for groups of devices without changing the lists.
+
+**Priority now** (`switch.pc_<device>_priority_now`, also a button on the card) puts one device first
+right now – e.g. "charge the car now".
+
+### 5.3 The capacity step and the hour allowance
+
+The grid tariff's capacity charge is set by the **average of the three highest hours, on three
+different days, in the month**. Power Controller keeps every hour inside the step you choose
+(*Settings → Prices → Grid prices → Capacity step*). The **hour allowance** is the energy one clock
+hour may use without raising the charge: the step minus a small buffer, or more when a higher hour
+is already "paid for" this month. The *Overview* shows the allowance, the energy so far this hour
+and the projection.
+
+### 5.4 Main fuse and phases
+
+On a 230 V IT grid every device sits between two phases. Power Controller tracks the current on L1,
+L2 and L3 and never plans or distributes above your main fuse (*Internal Grid Limiter*) or an
+external limit.
+
+### 5.5 Comfort, eco and out-of-town
+
+Each heater has three temperatures:
+
+- **Comfort** – when the room is in use (per the house schedule and *Comfort temperature during*).
+- **Eco** – the rest of the time, and in bedrooms while someone sleeps.
+- **Out of town** – when Mode is *Away*.
+
+Living rooms are warm **when** the comfort period starts: heating starts in time, with a learned
+start margin per room. When power is cheap a room may be heated up to 2 °C above its target to store
+heat. Bedrooms are never heated above eco while someone sleeps.
+
+### 5.6 Warmer / colder
+
+Each heater has a ± 2.5 °C correction (`number.pc_<device>_temp_offset`) on top of comfort and eco.
+It is reset when the house (or, for a bedroom, the room) goes to sleep. Comfort and eco stay as set.
+
+### 5.7 Overload acceptance
+
+Fuses tolerate small overloads for a while. Power Controller accepts e.g. 5 % overload for some
+minutes before it ramps the limit down, and limits at once above a hard ratio. The times are set on
+the hub (section 4.1).
+
+### 5.8 Safe mode
+
+If the grid power sensor stops updating for longer than the *Sensor Stale Fallback Timeout*, Power
+Controller cannot see the house. It then limits the controlled devices to a safe budget until the end
+of the hour after the sensor is back. You get an error notification and the panel shows **SAFE MODE**.
+
+### 5.9 Command patience
+
+To avoid wearing devices, a new setpoint or current is only sent when the change is meaningful (EV
+≥ 2 A, setpoint ≥ 0.5 °C) and at most every 5 minutes – every 30 minutes for heaters regulated by an
+external room sensor. Reductions that protect the hour or a phase go out at once, and so does the first
+command after you change Mode, Occupancy or a bedroom state. All values are on *Settings → General*.
+
+### 5.10 Learning
+
+- **Rooms:** how fast each zone heats up and cools down. Paused while a window is open, and while a
+  heater in the room is in another mode or fan speed than normal.
+- **Warm-up margin:** if a living room was not warm in time, it starts earlier next time.
+- **Hot water:** standby loss and when you use hot water.
+- **Appliances:** energy and duration per program.
+
+See and adjust it on *Settings → Learned models*.
+
+### 5.11 Heater mode and fan
+
+While a heater is committed, Power Controller keeps it in its **normal mode and fan** (per device,
+default *heat* / *auto*; empty fields mean it never changes them):
+
+- It sets them when you commit the heater.
+- You may set the fan to *Low* or *Silent* (less noise) or change the mode by hand. It stays like that
+  **as long as the room keeps its temperature**. The card shows "Manual: fan Silent …".
+- If the room is more than the *Heater Mode Shortfall Limit* (default 0.5 °C) below its target for
+  30 minutes, the normal mode and fan are set again and you get a warning.
+- Every night at the *Nightly Heater Mode Reset Hour* (default 03:00) every committed heater gets its
+  normal mode and fan again.
+
+---
+
+## 6. Everyday use
+
+Most of the household never needs the panel. The **object cards** on your dashboards (section 8) and
+the **status text** are enough:
+
+| You want to … | Do this |
+|---|---|
+| make a room warmer or colder for a while | **+ / −** on the card's *warmer / colder* (if shown) – it resets at bedtime |
+| change a room's comfort or eco temperature | Comfort / Eco on the card |
+| go to bed earlier in one bedroom | the bedroom's **Sleeping** button (falls back to *Follow the house* when the house sleeps, or after 12 h) |
+| charge the car now | **Priority now** on the EV card |
+| charge the car by a time | EV card: target %, *ready by* time (deadline switch on) |
+| go away for days | Mode **Away**, and set **Arrival Time** – the house is warm when you come home |
+| tell the plan when you leave | **Departure Time** |
+| work from home tomorrow | **Home Office Tomorrow** switch (recurring home-office weekdays: chips under the house schedule) |
+| control a device yourself | switch it to *not committed* on its card |
+
+**Mode** (`select.power_controller_mode`): *Home*, *Away* (out-of-town temperatures), *Arriving*
+(heats up for the arrival time). **Occupancy** (`select.power_controller_occupancy`): the situation
+*now* – *Home and awake*, *Sleeping*, *Away*. Both can be set by your presence automation (section 10.4).
+
+**Status text:** `sensor.power_controller_status` says in plain Nynorsk what the household notices,
+e.g. *"Elbil ladar med 7,2 kW, ferdig om 2 t 10 min (kl. 06:40). Oppvaskmaskin går (Eco 50) – ferdig
+om 1 t 5 min (kl. 14:25)."* or *"Alt normalt."* Put it on the family dashboard.
+
+---
+
+## 7. The panel, page by page
+
+The **Power Controller** panel in the sidebar is for the person who looks after the system. It updates
+every 10 seconds. Every chart can be shown full screen.
+
+### Overview
+KPIs (grid power, hour allowance, energy this hour, projection, capacity step, price now), live power
+per device, phases (currents and voltages), the last three days and the plan ahead. Banners show safe
+mode and a capacity step that needs your approval.
+
+### Price
+- **All-in price · 72 h** – energy and grid parts per hour (15-minute prices when Nord Pool publishes
+  them) and the spot price. The hint shows from when the prices are **forecast**, and the average
+  error of past forecasts.
+- **Norgespris volume** – used and remaining volume this month and when it is projected to run out.
+- **Grid tariff** – today's periods and the capacity steps.
+- **Norgespris vs. spot** – see section 9.7.
+
+### Plan
+The 72-hour plan per device (stacked by priority), the plan for devices that are not committed (as a
+forecast), occupancy for 7 days, and **plan vs. actual** for the last week.
+
+### Distribution
+A live flow: grid → limiters (main fuse, capacity step, overload) → distribution → devices, with power
+lent between devices, and the decision per device (running, waiting, blocked, shedding, priority now).
+
+### Devices
+All object cards, grouped by type.
+
+### Reports
+- **Consumption** per day, week, month or year: kWh by category (Heating, Hot water, EV charging,
+  Appliances, Switches, *Other (not configured)*). Tap a bar for that period's tiles (used, cost,
+  highest hour, share not configured) and the **per device** table (kWh, NOK, share). Days before the
+  report started show the meter's total only (grey).
+- **Benchmark** – this month compared with a *reference run* of the same house and comfort, planned
+  without prices and without the capacity step (the least energy, EV charged at once): NOK saved in
+  total and in %, from cheaper hours and from lower peaks, the extra energy used by pre-heating, kWh
+  moved in time and øre saved per kWh moved. *What studies found* lists published findings as context
+  (not targets – other countries, tariffs and years).
+
+### Settings
+| Sub-page | What is there |
+|---|---|
+| **General** | house settings (Mode, Occupancy, Priority profile, Departure and Arrival time, baseload), heater mode & fan, limits and command patience – each with a **?** help text |
+| **Schedules** | the **house schedule** and Power Controller's own schedules (section 10) |
+| **Presence** | link your presence automation (section 10.4) |
+| **Priorities** | planning and distribution order (drag and drop) |
+| **Prices** | **Energy price** (price model, VAT, comparison, Norgespris / strømstøtte lists), **Grid prices** (capacity step, *Is a higher step worth it?*, grid tariff lists), **Supplier mark-up** (agreements) – section 9 |
+| **Learned models** | thermal models per zone, hot-water models, appliance program registers (with your own program names) |
+| **Notifications** | receivers, *Errors only* per receiver, test message, message log (section 11) |
+
+---
+
+## 8. The object card
+
+Add it in the dashboard editor (*Add card → Power Controller object*) or in YAML:
+
+```yaml
+type: custom:power-controller-object-card
+entity: sensor.pc_living_room_heat_pump_plan   # the device's plan sensor
+show_plan: true            # 24-hour plan strip
+show_distribution: true    # live status from the distribution
+show_targets: true         # comfort / eco, nominal temperature, runtime, EV target
+show_room_state: true      # bedroom: Follow the house / Sleeping / Awake
+show_correction: false     # warmer / colder (± 2.5 °C)
+manual_features: [modes, temperature, fan]   # controls shown when not committed
+manual_modes: [heat, "off"]                  # which of the device's modes are offered
+```
+
+**What the card shows:**
+
+- **Header** – name, state, and the *Committed* badge (tap to switch).
+- **Status** – Running, Waiting, Blocked, Shedding, Priority now … and power now / power granted.
+- **Plan strip (24 h)** – bars: planned kWh per hour. For heaters: **green line** = target temperature
+  (comfort / eco / out-of-town), **white line** = planned setpoint (higher than the target before a
+  comfort period or while storing cheap heat), **dashed blue** = expected room temperature. Tap an hour
+  for the values.
+- **Next action** – e.g. "Heating now until 20:00 to 30.0 °C", "Charging 01:00–05:00 · done ≈ 05:10".
+- **Controls** – comfort / eco, warmer / colder, bedroom buttons, EV target and deadline, runtime.
+- **Priority now** and, while a command is held back, when the next change is allowed.
+- **Not committed:** the device's own controls (modes, temperature, preset, fan, swing, on/off). In the
+  card editor, *Controls shown when not controlled* lists only the controls the device has, and *Modes
+  offered on the card* lists its own modes – e.g. only Heat and Off.
+
+---
+
+## 9. Prices
+
+All prices are entered **excl. VAT** unless a field says otherwise.
+
+### 9.1 Price model
+*Settings → Prices → Energy price → Price Model:*
+
+- **Norgespris** – a fixed energy price up to a monthly volume, spot price above it.
+- **Spot + electricity support** – spot price; the state covers a share above a threshold
+  (*strømstøtte*), up to a monthly volume.
+- **Spot** – spot price only.
+
+### 9.2 Energy price lists
+Norgespris and strømstøtte values (price, volume, threshold, share, volume) are **lists with a
+valid-from date**. When the authorities publish next year's values, create a new list from 1 January
+in advance (*New price list*) – it takes over on its date. A 72-hour plan across New Year uses both.
+
+### 9.3 Supplier agreements
+*Settings → Prices → Supplier mark-up:* your electricity supplier's **mark-up per kWh** (*påslag*) and
+**fixed monthly fee** (*fastbeløp*), also with a valid-from date. The mark-up is added to every hour in
+every price model, on top of the grid cost. The monthly fee is counted in the month's cost and in the
+Norgespris vs. spot comparison, but not in the hourly prices the plan uses (it does not depend on when
+you use power).
+
+### 9.4 Grid tariff and capacity step
+*Settings → Prices → Grid prices:* the grid operator's price lists with a valid-from date: the price for
+other hours, the energy fee (consumption tax + Enova), periods (hours, days, months) with their own
+price, public holidays priced as Sunday or not, and the **capacity steps**. Enter next year's list in
+advance.
+
+**Capacity step (`select.power_controller_tariff`):** the step you aim to stay inside. If the month's
+three highest hours point to a higher step (e.g. after a measurement error, or a very cold week), the
+house stays inside the current step and you are asked to **accept** the higher step for the rest of
+the month or **keep** the current one. Check the grid operator's app before you accept.
+
+### 9.5 Is a higher step worth it?
+Once a day from 14:00 the planner also plans with the **next** step and compares: the energy cost
+(energy an EV would miss is valued at the average price), the EV kWh missing and how long rooms would
+be too cold with each step. The saving per day (averaged over 7 days) times the days left is compared
+with the step's extra monthly charge – which is the full difference, however late in the month.
+
+The card on *Grid prices* shows the verdict – *Worth it*, *Better comfort, costs more*, *Not worth it*,
+*Not holding anything back* or *Highest step* – with **Check now** and **Accept** (for this month
+only). When it is worth it you also get a notification with an *Accept* button.
+
+### 9.6 Spot price forecast
+Nord Pool publishes tomorrow's prices around 13:00. Hours further ahead are **forecast** locally:
+the usual daily shape of recent workdays or days off, a level that starts at the latest known prices
+and drifts towards the last two weeks' level, and – after two weeks of stored outdoor temperatures –
+the effect of a colder or milder day. Each forecast day is compared with the real prices when they
+arrive; the Price page shows the average error.
+
+**Optional forecast sensor:** if you have a sensor with forecast prices (a list under the attribute
+`forecast`, `prices` or `data`, each with a time and a value in NOK/kWh, øre/kWh or NOK/MWh excl.
+VAT), choose it on the hub. Its hours are used as they are.
+
+### 9.7 Norgespris vs. spot
+The **shadow evaluation** compares, every hour, what you paid with:
+
+- **Same usage on spot** – your measured consumption priced with spot (+ strømstøtte). This is the
+  cleanest answer to "is Norgespris cheaper for me?".
+- **Optimised for spot** – what a plan optimising for spot prices would have used and paid. Energy it
+  has postponed (e.g. charging later) is counted as still owed.
+
+The capacity charge is the same in all three (same step, same limiter), so only the energy price model
+is compared. *Breakdown* shows each part. Choose the comparison model and an extra monthly fee for the
+alternative agreement under *Energy price*. It restarts when switched on, reset, or once after an
+update that changes how it is counted; earlier months are kept.
+
+---
+
+## 10. When is the house occupied?
+
+### 10.1 The house schedule
+*Settings → Schedules:* a week grid of 30-minute cells, painted with three pens: **Home & awake**,
+**Away**, **Sleeping**. Copy a day to others with one click. Public holidays are planned like Sunday.
+**Home-office days** (any day of the week, chips under the grid) turn *Away* into working from home, so
+rooms set to *Home office hours* are heated.
+
+### 10.2 Own schedules
+On the same page you can draw **own schedules** (Awake · comfort / Sleep · eco) and assign them to
+heaters, water heaters and switches. A device with its own schedule follows it instead of the house
+schedule. A bedroom with its own schedule wakes up with its schedule. A Home Assistant *schedule*
+helper also works (device setting).
+
+### 10.3 Mode and Occupancy
+- **Mode** is the long-term picture: *Home*, *Away* (out-of-town temperatures), *Arriving* (heats up
+  for the **Arrival Time**).
+- **Occupancy** is the situation *now*. It decides the current hour until the next change in the house
+  schedule; the schedule decides the later hours. While it says *Home and awake*, rooms that need
+  comfort are never lowered, even if the schedule says bedtime. *Away* after the scheduled return keeps
+  the house warm. Mode *Away* ignores it.
+- **Departure / Arrival Time** – set them for a trip; clear them with the *Clear* link on *Settings →
+  General* (or `power_controller.clear_time`).
+
+### 10.4 Presence from your own automation
+If you have a presence automation, let it write a word to an `input_text` (e.g. `home`, `away`,
+`night`) and choose that entity on the hub. On *Settings → Presence*, list for each choice of **Mode**
+and **Occupancy** the texts that mean it (e.g. `away` → Mode Away and Occupancy Away). With **Auto
+change** on, Power Controller switches as soon as the text changes. Upper / lower case and spaces do
+not matter. You can still change the selects by hand; the next change of the text wins.
+
+---
+
+## 11. Notifications
+
+*Settings → Notifications:* add the phones (notify services) that should get messages and mark a
+receiver *Errors only* if it should not get warnings and decisions. *Send test* sends to everyone.
+During the **quiet hours** (hub settings) only errors are sent. The same message is sent at most once
+per hour (once a day for decisions), and each message has an *Ignore today* button.
+
+| Message | What to do |
+|---|---|
+| **Grid sensor stale – safe mode** | Check the HAN reader / grid power sensor. |
+| **EV charger did not accept the command** | Check the OCPP integration and its log; check the transaction id sensor. |
+| **EV charger did not start charging** | Is the car plugged in and ready? Check the charger. |
+| **Planner failed – fallback plan in use** | Look in the Home Assistant log (filter `power_controller`). |
+| **Device does not follow its setpoint** | Something else controls the heater (an app, a schedule, the device itself), or it rejected the value – the message says which. |
+| **Heater set back to its normal mode / fan** | The room got too cold with a manual fan or mode. Set it again if you need it quiet. |
+| **Tomorrow's prices are missing** | Check the Nord Pool integration (the plan uses the forecast meanwhile). |
+| **Water heater sensor not reporting / safe mode** | Check the tank sensor; the heater heats to be safe. |
+| **This hour will exceed the capacity step** | Something not controlled uses a lot of power; turn something off if you can. |
+| **Higher capacity step – your approval is needed** | Check the grid operator's app; **Accept** or keep the step. |
+| **A higher capacity step would pay off** | **Accept** for this month, or ignore. |
+| **EV will not reach its target in time** | Raise the priority, move the deadline or accept less. |
+| **Phase overload – power is being limited** | Too much on one phase; Power Controller is reducing. |
+| **Norgespris volume runs out this month** | Information: spot price applies above the volume. |
+
+---
+
+## 12. Automations and services
+
+| Service | What it does |
+|---|---|
+| `power_controller.recalculate_plan` | plan again now |
+| `power_controller.set_priorities` | set the priority order (list of device ids; plan, distribution or both) |
+| `power_controller.capacity_step` | `accept` or `keep` a pending higher step |
+| `power_controller.clear_time` | clear the arrival and/or departure time (`which`: arrival, departure, both) |
+| `power_controller.set_home_office` | mark days as home-office days, or cancel them |
+| `power_controller.reset_shadow_evaluation` | restart this month's Norgespris vs. spot comparison |
+| `power_controller.thermal_model` | reset, set, freeze or unfreeze a zone's thermal model |
+| `power_controller.hotwater_model` | the same for a water heater's model |
+| `power_controller.appliance_program` | set a program's energy / duration, give it your own name, delete it or reset the register |
+| `power_controller.test_notification` | send a test message to all receivers |
+
+**Examples:**
+
+```yaml
+# Away for the weekend, home Sunday 18:00
+- action: select.select_option
+  target: {entity_id: select.power_controller_mode}
+  data: {option: Away}
+- action: datetime.set_value
+  target: {entity_id: datetime.power_controller_arrival_time}
+  data: {datetime: "2026-12-06 18:00:00"}
+
+# The house goes to sleep
+- action: select.select_option
+  target: {entity_id: select.power_controller_occupancy}
+  data: {option: Sleeping}
+
+# Back home: clear the trip
+- action: power_controller.clear_time
+  data: {which: both}
+```
+
+---
+
+## 13. Entity reference
+
+**Hub (device "Power Controller")**
+
+| Entity | Meaning |
+|---|---|
+| `sensor.power_controller_status` | status text (Nynorsk) for the family dashboard |
+| `sensor.power_controller_energy_price` | all-in price now (attributes: the 72 h series) |
+| `sensor.power_controller_grid_power`, `…_current_l1/l2/l3` | live grid power and phase currents |
+| `sensor.power_controller_limit_now`, `…_hour_allowance`, `…_energy_this_hour`, `…_energy_projected_this_hour` | this hour's limit and energy |
+| `sensor.power_controller_monthly_max`, `…_capacity_charge_this_month` | top-3 average and the capacity charge |
+| `sensor.power_controller_monthly_energy_consumption`, `…_monthly_energy_cost` | the month so far (cost incl. the supplier's monthly fee) |
+| `sensor.power_controller_norgespris_remaining`, `…_norgespris_benefit_this_month` | Norgespris volume and the comparison |
+| `sensor.power_controller_total_plan`, `…_occupancy`, `…_grid_tariff` | plan, occupancy now, tariff period |
+| `binary_sensor.power_controller_warning` | overload / safe mode |
+| `select.power_controller_mode`, `…_occupancy`, `…_tariff`, `…_priority_profile`, `…_price_model`, `…_shadow_comparison_model` | the selects |
+| `datetime.power_controller_departure_time`, `…_arrival_time` | trip times |
+| `switch.power_controller_home_office_today` / `…_tomorrow` | home office |
+| `number.power_controller_…` | settings shown on *Settings* (limits, command patience, baseload, VAT, heater mode & fan, …) |
+
+**Per device** (`<device>` = the device's name in lower case with underscores)
+
+| Entity | Meaning |
+|---|---|
+| `sensor.pc_<device>_plan` | the plan and everything the card shows (attributes) |
+| `sensor.pc_<device>_power`, `…_current`, `…_dist_status` | power, current and distribution status |
+| `switch.pc_<device>_committed`, `…_priority_now` | committed, priority now |
+| `number.pc_<device>_temp_offset` | heaters: warmer / colder |
+| `select.pc_<device>_bedroom_state` | bedrooms: Follow the house / Sleeping / Awake |
+| `number.pc_<device>_target_soc`, `…_min_soc`, `switch.pc_<device>_deadline_enabled`, `…_min_soc_enabled`, `datetime.pc_<device>_finish_by` | EV charger |
+| `number.pc_<device>_runtime_hours` | switches |
+
+---
+
+## 14. Troubleshooting and FAQ
+
+**The panel or a card looks old after an update.** Refresh the browser with Ctrl/Cmd + Shift + R. The
+panel footer must show the new version.
+
+**"Device does not follow its setpoint" keeps coming.** Something else sets the heater: its own app,
+an automation, or its own schedule. Turn that off while the heater is committed. If the message says
+the device *rejected* the value, check the heater's allowed range and step.
+
+**The room was cold this morning.** Check *Settings → Learned models*: the room's warm-up margin grows
+by itself after a cold start. Check that the house schedule's wake-up time is right, and that the
+heater was not in a quiet fan or another mode (the card shows "Manual: …").
+
+**The EV does not start charging.** Check that the car is plugged in, that *Charge Control* and the
+transaction id sensor work in the OCPP integration, and the EV card's warnings. Power Controller waits
+for the transaction id before it sends a current.
+
+**The car charges at a lower current than set.** The car's own current limit, or a stored profile on
+the charger from earlier, can limit it. Power Controller only sends profiles on the running session.
+
+**The month's energy or top-3 looks wrong after a restart.** It is rebuilt from the grid meter's
+statistics a few minutes after every hour; check that the *Grid Energy Import Meter* is set on the hub.
+
+**A higher step is "pending" but I did not use that much.** A measurement error can fake a peak. Check
+the grid operator's app and choose *Keep* – the house stays in the current step.
+
+**Norgespris vs. spot shows "starting".** It is on and counts from the current hour; the first result
+comes when that hour ends.
+
+**What does Power Controller send to my devices?** Heaters: the setpoint, and – if set on the device –
+the mode and fan while committed. Water heaters and switches: on / off or setpoint. EV chargers:
+Charge Control on / off and a charging profile (current) on the running session. Appliances: nothing.
+
+**Where are the logs?** *Settings → System → Logs*, filter `power_controller`. Include them when you
+report a problem.
+
+---
+
+## 15. Glossary
+
+| Term | Meaning |
+|---|---|
+| **Kapasitetsledd** (capacity charge) | the monthly grid charge set by the average of the three highest hours on three different days |
+| **Energiledd** (grid energy charge) | the grid's price per kWh, by time of day / season |
+| **Forbruksavgift / Enova** | consumption tax and Enova fee per kWh |
+| **Norgespris** | the state's fixed energy price up to a monthly volume |
+| **Strømstøtte** | the state's support on spot prices above a threshold |
+| **Påslag / fastbeløp** | the supplier's mark-up per kWh / fixed monthly fee |
+| **IT grid** | the Norwegian 230 V system where each device sits between two phases |
+| **Committed** | controlled by Power Controller |
+| **Hour allowance** | kWh the current clock hour may use without raising the capacity charge |
+| **OCPP / TxProfile** | the EV charger protocol / a charging profile valid for the running session only |
+| **Shadow evaluation** | the Norgespris vs. spot comparison, calculated next to the real control |
+| **Reference run** | the benchmark's plan of the same house without prices and without the capacity step |

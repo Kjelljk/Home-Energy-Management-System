@@ -12,6 +12,9 @@ water heater, EV charger, switches) should use power, and **how much** they may 
 so that the total cost of **electricity + grid tariff** is as low as possible while keeping
 comfort and staying within the capacity step and the main fuse / phase currents.
 
+**📖 [User manual](docs/USER_MANUAL.md)** – installation, setup step by step, everyday use, the panel and
+cards, prices, notifications, services and troubleshooting.
+
 ## How it works – three modules
 
 ![Modules](docs/img/architecture.svg)
@@ -24,8 +27,8 @@ comfort and staying within the capacity step and the main fuse / phase currents.
 
 Energy this hour is integrated from the grid power (or your own hourly utility meter); the month
 (energy, cost, top-3, Norgespris) is rebuilt from the meter's recorder statistics after every
-restart and every hour. Optional **notifications** (one `notify.*` service) report errors and early
-warnings with action buttons.
+restart and every hour. Optional **notifications** (to the phones you choose on the panel) report
+errors and early warnings with action buttons.
 
 **Household appliances** (dishwasher, oven, washer) are read only: a delayed start or a running
 program is added to the plan as a fixed load, using an energy register learned per program.
@@ -185,7 +188,7 @@ ferdig om 1 t 5 min (kl. 14:25)."* Put it on a dashboard (entity or markdown car
 The full text and one line per item are attributes.
 
 ### Notifications
-Errors, early warnings and decisions go to one notify service, each with its own icon and colour
+Errors, early warnings and decisions go to the receivers you choose on *Settings → Notifications*, each with its own icon and colour
 (alarm, error, irregular, early warning, decision), with buttons such as *Accept 10 kW step*.
 
 ## Installation
@@ -194,8 +197,8 @@ Errors, early warnings and decisions go to one notify service, each with its own
    hub (grid meter, phase currents, Nord Pool, outdoor temperature; optional: weather, external
    limiter, phase voltages). Then add thermal zones (window/door sensors optional) and one entry per load.
 3. Panel → *Settings → Prices:* check the energy price, the grid prices (prices and capacity steps against your grid operator) and your supplier mark-up and monthly fee.
-4. Set the times on the Power Controller device and connect your own presence/sleep logic to the
-   **Occupancy** select.
+4. Draw the **house schedule** (Settings → Schedules) and connect your own presence/sleep logic to
+   **Mode** and **Occupancy** (Settings → Presence). See the [user manual](docs/USER_MANUAL.md).
 
 Requires `numpy` and `scipy` (installed automatically).
 

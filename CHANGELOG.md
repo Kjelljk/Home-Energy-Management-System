@@ -9,6 +9,13 @@
 - New service `power_controller.clear_time` (`which`: arrival, departure or both), e.g. for automations.
 - **Departure is listed above Arrival** (Settings → General and on the Power Controller device).
 
+### Documentation
+- **User manual** ([docs/USER_MANUAL.md](docs/USER_MANUAL.md), owner's item #18), in English:
+  installation, setup step by step per device type, key ideas, everyday use, the panel page by page,
+  the object card, prices, occupancy and presence, notifications (what each message means and what to
+  do), services with examples, an entity reference, troubleshooting / FAQ and a glossary.
+- README: links to the manual; notifications and installation steps brought up to date.
+
 ## 2.20.0
 
 Follow-up – the owner's items #19 and #20, on a new **Reports** page in the panel.
