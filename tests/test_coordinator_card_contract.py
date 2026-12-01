@@ -808,7 +808,7 @@ def test_v2140_status_text_from_coordinator(coordinator):
     c = coordinator
     lines = c.status_lines(NOW)
     ev = [x for x in lines if x["text"].startswith("Elbillader")]
-    assert ev and "plugged in" in ev[0]["text"]        # fixture: plugged in, charging planned later
+    assert ev and "kopla til" in ev[0]["text"]        # fixture: plugged in, charging planned later
     assert c.planned_next_start("EV", NOW) == c.plan_start + timedelta(hours=12)
 
 
@@ -1349,3 +1349,26 @@ def test_v2152_presence_input_text_sets_mode_and_occupancy(coordinator):
     assert not tasks and len(calls) == n
     assert c._collect_store_data()["settings"]["presence"]["auto"] is True
     assert c.overview_payload()["presence"]["entity"] == "input_text.presence"
+
+
+def test_v2160_price_lists_and_target_on_the_card(coordinator):
+    import asyncio
+    c = coordinator
+
+    async def _changed(**_k):
+        return None
+    c.async_settings_changed = _changed
+    res = asyncio.run(c.async_price_list_action("add", {"valid_from": "2027-01-01", "name": "Prices 2027"}))
+    nid = res["new_id"]
+    res = asyncio.run(c.async_price_list_action("save", {"list_id": nid, "data": {"norgespris_nok": 0.5}}))
+    assert [x["name"] for x in res["lists"]] == ["Prices", "Prices 2027"] and res["active_id"] != nid
+    with pytest.raises(ValueError):
+        asyncio.run(c.async_price_list_action("save", {"list_id": nid, "data": {"valid_from": "nope"}}))
+    stored = c._collect_store_data()["settings"]
+    assert stored["price_lists"][1]["norgespris_nok"] == 0.5
+    c._restore_settings(stored)
+    assert len(c.price_engine.price_lists.lists) == 2
+    c.plan_result.targets["HP"] = [21.0] * 72
+    a = c.device_attributes("HP")
+    assert a["target_24h"] and a["target_24h"][0] == 21.0
+    assert "price_lists" in json.loads(json.dumps(c.overview_payload(), default=str))

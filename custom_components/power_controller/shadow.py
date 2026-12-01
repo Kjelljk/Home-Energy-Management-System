@@ -54,7 +54,7 @@ def hour_cost(
     """
     kwh = max(0.0, float(kwh))
     vat = 1.0 + engine.vat_percent / 100.0
-    energy = engine.energy_price_after_support(float(spot_nok), float(month_kwh_before))
+    energy = engine.energy_price_after_support(float(spot_nok), float(month_kwh_before), ts.date())
     grid, fee, _ = engine.grid_price_at(ts, is_workday)
     return (
         kwh * (energy + engine.supplier_markup_nok) * vat,

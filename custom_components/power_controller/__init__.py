@@ -265,6 +265,32 @@ def _register_websocket(hass: HomeAssistant) -> None:
         connection.send_result(msg["id"], result)
 
     websocket_api.async_register_command(hass, ws_presence)
+
+    @websocket_api.require_admin
+    @websocket_api.websocket_command({
+        vol.Required("type"): "power_controller/price_list",
+        vol.Required("action"): vol.In(["save", "add", "delete"]),
+        vol.Optional("list_id"): str,
+        vol.Optional("valid_from"): str,
+        vol.Optional("name"): str,
+        vol.Optional("data"): dict,
+    })
+    @websocket_api.async_response
+    async def ws_price_list(hass: HomeAssistant, connection, msg: dict) -> None:
+        """Energy price lists (Norgespris / strømstøtte with a valid-from date, 2.16.0)."""
+        coordinator = get_hub_coordinator(hass)
+        if coordinator is None:
+            connection.send_error(msg["id"], "not_loaded", "Power Controller hub is not loaded")
+            return
+        try:
+            result = await coordinator.async_price_list_action(
+                msg["action"], {k: v for k, v in msg.items() if k not in ("type", "action", "id")})
+        except ValueError as err:
+            connection.send_error(msg["id"], "invalid", str(err))
+            return
+        connection.send_result(msg["id"], result)
+
+    websocket_api.async_register_command(hass, ws_price_list)
     hass.data[f"{DOMAIN}_ws"] = True
 
 

@@ -13,7 +13,7 @@
  * Data: websocket "power_controller/overview" every 10 s; recorder history/statistics every 60 s.
  * Styling: Home Assistant theme variables only. No external dependencies.
  */
-const PCP_VERSION = "2.16.0";
+const PCP_VERSION = "2.17.0";
 const PCP_IMG = "/power_controller_frontend/img";
 const PCP_COLORS = ["#f97316", "#8b5cf6", "#06b6d4", "#22c55e", "#ec4899", "#eab308", "#3b82f6", "#14b8a6", "#ef4444", "#a855f7"];
 const PCP_STATUS = {
@@ -453,6 +453,9 @@ class PowerControllerPanel extends HTMLElement {
             Sensors, devices and zones are under Settings → Devices &amp; services.</div></div>
             <a class="btn" href="/config/integrations/integration/power_controller">Open integration settings</a></div></div>
           <div class="setg" id="setg"></div>
+          <div class="hd" style="margin:18px 0 10px"><div><h2>Energy price lists</h2><div class="hint">Norgespris and strømstøtte as set by the authorities, each list valid from a date – like the grid tariff.
+            Enter next year's prices and volumes in advance; they take over on their date. All prices excl. VAT.</div></div></div>
+          <div class="setg tzg" id="eplb"></div>
           </div>
           <div data-subv="sch" hidden><div id="houseb"></div><div class="setg tzg" id="schb"></div></div>
           <div data-subv="prs" hidden>
@@ -1003,6 +1006,8 @@ class PowerControllerPanel extends HTMLElement {
       const nb = this.shadowRoot.getElementById("ntest");
       if (nb && !nb._b) { nb._b = true; nb.addEventListener("click", () => { this._call("power_controller", "test_notification", {}); this._say("Test notification sent"); }); }
     }
+    const epl = this.shadowRoot.getElementById("eplb");
+    if (epl && !(typing && epl.contains(active))) this._renderPriceLists(d, epl);
     const tfe = this.shadowRoot.getElementById("tfe");
     if (tfe && !(typing && (tfe.contains(active) || this.shadowRoot.getElementById("tfsel")?.contains(active)))) this._renderTariffEditor(d, tfe);
     const ap = this.shadowRoot.getElementById("apm");
@@ -1042,6 +1047,75 @@ class PowerControllerPanel extends HTMLElement {
       ws({ action: "errors_only", service: b.dataset.eo, value: v });
     }));
     box.querySelector("#naddb")?.addEventListener("click", () => ws({ action: "add", service: box.querySelector("#nadd").value }, "Receiver added"));
+  }
+
+  // 2.16.0: energy price lists (Norgespris / strømstøtte) with a valid-from date
+  _renderPriceLists(d, box) {
+    const pl = d.price_lists;
+    if (!pl || !(pl.lists || []).length) { box.innerHTML = ""; return; }
+    if (!pl.lists.some((x) => x.id === this._plid)) this._plid = pl.active_id;
+    const sig = JSON.stringify(pl) + this._plid;
+    if (sig === this._plSig || this._plDirty) return;
+    this._plSig = sig;
+    const today = new Date().toISOString().slice(0, 10);
+    const status = (x) => x.id === pl.active_id ? ["In use", "ok"] : x.valid_from > today ? ["Upcoming", "info"] : ["Past", "mut"];
+    const v = pl.lists.find((x) => x.id === this._plid);
+    const vat = 1 + (pl.vat_percent || 0) / 100;
+    const F = [
+      ["norgespris_nok", "Norgespris", "NOK/kWh", 0.0001, 1, "The fixed Norgespris energy price excl. VAT."],
+      ["norgespris_volume_kwh", "Norgespris volume", "kWh/month", 1, 1, "Monthly volume at Norgespris. Use above it is billed at spot price."],
+      ["support_threshold_nok", "Strømstøtte threshold", "NOK/kWh", 0.0001, 1, "The state covers a share of the spot price above this level (excl. VAT)."],
+      ["support_rate", "Strømstøtte share", "%", 1, 100, "The share of the spot price above the threshold that is covered."],
+      ["support_volume_kwh", "Strømstøtte volume", "kWh/month", 1, 1, "Monthly volume that gets strømstøtte."],
+    ];
+    const used = { norgespris: ["norgespris_nok", "norgespris_volume_kwh"], spot_support: ["support_threshold_nok", "support_rate", "support_volume_kwh"] }[pl.price_model] || [];
+    const fmt = (x, k, mul) => { const n = Number(x) * mul; return k.endsWith("_nok") ? n.toFixed(4).replace(/0+$/, "").replace(/\.$/, "") : String(Math.round(n * 100) / 100); };
+    box.innerHTML = `<div class="card"><div class="hd"><h2>Lists</h2></div>
+      <div class="tvl" role="list">${pl.lists.map((x) => { const [t, c] = status(x); return `<button type="button" class="tvr" role="listitem" data-plid="${pE(x.id)}" aria-pressed="${x.id === this._plid}">
+        <b>${pE(x.name)}</b><span class="hint">from ${pE(x.valid_from)} · Norgespris ${pF(x.norgespris_nok * vat, 2)} incl. VAT</span><span class="chip c-${c}">${t}</span></button>`; }).join("")}</div>
+      <details class="tzm"><summary>New price list</summary>
+        <div class="hint" style="margin:6px 0">A copy of the list in effect on the date you choose, starting that day – e.g. the new Norgespris and strømstøtte values from 1 January.</div>
+        <label class="sf"><span>Name</span><span class="sc2"><input type="text" id="pln" maxlength="60" placeholder="e.g. Prices 2027"></span></label>
+        <label class="sf"><span>Valid from</span><span class="sc2"><input type="date" id="pld" value="${new Date().getFullYear() + 1}-01-01"></span></label>
+        <div class="tzb"><button type="button" class="btn pri" id="plc">Create</button><span class="hint" role="status" id="plm"></span></div></details></div>
+      <div class="card"><div class="hd"><label class="tpn"><span class="sr">Name</span><input type="text" data-pv="name" value="${pE(v.name)}" maxlength="60" aria-label="Price list name"></label>
+        <span class="chip c-${status(v)[1]}">${status(v)[0]}</span></div>
+        <label class="sf"><span>Valid from${this._help("The first day this list applies. It applies until the day before the next list starts.")}</span><span class="sc2"><input type="date" data-pv="valid_from" value="${pE(v.valid_from)}"></span></label>
+        ${F.map(([k, label, unit, step, mul, help]) => `<label class="sf"><span>${label}${used.includes(k) ? "" : ' <span class="hint">(not your price model)</span>'}${this._help(help)}</span><span class="sc2"><input type="number" data-pv="${k}" data-mul="${mul}" min="0" step="${step}" value="${fmt(v[k], k, mul)}" inputmode="decimal"><span class="u">${unit}</span></span></label>`).join("")}
+        <div class="tzb"><button type="button" class="btn pri" id="pls">Save</button><button type="button" class="btn" id="plu">Undo changes</button>
+          ${pl.lists.length > 1 && v.id !== pl.active_id ? `<button type="button" class="btn" id="pldel">Delete</button>` : ""}<span class="hint" role="status" id="plsm"></span></div></div>`;
+    const rerender = () => { this._plDirty = false; this._plSig = null; this._renderPriceLists(this._data, box); };
+    const act = async (payload, msg, done) => {
+      if (msg) msg.textContent = "Saving…";
+      try {
+        const res = await this._hass.callWS({ type: "power_controller/price_list", ...payload });
+        this._data.price_lists = res;
+        if (res.new_id) this._plid = res.new_id;
+        if (payload.action === "delete") this._plid = res.active_id;
+        if (done) this._say(done);
+        rerender();
+      } catch (err) { if (msg) msg.textContent = `Not saved: ${err?.message || err}`; }
+    };
+    box.querySelectorAll("[data-plid]").forEach((b) => b.addEventListener("click", () => { this._plid = b.dataset.plid; rerender(); }));
+    box.querySelectorAll("[data-pv]").forEach((i) => i.addEventListener("input", () => { this._plDirty = true; }));
+    box.querySelector("#plu").addEventListener("click", rerender);
+    box.querySelector("#pls").addEventListener("click", () => {
+      const data = {};
+      box.querySelectorAll("[data-pv]").forEach((i) => {
+        const k = i.dataset.pv;
+        data[k] = i.type === "number" ? Number(i.value) / Number(i.dataset.mul || 1) : i.value;
+      });
+      act({ action: "save", list_id: v.id, data }, box.querySelector("#plsm"), "Price list saved. Replanning.");
+    });
+    box.querySelector("#pldel")?.addEventListener("click", (e) => {
+      if (e.currentTarget.dataset.sure !== "1") { e.currentTarget.dataset.sure = "1"; e.currentTarget.textContent = "Delete – sure?"; return; }
+      act({ action: "delete", list_id: v.id }, box.querySelector("#plsm"), "Price list deleted");
+    });
+    box.querySelector("#plc").addEventListener("click", () => {
+      const d_ = box.querySelector("#pld").value, n = box.querySelector("#pln").value.trim();
+      if (!d_) { box.querySelector("#plm").textContent = "Choose a date"; return; }
+      act({ action: "add", valid_from: d_, ...(n ? { name: n } : {}) }, box.querySelector("#plm"), "Price list created");
+    });
   }
 
   // 2.15.2: presence input_text -> Mode / Occupancy

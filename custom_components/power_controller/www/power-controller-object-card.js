@@ -12,7 +12,7 @@
  * Styling: only Home Assistant theme variables – follows the active (custom) theme.
  * No external dependencies.
  */
-const PC_CARD_VERSION = "2.16.0";
+const PC_CARD_VERSION = "2.17.0";
 
 const PC_STATUS = {
   running: { label: "Running", color: "var(--success-color, #43a047)", pulse: true },
@@ -32,6 +32,9 @@ const PC_TYPE_ICON = {
   switch: "mdi:power-socket-eu",
   appliance: "mdi:dishwasher",
 };
+// 2.16.0: controls the card can show for a device in manual (card option manual_features)
+const PC_MANUAL_FEATURES = [["modes", "Modes (off / heat / cool … · water heater operation)"], ["temperature", "Target temperature"],
+  ["preset", "Preset"], ["fan", "Fan speed"], ["swing", "Swing"], ["onoff", "On / off (switches)"]];
 const PC_APPL_STATE = { running: "Running", delayed: "Delayed start", finished: "Finished", idle: "Off / ready" };
 
 const PC_MODE_ICON = {
@@ -305,13 +308,21 @@ class PowerControllerObjectCard extends HTMLElement {
     // 2.15.0: expected room temperature (heating) as a dashed line on the same °C axis
     const pt = hasSp && a.device_type === "climate_heating" ? (a.predicted_temp_24h || []).map(pcNum).slice(0, plan.length) : [];
     const hasPt = pt.some((v) => v !== null);
-    this._strip = { plan, sp: hasSp ? sp : null, pt: hasPt ? pt : null, start, L, bw, W, n: plan.length, forecast };
+    // 2.16.0: the target temperature (comfort / eco / out-of-town) next to the planned setpoint
+    const tg = hasSp && a.device_type === "climate_heating" ? (a.target_24h || []).map(pcNum).slice(0, plan.length) : [];
+    const hasTg = tg.some((v) => v !== null);
+    this._strip = { plan, sp: hasSp ? sp : null, pt: hasPt ? pt : null, tg: hasTg ? tg : null, start, L, bw, W, n: plan.length, forecast };
     if (hasSp) {
-      const vals = sp.filter((v) => v !== null).concat(hasPt ? pt.filter((v) => v !== null) : []);
+      const vals = sp.filter((v) => v !== null).concat(hasPt ? pt.filter((v) => v !== null) : [], hasTg ? tg.filter((v) => v !== null) : []);
       const lo = Math.floor(Math.min(...vals) - 0.5), hi = Math.ceil(Math.max(...vals) + 0.5);
       const yOf = (v) => H - ((v - lo) / (hi - lo)) * (H - 4) - 2;
       let d = "";
       sp.forEach((v, i) => { if (v === null) return; const y = yOf(v); d += `${d ? "L" : "M"}${L + i * bw},${y}L${L + (i + 1) * bw},${y}`; });
+      if (hasTg) {
+        let g = "";
+        tg.forEach((v, i) => { if (v === null) return; const y = yOf(v); g += `${g ? "L" : "M"}${L + i * bw},${y}L${L + (i + 1) * bw},${y}`; });
+        o += `<path d="${g}" class="tgl"/>`;
+      }
       o += `<path d="${d}" class="spl"/><text x="${W - 1}" y="9" class="tl" text-anchor="end">${hi}°</text><text x="${W - 1}" y="${H - 2}" class="tl" text-anchor="end">${lo}°</text>`;
       if (hasPt) {
         // value at the END of each hour -> drawn at the hour's right edge, starting from now
@@ -323,7 +334,7 @@ class PowerControllerObjectCard extends HTMLElement {
     o += `<line class="cur" x1="0" x2="0" y1="0" y2="${H}" style="opacity:0"/>`;
     const labels = [0, 6, 12, 18, 24].map((h) => (h === 0 ? "Now" : pcHHMM(new Date(start.getTime() + h * 3600e3))));
     const kind = a.heater_kind ? ` · ${a.heater_kind === "stepless" ? "stepless" : "on/off"}` : "";
-    const legend = `<span><i class="lb"></i>kWh per hour${forecast ? " · forecast (not controlled)" : " · planned"}${kind}</span>${hasSp ? `<span><i class="ll"></i>setpoint °C</span>` : ""}${hasPt ? `<span><i class="lp"></i>expected room °C</span>` : ""}`;
+    const legend = `<span><i class="lb"></i>kWh per hour${forecast ? " · forecast (not controlled)" : " · planned"}${kind}</span>${hasTg ? `<span><i class="lt"></i>target °C</span>` : ""}${hasSp ? `<span><i class="ll"></i>${hasTg ? "planned setpoint" : "setpoint"} °C</span>` : ""}${hasPt ? `<span><i class="lp"></i>expected room °C</span>` : ""}`;
     return `<div class="strip"><div class="sh">${legend}</div><b class="tipv" role="status" aria-live="polite" hidden></b>
       <svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Planned kWh per hour, next 24 hours" data-act="strip">${o}</svg>
       <div class="sl" style="padding-left:${(L / W) * 100}%;padding-right:${(R / W) * 100}%">${labels.map((l) => `<span>${l}</span>`).join("")}</div>
@@ -465,7 +476,8 @@ class PowerControllerObjectCard extends HTMLElement {
     const cur = svg.querySelector(".cur");
     if (i < 0 || i >= s.n) { if (out) out.hidden = true; if (cur) cur.style.opacity = 0; return; }
     const t = new Date(s.start.getTime() + i * 3600e3);
-    const spv = (s.sp && s.sp[i] !== null && s.sp[i] !== undefined ? ` · set ${Number(s.sp[i]).toFixed(1)} °C` : "")
+    const spv = (s.tg && s.tg[i] !== null && s.tg[i] !== undefined ? ` · target ${Number(s.tg[i]).toFixed(1)} °C` : "")
+      + (s.sp && s.sp[i] !== null && s.sp[i] !== undefined ? ` · set ${Number(s.sp[i]).toFixed(1)} °C` : "")
       + (s.pt && s.pt[i] !== null && s.pt[i] !== undefined ? ` · room ≈ ${Number(s.pt[i]).toFixed(1)} °C` : "");
     if (out) {
       // floating tooltip over the chart (does not change the card's height); kept inside the card
@@ -557,21 +569,26 @@ class PowerControllerObjectCard extends HTMLElement {
     const dom = ctrl.entity_id.split(".")[0];
     const at = ctrl.attributes || {};
     const f = [];
+    // 2.16.0: card option manual_features – which of the entity's controls the card shows (all when not set)
+    const mf = Array.isArray(this._config.manual_features) ? this._config.manual_features : null;
+    const on = (k) => !mf || mf.includes(k);
     if (dom === "climate") {
-      if (Array.isArray(at.hvac_modes) && at.hvac_modes.length) f.push(this._segment("hvac", ctrl.state, at.hvac_modes));
-      if (pcNum(at.temperature) !== null) f.push(this._stepper("ctemp", this._val("ctemp", at.temperature), "°C", "", 1));
-      if (Array.isArray(at.preset_modes) && at.preset_modes.length) f.push(this._select("preset", "mdi:sofa-outline", at.preset_mode, at.preset_modes, "Preset"));
-      if (Array.isArray(at.fan_modes) && at.fan_modes.length) f.push(this._select("fan", "mdi:fan", at.fan_mode, at.fan_modes, "Fan mode"));
-      if (Array.isArray(at.swing_modes) && at.swing_modes.length) f.push(this._select("swing", "mdi:arrow-oscillating", at.swing_mode, at.swing_modes, "Swing mode"));
+      if (on("modes") && Array.isArray(at.hvac_modes) && at.hvac_modes.length) f.push(this._segment("hvac", ctrl.state, at.hvac_modes));
+      if (on("temperature") && pcNum(at.temperature) !== null) f.push(this._stepper("ctemp", this._val("ctemp", at.temperature), "°C", "", 1));
+      if (on("preset") && Array.isArray(at.preset_modes) && at.preset_modes.length) f.push(this._select("preset", "mdi:sofa-outline", at.preset_mode, at.preset_modes, "Preset"));
+      if (on("fan") && Array.isArray(at.fan_modes) && at.fan_modes.length) f.push(this._select("fan", "mdi:fan", at.fan_mode, at.fan_modes, "Fan mode"));
+      if (on("swing") && Array.isArray(at.swing_modes) && at.swing_modes.length) f.push(this._select("swing", "mdi:arrow-oscillating", at.swing_mode, at.swing_modes, "Swing mode"));
     } else if (dom === "water_heater") {
       const ops = Array.isArray(at.operation_list) ? at.operation_list : [];
-      if (ops.length && ops.length <= 4) f.push(this._segment("op", at.operation_mode || ctrl.state, ops));
-      else if (ops.length) f.push(this._select("op", "mdi:water-boiler", at.operation_mode || ctrl.state, ops, "Operation"));
-      if (pcNum(at.temperature) !== null) f.push(this._stepper("wtemp", this._val("wtemp", at.temperature), "°C", "", 0));
+      if (on("modes") && ops.length && ops.length <= 4) f.push(this._segment("op", at.operation_mode || ctrl.state, ops));
+      else if (on("modes") && ops.length) f.push(this._select("op", "mdi:water-boiler", at.operation_mode || ctrl.state, ops, "Operation"));
+      if (on("temperature") && pcNum(at.temperature) !== null) f.push(this._stepper("wtemp", this._val("wtemp", at.temperature), "°C", "", 0));
+    } else if (!on("onoff")) {
+      // on/off hidden by the card option
     } else {
       f.push(this._segment("onoff", ctrl.state === "on" ? "on" : "off", ["off", "on"]));
     }
-    return `${strip}<div class="feat">${f.join("")}</div>`;
+    return `${strip}${f.length ? `<div class="feat">${f.join("")}</div>` : ""}`;
   }
 
   // ------------------------------------------------------------------ render
@@ -731,11 +748,13 @@ class PowerControllerObjectCard extends HTMLElement {
       .lb{display:inline-block;width:9px;height:9px;border-radius:2px;background:var(--c)}
       .ll{display:inline-block;width:12px;border-top:2px solid var(--ink)}
       .lp{display:inline-block;width:12px;border-top:2px dashed var(--info-color, #039be5)}
+      .lt{display:inline-block;width:12px;border-top:3px solid color-mix(in srgb, var(--success-color, #43a047) 70%, transparent)}
       svg.chart{display:block;width:100%;height:auto;touch-action:pan-y;cursor:crosshair}
       svg.chart .b{fill:var(--c)}svg.chart .b.now{stroke:var(--ink);stroke-width:1}
       svg.chart .ax{stroke:color-mix(in srgb, var(--primary-text-color) 35%, transparent)}svg.chart .gl{stroke:color-mix(in srgb, var(--primary-text-color) 25%, transparent);stroke-dasharray:2 3}
       svg.chart .tl{fill:var(--mut);font-size:8.5px}
       svg.chart .spl{fill:none;stroke:var(--ink);stroke-width:1.4;vector-effect:non-scaling-stroke}
+      svg.chart .tgl{fill:none;stroke:color-mix(in srgb, var(--success-color, #43a047) 70%, transparent);stroke-width:3;vector-effect:non-scaling-stroke;stroke-linejoin:round}
       svg.chart .ptl{fill:none;stroke:var(--info-color, #039be5);stroke-width:1.4;stroke-dasharray:3 2;vector-effect:non-scaling-stroke}
       svg.chart .cur{stroke:var(--ink);stroke-width:1;vector-effect:non-scaling-stroke}
       details.gov{margin-top:10px;background:var(--soft);border-radius:calc(var(--r) * .7);padding:8px 10px;font-size:12.5px}
@@ -809,7 +828,10 @@ class PowerControllerObjectCardEditor extends HTMLElement {
         show_distribution: "Show distribution status", show_targets: "Show target controls when committed",
         show_correction: "Show warmer / colder (± 2.5 °C correction, reset at bedtime)",
         show_room_state: "Show bedroom sleep buttons (Follow the house / Sleeping / Awake)",
+        manual_features: "Controls shown when not controlled by Power Controller (manual)",
       }[s.name] || s.name);
+      this._form.computeHelper = (s) => (s.name === "manual_features"
+        ? "Only the controls the device has are shown. Leave all ticked to show everything the device offers." : undefined);
       this._form.addEventListener("value-changed", (ev) => {
         this._config = ev.detail.value;
         this.dispatchEvent(new CustomEvent("config-changed", { detail: { config: this._config }, bubbles: true, composed: true }));
@@ -826,8 +848,10 @@ class PowerControllerObjectCardEditor extends HTMLElement {
       { name: "show_targets", selector: { boolean: {} } },
       { name: "show_room_state", selector: { boolean: {} } },
       { name: "show_correction", selector: { boolean: {} } },
+      { name: "manual_features", selector: { select: { multiple: true, mode: "list", options: PC_MANUAL_FEATURES.map(([value, label]) => ({ value, label })) } } },
     ];
-    this._form.data = { show_plan: true, show_distribution: true, show_targets: true, show_room_state: true, show_correction: false, ...this._config };
+    this._form.data = { show_plan: true, show_distribution: true, show_targets: true, show_room_state: true, show_correction: false,
+      manual_features: PC_MANUAL_FEATURES.map(([k]) => k), ...this._config };
   }
 }
 

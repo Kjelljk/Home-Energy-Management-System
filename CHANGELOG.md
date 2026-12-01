@@ -1,5 +1,28 @@
 # Changelog
 
+## 2.17.0
+
+### Energy price lists
+- **Norgespris and strømstøtte as price lists with a valid-from date** (Settings → General → Energy
+  price lists), the same way as the grid tariff: Norgespris price, Norgespris volume, strømstøtte
+  threshold, share and volume. Create next year's list in advance (e.g. from 1 January 2027) – it is a
+  copy of the list in effect on that date; change the values and save. The plan, the bill and the
+  shadow comparison use, hour by hour, the list valid on that day (a 72 h plan across New Year uses both).
+- Your current values become the first list. The number entities (Norgespris, strømstøtte threshold …)
+  still work and change the list in effect today; they are no longer shown in the Price group.
+
+### Cards
+- **Target temperature in the plan strip** (heating): a green line for the target (comfort / eco /
+  out-of-town) next to the white planned setpoint, which can be higher before a comfort period or while
+  storing cheap heat. The tooltip shows both.
+- **Choose the controls shown in manual** (card option *Controls shown when not controlled*,
+  `manual_features`): modes, target temperature, preset, fan speed, swing, on/off. Default: all.
+
+### Status text
+- `sensor.power_controller_status` is now in **Norwegian Nynorsk** (e.g. "Elbil ladar med 7,2 kW,
+  ferdig om 2 t 10 min (kl. 06:40)."; "Alt normalt." when nothing to tell). The rest of the integration
+  stays in English.
+
 ## 2.16.0
 
 ### Presence from your own automation

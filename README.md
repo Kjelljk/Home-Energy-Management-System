@@ -38,7 +38,9 @@ records **plan vs. actual** and runs the **Norgespris vs. spot** shadow evaluati
 
 - **Price model:** Norgespris (fixed price up to the monthly volume, spot above it), spot with
   electricity support (strømstøtte) or plain spot. Missing spot hours are forecast from the same
-  weekday last week, scaled to today's level.
+  weekday last week, scaled to today's level. Norgespris and strømstøtte values (price, threshold,
+  share, monthly volumes) are **price lists with a valid-from date** on Settings → General, like the
+  grid tariff – enter next year's values in advance and they take over on their date.
 - **Grid tariff:** fully editable on the panel's Settings page – price lists with a valid-from date
   (enter next year's list in advance; it takes over on its date), time-of-use periods (weekdays,
   hours, months), fees, VAT and capacity steps.
@@ -142,18 +144,25 @@ entity: sensor.pc_heat_pump_plan      # the device's plan sensor
 show_plan: true                       # 24 h strip: kWh per hour (bars) + setpoint °C (line), tap for values
 show_distribution: true               # live status from the distribution module
 show_targets: true                    # comfort/eco, nominal temp, runtime, EV target
+manual_features: [modes, temperature, preset, fan, swing, onoff]   # controls shown in manual (default: all)
 ```
 
 - **Committed:** distribution status, 24 h plan with axis and units, next action, targets,
   *Priority now*, and – when an external room sensor regulates the device – an expandable
   **Regulator** section (room temp, target, error, P and I terms, offset, setpoint sent).
-- **Uncommitted:** normal controls for the entity and the *forecast* the plan uses for it.
+- **Uncommitted (manual):** normal controls for the entity and the *forecast* the plan uses for it.
+  Choose in the card editor which controls appear (modes, target temperature, preset, fan speed,
+  swing, on/off); only those the device has are shown.
+- **Heating plan strip:** bars = planned kWh per hour, green line = **target** temperature
+  (comfort / eco / out-of-town), white line = **planned setpoint** sent to the device (higher than the
+  target before a comfort period or while storing cheap heat), dashed blue = expected room temperature.
 - **EV:** "done ≈ hh:mm" according to the plan. **Bedroom:** Sleeping / Awake / Follow the house.
 
 ### Status text (for everyone)
-`sensor.power_controller_status` tells in plain words what is going on that the household notices –
-e.g. *"Elbil is charging at 7.2 kW, done in 2 h 10 min (at 06:40). Washing machine is running
-(Cotton 40 °C) – done in 1 h 5 min (at 14:25)."* Put it on a dashboard (entity or markdown card).
+`sensor.power_controller_status` tells in plain words what is going on that the household notices.
+It is in **Norwegian Nynorsk** (since 2.17.0) for the family dashboard –
+e.g. *"Elbil ladar med 7,2 kW, ferdig om 2 t 10 min (kl. 06:40). Vaskemaskin går (Bomull 40 °C) –
+ferdig om 1 t 5 min (kl. 14:25)."* Put it on a dashboard (entity or markdown card).
 The full text and one line per item are attributes.
 
 ### Notifications
