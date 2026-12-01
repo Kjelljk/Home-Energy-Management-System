@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.17.1
+
+### Cards
+- **Manual controls follow the device:** the card editor reads the control entity and lists only the
+  controls it really has (e.g. a panel heater: Modes and Target temperature; a heat pump also Fan
+  speed). Before, it listed a fixed set, including controls the device does not have.
+- **Choose the modes:** a second list, *Modes offered on the card*, shows the device's own modes (or a
+  water heater's operations) – tick e.g. only Heat and Off (`manual_modes`). Default: all.
+
 ## 2.17.0
 
 ### Energy price lists

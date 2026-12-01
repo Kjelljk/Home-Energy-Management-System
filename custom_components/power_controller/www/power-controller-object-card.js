@@ -12,7 +12,7 @@
  * Styling: only Home Assistant theme variables – follows the active (custom) theme.
  * No external dependencies.
  */
-const PC_CARD_VERSION = "2.17.0";
+const PC_CARD_VERSION = "2.17.1";
 
 const PC_STATUS = {
   running: { label: "Running", color: "var(--success-color, #43a047)", pulse: true },
@@ -32,9 +32,27 @@ const PC_TYPE_ICON = {
   switch: "mdi:power-socket-eu",
   appliance: "mdi:dishwasher",
 };
-// 2.16.0: controls the card can show for a device in manual (card option manual_features)
-const PC_MANUAL_FEATURES = [["modes", "Modes (off / heat / cool … · water heater operation)"], ["temperature", "Target temperature"],
-  ["preset", "Preset"], ["fan", "Fan speed"], ["swing", "Swing"], ["onoff", "On / off (switches)"]];
+// what a control entity really offers: [[feature, label]] and its modes (hvac modes / water-heater operations)
+function pcEntityFeatures(st) {
+  if (!st) return { features: [], modes: [] };
+  const dom = st.entity_id.split(".")[0], at = st.attributes || {};
+  const has = (x) => Array.isArray(x) && x.length > 0;
+  const out = [];
+  let modes = [];
+  if (dom === "climate") {
+    if (has(at.hvac_modes)) { modes = at.hvac_modes; out.push(["modes", "Modes"]); }
+    if (pcNum(at.temperature) !== null) out.push(["temperature", "Target temperature"]);
+    if (has(at.preset_modes)) out.push(["preset", "Preset"]);
+    if (has(at.fan_modes)) out.push(["fan", "Fan speed"]);
+    if (has(at.swing_modes)) out.push(["swing", "Swing"]);
+  } else if (dom === "water_heater") {
+    if (has(at.operation_list)) { modes = at.operation_list; out.push(["modes", "Operation"]); }
+    if (pcNum(at.temperature) !== null) out.push(["temperature", "Target temperature"]);
+  } else if (["switch", "input_boolean"].includes(dom)) {
+    out.push(["onoff", "On / off"]);
+  }
+  return { features: out, modes };
+}
 const PC_APPL_STATE = { running: "Running", delayed: "Delayed start", finished: "Finished", idle: "Off / ready" };
 
 const PC_MODE_ICON = {
@@ -572,14 +590,18 @@ class PowerControllerObjectCard extends HTMLElement {
     // 2.16.0: card option manual_features – which of the entity's controls the card shows (all when not set)
     const mf = Array.isArray(this._config.manual_features) ? this._config.manual_features : null;
     const on = (k) => !mf || mf.includes(k);
+    // card option manual_modes: which of the device's modes are offered (all when not set)
+    const mm = Array.isArray(this._config.manual_modes) ? this._config.manual_modes : null;
+    const pick = (list) => (Array.isArray(list) ? list.filter((m) => !mm || mm.includes(m)) : []);
     if (dom === "climate") {
-      if (on("modes") && Array.isArray(at.hvac_modes) && at.hvac_modes.length) f.push(this._segment("hvac", ctrl.state, at.hvac_modes));
+      const hv = pick(at.hvac_modes);
+      if (on("modes") && hv.length) f.push(this._segment("hvac", ctrl.state, hv));
       if (on("temperature") && pcNum(at.temperature) !== null) f.push(this._stepper("ctemp", this._val("ctemp", at.temperature), "°C", "", 1));
       if (on("preset") && Array.isArray(at.preset_modes) && at.preset_modes.length) f.push(this._select("preset", "mdi:sofa-outline", at.preset_mode, at.preset_modes, "Preset"));
       if (on("fan") && Array.isArray(at.fan_modes) && at.fan_modes.length) f.push(this._select("fan", "mdi:fan", at.fan_mode, at.fan_modes, "Fan mode"));
       if (on("swing") && Array.isArray(at.swing_modes) && at.swing_modes.length) f.push(this._select("swing", "mdi:arrow-oscillating", at.swing_mode, at.swing_modes, "Swing mode"));
     } else if (dom === "water_heater") {
-      const ops = Array.isArray(at.operation_list) ? at.operation_list : [];
+      const ops = pick(at.operation_list);
       if (on("modes") && ops.length && ops.length <= 4) f.push(this._segment("op", at.operation_mode || ctrl.state, ops));
       else if (on("modes") && ops.length) f.push(this._select("op", "mdi:water-boiler", at.operation_mode || ctrl.state, ops, "Operation"));
       if (on("temperature") && pcNum(at.temperature) !== null) f.push(this._stepper("wtemp", this._val("wtemp", at.temperature), "°C", "", 0));
@@ -816,7 +838,13 @@ class PowerControllerObjectCard extends HTMLElement {
 // ---------------------------------------------------------------------- editor
 class PowerControllerObjectCardEditor extends HTMLElement {
   setConfig(config) { this._config = { ...config }; this._render(); }
-  set hass(hass) { this._hass = hass; if (this._form) this._form.hass = hass; else this._render(); }
+  set hass(hass) { this._hass = hass; this._render(); }
+
+  // 2.17.0: the manual controls are read from the control entity itself
+  _control() {
+    const id = this._config.control_entity || this._hass.states[this._config.entity]?.attributes?.entities?.control;
+    return id ? this._hass.states[id] : undefined;
+  }
 
   _render() {
     if (!this._hass || !this._config) return;
@@ -829,17 +857,24 @@ class PowerControllerObjectCardEditor extends HTMLElement {
         show_correction: "Show warmer / colder (± 2.5 °C correction, reset at bedtime)",
         show_room_state: "Show bedroom sleep buttons (Follow the house / Sleeping / Awake)",
         manual_features: "Controls shown when not controlled by Power Controller (manual)",
+        manual_modes: "Modes offered on the card",
       }[s.name] || s.name);
-      this._form.computeHelper = (s) => (s.name === "manual_features"
-        ? "Only the controls the device has are shown. Leave all ticked to show everything the device offers." : undefined);
+      this._form.computeHelper = (s) => ({
+        manual_features: "The controls this device has.",
+        manual_modes: "The device's own modes – e.g. only Heat and Off.",
+      }[s.name]);
       this._form.addEventListener("value-changed", (ev) => {
         this._config = ev.detail.value;
         this.dispatchEvent(new CustomEvent("config-changed", { detail: { config: this._config }, bubbles: true, composed: true }));
+        this._render();
       });
       this.appendChild(this._form);
     }
     this._form.hass = this._hass;
-    this._form.schema = [
+    const ctrl = this._control();
+    const { features, modes } = pcEntityFeatures(ctrl);
+    const chosen = Array.isArray(this._config.manual_features) ? this._config.manual_features : features.map(([k]) => k);
+    const schema = [
       { name: "entity", required: true, selector: { entity: { filter: { integration: "power_controller", domain: "sensor" } } } },
       { name: "control_entity", selector: { entity: { filter: [{ domain: ["climate", "water_heater", "switch", "input_boolean"] }] } } },
       { type: "grid", name: "", schema: [{ name: "name", selector: { text: {} } }, { name: "icon", selector: { icon: {} } }] },
@@ -848,10 +883,17 @@ class PowerControllerObjectCardEditor extends HTMLElement {
       { name: "show_targets", selector: { boolean: {} } },
       { name: "show_room_state", selector: { boolean: {} } },
       { name: "show_correction", selector: { boolean: {} } },
-      { name: "manual_features", selector: { select: { multiple: true, mode: "list", options: PC_MANUAL_FEATURES.map(([value, label]) => ({ value, label })) } } },
     ];
-    this._form.data = { show_plan: true, show_distribution: true, show_targets: true, show_room_state: true, show_correction: false,
-      manual_features: PC_MANUAL_FEATURES.map(([k]) => k), ...this._config };
+    if (features.length) schema.push({ name: "manual_features", selector: { select: { multiple: true, mode: "list", options: features.map(([value, label]) => ({ value, label })) } } });
+    if (modes.length && chosen.includes("modes")) {
+      schema.push({ name: "manual_modes", selector: { select: { multiple: true, mode: "list", options: modes.map((m) => ({ value: m, label: pcTitle(m) })) } } });
+    }
+    const sig = JSON.stringify([ctrl?.entity_id, features, modes, chosen.includes("modes")]);
+    if (sig !== this._schemaSig) { this._schemaSig = sig; this._form.schema = schema; }
+    const data = { show_plan: true, show_distribution: true, show_targets: true, show_room_state: true, show_correction: false,
+      manual_features: features.map(([k]) => k), manual_modes: [...modes], ...this._config };
+    const dsig = JSON.stringify(data);
+    if (dsig !== this._dataSig) { this._dataSig = dsig; this._form.data = data; }
   }
 }
 
