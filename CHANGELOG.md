@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.17.2
+
+### Status text
+- **Device names in Nynorsk:** common English names become the Nynorsk word (Dishwasher →
+  Oppvaskmaskin, Washing machine → Vaskemaskin, EV charger → Elbillader, Hot water tank →
+  Varmtvassberedar, …). Names that are not known (e.g. "Tesla") are kept.
+- **Own name per device:** new optional field *Name in the status text* in each device's settings
+  (Configure). When filled in, it is always used.
+- **Program names:** common program words are translated (Cotton → Bomull, Intensive → Intensiv,
+  Quick → Hurtig, …); your own program names are kept.
+
 ## 2.17.1
 
 ### Cards

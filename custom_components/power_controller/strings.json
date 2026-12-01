@@ -51,6 +51,7 @@
         "description": "Enter electrical ratings, phase pair (230V IT), and control entities.",
         "data": {
           "name": "Object Name",
+          "status_name": "Name in the status text (Nynorsk, optional – e.g. Oppvaskmaskin)",
           "target_entity": "Entity to Control",
           "power_sensor": "Live Active Power Sensor (may belong to another device, e.g. a smart plug)",
           "room_temp_sensor": "Room Temperature Sensor",
@@ -117,6 +118,7 @@
         },
         "data": {
           "name": "Object Name",
+          "status_name": "Name in the status text (Nynorsk, optional – e.g. Oppvaskmaskin)",
           "target_entity": "Entity to Control",
           "power_sensor": "Live Active Power Sensor (may belong to another device, e.g. a smart plug)",
           "room_temp_sensor": "Room Temperature Sensor",

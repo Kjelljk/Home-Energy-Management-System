@@ -161,7 +161,8 @@ manual_modes: [heat, "off"]           # which of the device's modes are offered 
 
 ### Status text (for everyone)
 `sensor.power_controller_status` tells in plain words what is going on that the household notices.
-It is in **Norwegian Nynorsk** (since 2.17.0) for the family dashboard –
+It is in **Norwegian Nynorsk** (since 2.17.0) for the family dashboard. Common device names are
+translated (Dishwasher → Oppvaskmaskin); set your own under the device's *Name in the status text* –
 e.g. *"Elbil ladar med 7,2 kW, ferdig om 2 t 10 min (kl. 06:40). Vaskemaskin går (Bomull 40 °C) –
 ferdig om 1 t 5 min (kl. 14:25)."* Put it on a dashboard (entity or markdown card).
 The full text and one line per item are attributes.

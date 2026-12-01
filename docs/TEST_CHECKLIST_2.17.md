@@ -1,4 +1,4 @@
-# 2.17.0 / 2.17.1 – checklist for the first run in Home Assistant
+# 2.17.0 – 2.17.2 – checklist for the first run in Home Assistant
 
 Restart Home Assistant after the update and hard-refresh the browser. If something fails: note the item
 and copy the log lines (*Settings → System → Logs*, filter `power_controller`).
@@ -33,3 +33,9 @@ and copy the log lines (*Settings → System → Logs*, filter `power_controller
 - [ ] *Modes offered on the card* lists the device's own modes; tick only Heat and Off → in manual the
       card shows just those two buttons. Untick *Modes* above → the mode list disappears from the editor.
 - [ ] A card without these options set still shows every control and mode the device has.
+
+## 2.17.2 (status text names)
+- [ ] `sensor.power_controller_status`: the dishwasher is called *Oppvaskmaskin* (not Dishwasher) while it
+      runs or has a delayed start; program words like Cotton / Intensive are in Nynorsk.
+- [ ] Configure a device → the field *Name in the status text* is there; enter a name, save → the status
+      text uses it within a minute (no restart).

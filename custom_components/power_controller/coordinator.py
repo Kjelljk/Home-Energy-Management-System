@@ -98,6 +98,7 @@ from .const import (
     CONF_WINDOW_SENSOR,
     CONF_WORKDAY_SENSOR,
     CONF_PRESENCE_ENTITY,
+    CONF_STATUS_NAME,
     CONF_ZONE_AREA_M2,
     CONF_ZONE_NAME,
     CONF_ZONE_ID,
@@ -186,7 +187,7 @@ from .appliance_model import (
     ApplianceModel, classify as appl_classify, detect_roles, parse_duration_h, parse_timestamp, pretty_state, program_key,
 )
 from .shadow import ShadowEvaluator
-from .status_text import build_status
+from .status_text import build_status, nn_name
 from .schedules import ERRORS as SCHEDULE_ERRORS, ScheduleStore
 from .storage import PowerControllerStore
 from .thermodynamics import ThermalZoneModel, seed_thermal_parameters
@@ -1865,27 +1866,28 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         for eid, entry in self.device_entries.items():
             d = self.device_cfg(eid)
             dtype = d.get(CONF_DEVICE_TYPE)
+            name = (d.get(CONF_STATUS_NAME) or "").strip() or nn_name(entry.title)   # 2.17.2: Nynorsk
             try:
                 if dtype == DeviceType.EV_CHARGER:
                     plugged = self.ev_plugged_in(d)
                     if not plugged:
                         continue
                     fin, _ = self.planned_finish(eid, now)
-                    facts["evs"].append({"name": entry.title, "plugged": True, "charging": self.ev_is_charging(eid, d),
+                    facts["evs"].append({"name": name, "plugged": True, "charging": self.ev_is_charging(eid, d),
                                          "kw": self.get_device_live_power_kw(eid), "finish": fin,
                                          "next_start": self.planned_next_start(eid, now),
                                          "target_reached": float(self.plan_result.unmet.get(eid) or 0.0) <= 0.5})
                 elif dtype == DeviceType.APPLIANCE:
                     s_ = self.appliance_status(eid, now)
-                    facts["appliances"].append({"name": entry.title, "state_class": s_["state_class"],
+                    facts["appliances"].append({"name": name, "state_class": s_["state_class"],
                                                 "program": s_["program_name"], "start_at": s_["start_at"],
                                                 "finish_at": s_["finish_at"]})
                 elif dtype == DeviceType.SIMPLE_APPLIANCE:
                     st = self.simple_status(eid, now)
-                    facts["simple"].append({"name": entry.title, "running": st["running"],
+                    facts["simple"].append({"name": name, "running": st["running"],
                                             "remaining_min": round(st["remaining_h"] * 60) if st["running"] else None})
                 elif dtype == DeviceType.CLIMATE_HOTWATER:
-                    facts["hotwater"].append({"name": entry.title, "safe_mode": self.hotwater_safe_mode(eid, now)})
+                    facts["hotwater"].append({"name": name, "safe_mode": self.hotwater_safe_mode(eid, now)})
             except Exception:  # noqa: BLE001 – the status text must never break the loop
                 _LOGGER.debug("Status text: %s skipped", eid, exc_info=True)
         return build_status(facts, now)

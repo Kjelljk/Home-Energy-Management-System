@@ -51,3 +51,15 @@ def test_planner_returns_the_target_temperature_per_device():
     p.optimize_72h(now, GridMode.AWAY, [1.0] * 72, [0.0] * 72, [0.3] * 72, 10.0, 63.0, [dev],
                    arrival_time=now + timedelta(hours=30))
     assert p.last_result.targets["h"][0] == 12.0
+
+
+def test_status_text_uses_nynorsk_device_and_program_names():
+    from custom_components.power_controller.status_text import build_status, nn_name, nn_program
+    assert nn_name("Dishwasher") == "Oppvaskmaskin" and nn_name(" washing machine ") == "Vaskemaskin"
+    assert nn_name("Tesla") == "Tesla"                                  # unknown names are kept
+    assert nn_program("Cotton 40 °C") == "Bomull 40 °C" and nn_program("Pre-rinse") == "Forskylling"
+    assert nn_program("Eco 50") == "Eco 50" and nn_program(None) is None
+    now = datetime(2026, 12, 1, 10, tzinfo=timezone.utc)
+    lines = build_status({"appliances": [{"name": "Oppvaskmaskin", "state_class": "running", "program": "Intensive 70",
+                                          "finish_at": now + timedelta(minutes=30)}]}, now)
+    assert lines[0]["text"] == "Oppvaskmaskin går (Intensiv 70) – ferdig om 30 min (kl. 10:30)."

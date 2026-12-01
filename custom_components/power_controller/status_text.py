@@ -16,6 +16,47 @@ ALL_NORMAL = "Alt normalt."
 WEEKDAYS_NN = ("mån.", "tys.", "ons.", "tor.", "fre.", "lau.", "sun.")
 
 
+# 2.17.2: device names are typed in English in the integration; the status text uses the Nynorsk
+# word for the common ones. A device's own *Name in the status text* always wins (coordinator).
+NN_NAMES = {
+    "dishwasher": "Oppvaskmaskin", "washing machine": "Vaskemaskin", "washer": "Vaskemaskin",
+    "washer dryer": "Vaske-tørkemaskin", "washer-dryer": "Vaske-tørkemaskin",
+    "dryer": "Tørketrommel", "tumble dryer": "Tørketrommel", "oven": "Steikeomn", "cooker": "Komfyr",
+    "stove": "Komfyr", "hob": "Koketopp", "microwave": "Mikrobølgjeomn", "coffee maker": "Kaffitraktar",
+    "coffee machine": "Kaffimaskin", "kettle": "Vasskokar", "ev charger": "Elbillader",
+    "car charger": "Elbillader", "charger": "Ladar", "electric car": "Elbil", "ev": "Elbil", "car": "Bil",
+    "hot water tank": "Varmtvassberedar", "water heater": "Varmtvassberedar", "hot water": "Varmtvatn",
+    "boiler": "Varmtvassberedar", "heat pump": "Varmepumpe", "heater": "Omn", "panel heater": "Panelomn",
+    "floor heating": "Golvvarme", "sauna": "Badstove", "freezer": "Frysar", "fridge": "Kjøleskap",
+    "refrigerator": "Kjøleskap", "pool pump": "Bassengpumpe", "controllable switch": "Styrbar brytar",
+}
+# common program words (Home Connect and similar), replaced as whole words
+NN_PROGRAM_WORDS = {
+    "cotton": "Bomull", "cottons": "Bomull", "synthetics": "Syntetisk", "synthetic": "Syntetisk",
+    "easy care": "Lettstell", "easycare": "Lettstell", "mix": "Blanda", "mixed": "Blanda", "wool": "Ull",
+    "delicates": "Finvask", "delicate": "Finvask", "quick": "Hurtig", "intensive": "Intensiv",
+    "rinse": "Skylling", "pre-rinse": "Forskylling", "spin": "Sentrifugering", "glass": "Glas",
+    "night": "Natt", "silence": "Stille", "shirts": "Skjorter", "towels": "Handklede", "bedding": "Sengetøy",
+}
+
+
+def nn_name(name: str) -> str:
+    """'Dishwasher' -> 'Oppvaskmaskin'; names that are not known are kept as they are."""
+    return NN_NAMES.get(str(name or "").strip().casefold(), str(name or ""))
+
+
+def nn_program(program: str | None) -> str | None:
+    """'Cotton 40 °C' -> 'Bomull 40 °C' (known words only; own program names are kept)."""
+    import re
+
+    if not program:
+        return program
+    out = str(program)
+    for en, nn in sorted(NN_PROGRAM_WORDS.items(), key=lambda kv: -len(kv[0])):
+        out = re.sub(rf"(?<![\w-]){re.escape(en)}(?![\w-])", nn, out, flags=re.IGNORECASE)
+    return out
+
+
 def fmt_duration(hours: float) -> str:
     """0.05 -> '3 min', 2.17 -> '2 t 10 min', 1.0 -> '1 t'."""
     minutes = max(1, int(round(max(0.0, float(hours)) * 60)))
@@ -71,7 +112,7 @@ def build_status(facts: dict, now: datetime) -> list[dict]:
             add("mdi:ev-plug-type2", f"{name} er kopla til – ladinga startar {fmt_at(ev['next_start'], now)}{fin_txt}{short}.")
 
     for ap in facts.get("appliances", []):
-        name, prog = ap["name"], ap.get("program")
+        name, prog = ap["name"], nn_program(ap.get("program"))
         p = f" ({prog})" if prog else ""
         cls = ap.get("state_class")
         fin, start = ap.get("finish_at"), ap.get("start_at")

@@ -1372,3 +1372,11 @@ def test_v2160_price_lists_and_target_on_the_card(coordinator):
     a = c.device_attributes("HP")
     assert a["target_24h"] and a["target_24h"][0] == 21.0
     assert "price_lists" in json.loads(json.dumps(c.overview_payload(), default=str))
+
+
+def test_v2172_status_text_names_in_nynorsk(coordinator):
+    c = coordinator
+    c.device_entries["EV"].title = "EV charger"
+    assert any(x["text"].startswith("Elbillader er kopla til") for x in c.status_lines(NOW))
+    c.device_entries["EV"].data["status_name"] = "Tesla-laderen"           # own name wins
+    assert any(x["text"].startswith("Tesla-laderen er kopla til") for x in c.status_lines(NOW))
