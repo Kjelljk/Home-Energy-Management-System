@@ -212,7 +212,7 @@
       },
       "grid_tariff": {
         "title": "Grid tariff",
-        "description": "Price list versions (the version valid on a date is used automatically). Everything here can also be edited on the Power Controller panel → Settings → Grid tariff.\n{versions}\n\nChanges are only stored when you choose **Save and close**.",
+        "description": "Price list versions (the version valid on a date is used automatically). Everything here can also be edited on the Power Controller panel → Settings → Prices → Grid prices.\n{versions}\n\nChanges are only stored when you choose **Save and close**.",
         "menu_options": {
           "tariff_pick_version": "Edit a price list version",
           "tariff_new_version": "New price list version (e.g. next year)",

@@ -2,17 +2,24 @@
 
 ## 2.17.2
 
+### Settings → Prices (was Grid tariff)
+- **All prices in one place**, in three sections: **Energy price** (price model, VAT, the Norgespris vs.
+  spot comparison settings and the Norgespris / strømstøtte lists), **Grid prices** (capacity step and
+  the grid tariff lists) and **Supplier mark-up** (the supplier agreements). The General tab no longer
+  has price fields.
+
 ### Supplier mark-up and monthly fee
-- **The supplier's costs are in the energy price lists** (Settings → General → Energy price lists):
-  *Supplier mark-up* (NOK/kWh, påslag) and, new, *Supplier monthly fee* (NOK/month, fastbeløp), both
-  excl. VAT and valid from the list's date – a new supplier agreement can be entered in advance.
+- **Supplier agreements with a valid-from date** (Settings → Prices → Supplier mark-up): *Mark-up*
+  (NOK/kWh, påslag) and, new, *Monthly fee* (NOK/month, fastbeløp), both excl. VAT. They are separate
+  from the Norgespris / strømstøtte lists, since a supplier agreement changes on its own dates – a new
+  agreement can be entered in advance.
 - The **mark-up** is added to every hour in all price models (Norgespris, spot, spot with strømstøtte),
   on top of the grid cost – as before; your current value is kept.
 - The **monthly fee** is counted in the month's cost (*Monthly Energy Cost* sensor and the panel; new
   attribute `supplier_fee_nok`) and on both sides of the Norgespris vs. spot comparison. It is not in the
   hourly prices the plan uses, since it does not change with consumption. *Shadow Extra Monthly Fee* is
   now what the alternative agreement costs on top of your own supplier's fee.
-- The mark-up is no longer a field in the Price group; the number entity still works (today's list).
+- Your current mark-up becomes the first agreement. The number entity still works (today's agreement).
 
 ### Status text
 - **Device names in Nynorsk:** common English names become the Nynorsk word (Dishwasher →

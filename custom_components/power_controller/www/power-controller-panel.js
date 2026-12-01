@@ -8,7 +8,7 @@
  *   Distribution  – live flow: grid → limiters → distribution → devices, incl. lending
  *   Devices       – the object cards
  *   Settings      – sub-menu: General, Schedules (house schedule + own schedules), Priorities,
- *                   Grid tariff, Learned models (thermal / hot water / appliances), Notifications
+ *                   Prices (energy price, grid prices, supplier mark-up), Learned models (thermal / hot water / appliances), Notifications
  *
  * Data: websocket "power_controller/overview" every 10 s; recorder history/statistics every 60 s.
  * Styling: Home Assistant theme variables only. No external dependencies.
@@ -27,7 +27,7 @@ const PCP_OCC = {
 const PCP_TYPE = { climate_heating: "Heating", climate_hotwater: "Hot water", ev_charger: "EV charger", switch: "Switch", appliance: "Appliance", simple_appliance: "Simple appliance" };
 const PCP_TABS = [["ov", "Overview"], ["pr", "Price"], ["pl", "Plan"], ["di", "Distribution"], ["dv", "Devices"], ["se", "Settings"]];
 // 2.15.0: Settings has its own menu; Schedules and Priorities moved in here
-const PCP_SUBS = [["gen", "General"], ["sch", "Schedules"], ["prs", "Presence"], ["pri", "Priorities"], ["tar", "Grid tariff"], ["mod", "Learned models"], ["not", "Notifications"]];
+const PCP_SUBS = [["gen", "General"], ["sch", "Schedules"], ["prs", "Presence"], ["pri", "Priorities"], ["tar", "Prices"], ["mod", "Learned models"], ["not", "Notifications"]];
 const PCP_CAT = { alarm: "Alarm", error: "Error", irregular: "Irregular", prewarning: "Early warning", decision: "Decision", info: "Info" };
 /* ---- help texts for the Settings page (key = entity key) ---- */
 const PCP_HELP = {
@@ -43,7 +43,7 @@ const PCP_HELP = {
   shadow_extra_fee: "Extra fixed monthly cost of the alternative agreement in the comparison, on top of your own supplier's monthly fee (which is counted on both sides). 0 = same supplier fee.",
   grid_default: "Grid energy charge (energiledd) for all hours that are not covered by a period, e.g. nights and weekends.",
   grid_fee: "Consumption tax (forbruksavgift) + Enova fee per kWh. Added to every hour.",
-  grid_period: "Grid energy charge for this period of the price list in use. Hours, days and months are edited below under Grid tariff.",
+  grid_period: "Grid energy charge for this period of the price list in use. Hours, days and months are edited under Settings → Prices → Grid prices.",
   occupancy_select: "The situation right now. Set it yourself or from an automation; it stays until changed. It decides the current hour until the next change in the house schedule (e.g. wake-up time); the house schedule (Settings → Schedules) decides later hours.",
   priority_profile: "Temporarily shifts the weights of the plan priority list for groups of devices, without rearranging the list. Only affects planning, not real-time distribution.",
   arrival_time: "When you expect to be home again (with Mode Away/Arriving). Heating starts in time to be warm at arrival.",
@@ -453,9 +453,6 @@ class PowerControllerPanel extends HTMLElement {
             Sensors, devices and zones are under Settings → Devices &amp; services.</div></div>
             <a class="btn" href="/config/integrations/integration/power_controller">Open integration settings</a></div></div>
           <div class="setg" id="setg"></div>
-          <div class="hd" style="margin:18px 0 10px"><div><h2>Energy price lists</h2><div class="hint">Norgespris and strømstøtte as set by the authorities, and your supplier's mark-up and monthly fee – each list valid from a date, like the grid tariff.
-            Enter next year's prices and volumes in advance; they take over on their date. All prices excl. VAT.</div></div></div>
-          <div class="setg tzg" id="eplb"></div>
           </div>
           <div data-subv="sch" hidden><div id="houseb"></div><div class="setg tzg" id="schb"></div></div>
           <div data-subv="prs" hidden>
@@ -476,9 +473,16 @@ class PowerControllerPanel extends HTMLElement {
             <div class="hint" style="margin-top:10px">Drag rows or use the arrows. Priority now on a device always overrides this order.</div></div>
 </div></div>
           <div data-subv="tar" hidden>
-          <div class="hd" style="margin:0 0 10px"><div><h2>Grid tariff</h2><div class="hint">Price lists from your grid operator, each valid from a date: the price for other hours, the energy fee, the capacity steps and the periods (hours, days and months) with their own price. Enter next year's list in advance – it takes over on its date. Saving recalculates the plan at once.</div></div><span id="tfsel"></span></div>
+          <div class="psec"><div class="hd" style="margin:0 0 10px"><div><h2>Energy price</h2><div class="hint">What you pay for the electricity itself: the price model (Norgespris, spot with strømstøtte or spot) and VAT,
+            and Norgespris / strømstøtte as set by the authorities – each list valid from a date. Enter next year's prices and volumes in advance; they take over on their date. Prices excl. VAT.</div></div></div>
+          <div class="setg mb" id="prset"></div>
+          <div class="setg tzg" id="eplb"></div></div>
+          <div class="psec"><div class="hd" style="margin:0 0 10px"><div><h2>Grid prices</h2><div class="hint">Price lists from your grid operator, each valid from a date: the price for other hours, the energy fee, the capacity steps and the periods (hours, days and months) with their own price. Enter next year's list in advance – it takes over on its date. Saving recalculates the plan at once.</div></div><span id="tfsel"></span></div>
           <div class="setg mb" id="tarset"></div>
-          <div class="setg tzg" id="tfe"></div>
+          <div class="setg tzg" id="tfe"></div></div>
+          <div class="psec"><div class="hd" style="margin:0 0 10px"><div><h2>Supplier mark-up</h2><div class="hint">Your electricity supplier's agreement: the mark-up per kWh (påslag), added to every hour on top of
+            Norgespris, spot or spot with strømstøtte and the grid cost, and the fixed fee per month (fastbeløp), counted in the month's cost. Each agreement valid from a date; prices excl. VAT.</div></div></div>
+          <div class="setg tzg" id="splb"></div></div>
           </div>
           <div data-subv="mod" hidden>
           <div class="hd" style="margin:0 0 10px"><div><h2>Thermal models</h2><div class="hint">What Power Controller has learned about each zone (room). The planner uses this to pre-heat at the right time. Values improve over days to weeks.</div></div></div>
@@ -994,6 +998,8 @@ class PowerControllerPanel extends HTMLElement {
     const active = this.shadowRoot.activeElement;
     const typing = active && ["INPUT", "SELECT"].includes(active.tagName);
     if (!(typing && box.contains(active))) this._renderSettingFields(d, box);
+    const pb = this.shadowRoot.getElementById("prset");
+    if (pb && !(typing && pb.contains(active))) this._renderSettingFields(d, pb, "price");
     const tb = this.shadowRoot.getElementById("tarset");
     if (tb && !(typing && tb.contains(active))) this._renderSettingFields(d, tb, "tar");
     const nl = this.shadowRoot.getElementById("nlog"), nt = d.notifications || {};
@@ -1007,7 +1013,9 @@ class PowerControllerPanel extends HTMLElement {
       if (nb && !nb._b) { nb._b = true; nb.addEventListener("click", () => { this._call("power_controller", "test_notification", {}); this._say("Test notification sent"); }); }
     }
     const epl = this.shadowRoot.getElementById("eplb");
-    if (epl && !(typing && epl.contains(active))) this._renderPriceLists(d, epl);
+    if (epl && !(typing && epl.contains(active))) this._renderPriceLists(d, epl, "energy");
+    const spl = this.shadowRoot.getElementById("splb");
+    if (spl && !(typing && spl.contains(active))) this._renderPriceLists(d, spl, "supplier");
     const tfe = this.shadowRoot.getElementById("tfe");
     if (tfe && !(typing && (tfe.contains(active) || this.shadowRoot.getElementById("tfsel")?.contains(active)))) this._renderTariffEditor(d, tfe);
     const ap = this.shadowRoot.getElementById("apm");
@@ -1049,74 +1057,84 @@ class PowerControllerPanel extends HTMLElement {
     box.querySelector("#naddb")?.addEventListener("click", () => ws({ action: "add", service: box.querySelector("#nadd").value }, "Receiver added"));
   }
 
-  // 2.16.0: energy price lists (Norgespris / strømstøtte) with a valid-from date
-  _renderPriceLists(d, box) {
-    const pl = d.price_lists;
+  // 2.17.0: energy price lists (Norgespris / strømstøtte); 2.17.2: supplier agreements (mark-up, monthly fee)
+  // – the same editor for both, each list valid from a date
+  _renderPriceLists(d, box, kind) {
+    const pl = kind === "supplier" ? d.supplier_lists : d.price_lists;
     if (!pl || !(pl.lists || []).length) { box.innerHTML = ""; return; }
-    if (!pl.lists.some((x) => x.id === this._plid)) this._plid = pl.active_id;
-    const sig = JSON.stringify(pl) + this._plid;
-    if (sig === this._plSig || this._plDirty) return;
-    this._plSig = sig;
+    this._plst = this._plst || {};
+    const S = this._plst[kind] = this._plst[kind] || {};
+    if (!pl.lists.some((x) => x.id === S.id)) S.id = pl.active_id;
+    const sig = JSON.stringify(pl) + S.id;
+    if (sig === S.sig || S.dirty) return;
+    S.sig = sig;
     const today = new Date().toISOString().slice(0, 10);
     const status = (x) => x.id === pl.active_id ? ["In use", "ok"] : x.valid_from > today ? ["Upcoming", "info"] : ["Past", "mut"];
-    const v = pl.lists.find((x) => x.id === this._plid);
+    const v = pl.lists.find((x) => x.id === S.id);
     const vat = 1 + (pl.vat_percent || 0) / 100;
-    const F = [
+    const F = kind === "supplier" ? [
+      ["supplier_markup_nok", "Mark-up", "NOK/kWh", 0.0001, 1, "Your electricity supplier's mark-up per kWh excl. VAT (påslag). Added to every hour in all price models – Norgespris, spot and spot with strømstøtte – on top of the grid cost."],
+      ["supplier_monthly_fee_nok", "Monthly fee", "NOK/month", 0.01, 1, "The supplier's fixed fee per month excl. VAT (fastbeløp). Counted in the month's cost and in the Norgespris vs. spot comparison, not in the hourly prices the plan uses – it does not change with consumption."],
+    ] : [
       ["norgespris_nok", "Norgespris", "NOK/kWh", 0.0001, 1, "The fixed Norgespris energy price excl. VAT."],
       ["norgespris_volume_kwh", "Norgespris volume", "kWh/month", 1, 1, "Monthly volume at Norgespris. Use above it is billed at spot price."],
       ["support_threshold_nok", "Strømstøtte threshold", "NOK/kWh", 0.0001, 1, "The state covers a share of the spot price above this level (excl. VAT)."],
       ["support_rate", "Strømstøtte share", "%", 1, 100, "The share of the spot price above the threshold that is covered."],
       ["support_volume_kwh", "Strømstøtte volume", "kWh/month", 1, 1, "Monthly volume that gets strømstøtte."],
-      ["supplier_markup_nok", "Supplier mark-up", "NOK/kWh", 0.0001, 1, "Your electricity supplier's mark-up per kWh excl. VAT (påslag). Added to every hour in all price models – Norgespris, spot and spot with strømstøtte – on top of the grid cost."],
-      ["supplier_monthly_fee_nok", "Supplier monthly fee", "NOK/month", 0.01, 1, "The supplier's fixed fee per month excl. VAT (fastbeløp). Counted in the month's cost and in the Norgespris vs. spot comparison, not in the hourly prices the plan uses – it does not change with consumption."],
     ];
-    const used = ["supplier_markup_nok", "supplier_monthly_fee_nok"].concat({ norgespris: ["norgespris_nok", "norgespris_volume_kwh"], spot_support: ["support_threshold_nok", "support_rate", "support_volume_kwh"] }[pl.price_model] || []);
-    const fmt = (x, k, mul) => { const n = Number(x) * mul; return k.endsWith("_nok") ? n.toFixed(4).replace(/0+$/, "").replace(/\.$/, "") : String(Math.round(n * 100) / 100); };
-    box.innerHTML = `<div class="card"><div class="hd"><h2>Lists</h2></div>
-      <div class="tvl" role="list">${pl.lists.map((x) => { const [t, c] = status(x); return `<button type="button" class="tvr" role="listitem" data-plid="${pE(x.id)}" aria-pressed="${x.id === this._plid}">
-        <b>${pE(x.name)}</b><span class="hint">from ${pE(x.valid_from)} · Norgespris ${pF(x.norgespris_nok * vat, 2)} · mark-up ${pF((x.supplier_markup_nok || 0) * vat * 100, 1)} øre/kWh · fee ${pF((x.supplier_monthly_fee_nok || 0) * vat, 0)} kr/month, incl. VAT</span><span class="chip c-${c}">${t}</span></button>`; }).join("")}</div>
-      <details class="tzm"><summary>New price list</summary>
-        <div class="hint" style="margin:6px 0">A copy of the list in effect on the date you choose, starting that day – e.g. the new Norgespris and strømstøtte values from 1 January.</div>
-        <label class="sf"><span>Name</span><span class="sc2"><input type="text" id="pln" maxlength="60" placeholder="e.g. Prices 2027"></span></label>
-        <label class="sf"><span>Valid from</span><span class="sc2"><input type="date" id="pld" value="${new Date().getFullYear() + 1}-01-01"></span></label>
-        <div class="tzb"><button type="button" class="btn pri" id="plc">Create</button><span class="hint" role="status" id="plm"></span></div></details></div>
-      <div class="card"><div class="hd"><label class="tpn"><span class="sr">Name</span><input type="text" data-pv="name" value="${pE(v.name)}" maxlength="60" aria-label="Price list name"></label>
+    const used = kind === "supplier" ? F.map(([k]) => k)
+      : ({ norgespris: ["norgespris_nok", "norgespris_volume_kwh"], spot_support: ["support_threshold_nok", "support_rate", "support_volume_kwh"] }[pl.price_model] || []);
+    const fmt = (x, k, mul) => { const n = Number(x || 0) * mul; return k.endsWith("_nok") ? n.toFixed(4).replace(/0+$/, "").replace(/\.$/, "") : String(Math.round(n * 100) / 100); };
+    const rowTxt = (x) => kind === "supplier"
+      ? `mark-up ${pF((x.supplier_markup_nok || 0) * vat * 100, 1)} øre/kWh · fee ${pF((x.supplier_monthly_fee_nok || 0) * vat, 0)} kr/month, incl. VAT`
+      : `Norgespris ${pF(x.norgespris_nok * vat, 2)} incl. VAT`;
+    const what = kind === "supplier" ? "agreement" : "price list";
+    box.innerHTML = `<div class="card"><div class="hd"><h2>${kind === "supplier" ? "Agreements" : "Lists"}</h2></div>
+      <div class="tvl" role="list">${pl.lists.map((x) => { const [t, c] = status(x); return `<button type="button" class="tvr" role="listitem" data-plid="${pE(x.id)}" aria-pressed="${x.id === S.id}">
+        <b>${pE(x.name)}</b><span class="hint">from ${pE(x.valid_from)} · ${rowTxt(x)}</span><span class="chip c-${c}">${t}</span></button>`; }).join("")}</div>
+      <details class="tzm"><summary>New ${what}</summary>
+        <div class="hint" style="margin:6px 0">${kind === "supplier" ? "A copy of the agreement in effect on the date you choose, starting that day – e.g. a new agreement or changed prices from your supplier." : "A copy of the list in effect on the date you choose, starting that day – e.g. the new Norgespris and strømstøtte values from 1 January."}</div>
+        <label class="sf"><span>Name</span><span class="sc2"><input type="text" data-new="name" maxlength="60" placeholder="${kind === "supplier" ? "e.g. Spot agreement 2027" : "e.g. Prices 2027"}"></span></label>
+        <label class="sf"><span>Valid from</span><span class="sc2"><input type="date" data-new="date" value="${kind === "supplier" ? today : `${new Date().getFullYear() + 1}-01-01`}"></span></label>
+        <div class="tzb"><button type="button" class="btn pri" data-pla="create">Create</button><span class="hint" role="status" data-msg="new"></span></div></details></div>
+      <div class="card"><div class="hd"><label class="tpn"><span class="sr">Name</span><input type="text" data-pv="name" value="${pE(v.name)}" maxlength="60" aria-label="Name"></label>
         <span class="chip c-${status(v)[1]}">${status(v)[0]}</span></div>
-        <label class="sf"><span>Valid from${this._help("The first day this list applies. It applies until the day before the next list starts.")}</span><span class="sc2"><input type="date" data-pv="valid_from" value="${pE(v.valid_from)}"></span></label>
-        ${F.map(([k, label, unit, step, mul, help]) => `<label class="sf"><span>${label}${used.includes(k) ? "" : ' <span class="hint">(not your price model)</span>'}${this._help(help)}</span><span class="sc2"><input type="number" data-pv="${k}" data-mul="${mul}" min="0" step="${step}" value="${fmt(v[k], k, mul)}" inputmode="decimal"><span class="u">${unit}</span></span></label>`).join("")}
-        <div class="tzb"><button type="button" class="btn pri" id="pls">Save</button><button type="button" class="btn" id="plu">Undo changes</button>
-          ${pl.lists.length > 1 && v.id !== pl.active_id ? `<button type="button" class="btn" id="pldel">Delete</button>` : ""}<span class="hint" role="status" id="plsm"></span></div></div>`;
-    const rerender = () => { this._plDirty = false; this._plSig = null; this._renderPriceLists(this._data, box); };
+        <label class="sf"><span>Valid from${this._help(`The first day this ${what} applies. It applies until the day before the next one starts.`)}</span><span class="sc2"><input type="date" data-pv="valid_from" value="${pE(v.valid_from)}"></span></label>
+        ${F.map(([k, label, unit, step, mul, help]) => `<label class="sf"><span>${label}${used.includes(k) ? "" : ' <span class="hint">(not your price model)</span>'}${this._help(help)}</span><span class="sc2"><input type="number" data-pv="${k}" data-mul="${mul}" min="${k === "supplier_markup_nok" ? -1 : 0}" step="${step}" value="${fmt(v[k], k, mul)}" inputmode="decimal"><span class="u">${unit}</span></span></label>`).join("")}
+        <div class="tzb"><button type="button" class="btn pri" data-pla="save">Save</button><button type="button" class="btn" data-pla="undo">Undo changes</button>
+          ${pl.lists.length > 1 && v.id !== pl.active_id ? `<button type="button" class="btn" data-pla="delete">Delete</button>` : ""}<span class="hint" role="status" data-msg="save"></span></div></div>`;
+    const rerender = () => { S.dirty = false; S.sig = null; this._renderPriceLists(this._data, box, kind); };
     const act = async (payload, msg, done) => {
       if (msg) msg.textContent = "Saving…";
       try {
-        const res = await this._hass.callWS({ type: "power_controller/price_list", ...payload });
-        this._data.price_lists = res;
-        if (res.new_id) this._plid = res.new_id;
-        if (payload.action === "delete") this._plid = res.active_id;
+        const res = await this._hass.callWS({ type: "power_controller/price_list", kind, ...payload });
+        if (kind === "supplier") this._data.supplier_lists = res; else this._data.price_lists = res;
+        if (res.new_id) S.id = res.new_id;
+        if (payload.action === "delete") S.id = res.active_id;
         if (done) this._say(done);
         rerender();
       } catch (err) { if (msg) msg.textContent = `Not saved: ${err?.message || err}`; }
     };
-    box.querySelectorAll("[data-plid]").forEach((b) => b.addEventListener("click", () => { this._plid = b.dataset.plid; rerender(); }));
-    box.querySelectorAll("[data-pv]").forEach((i) => i.addEventListener("input", () => { this._plDirty = true; }));
-    box.querySelector("#plu").addEventListener("click", rerender);
-    box.querySelector("#pls").addEventListener("click", () => {
+    const q = (sel) => box.querySelector(sel);
+    box.querySelectorAll("[data-plid]").forEach((b) => b.addEventListener("click", () => { S.id = b.dataset.plid; rerender(); }));
+    box.querySelectorAll("[data-pv]").forEach((i) => i.addEventListener("input", () => { S.dirty = true; }));
+    q('[data-pla="undo"]').addEventListener("click", rerender);
+    q('[data-pla="save"]').addEventListener("click", () => {
       const data = {};
       box.querySelectorAll("[data-pv]").forEach((i) => {
         const k = i.dataset.pv;
         data[k] = i.type === "number" ? Number(i.value) / Number(i.dataset.mul || 1) : i.value;
       });
-      act({ action: "save", list_id: v.id, data }, box.querySelector("#plsm"), "Price list saved. Replanning.");
+      act({ action: "save", list_id: v.id, data }, q('[data-msg="save"]'), `${kind === "supplier" ? "Agreement" : "Price list"} saved. Replanning.`);
     });
-    box.querySelector("#pldel")?.addEventListener("click", (e) => {
+    q('[data-pla="delete"]')?.addEventListener("click", (e) => {
       if (e.currentTarget.dataset.sure !== "1") { e.currentTarget.dataset.sure = "1"; e.currentTarget.textContent = "Delete – sure?"; return; }
-      act({ action: "delete", list_id: v.id }, box.querySelector("#plsm"), "Price list deleted");
+      act({ action: "delete", list_id: v.id }, q('[data-msg="save"]'), `${kind === "supplier" ? "Agreement" : "Price list"} deleted`);
     });
-    box.querySelector("#plc").addEventListener("click", () => {
-      const d_ = box.querySelector("#pld").value, n = box.querySelector("#pln").value.trim();
-      if (!d_) { box.querySelector("#plm").textContent = "Choose a date"; return; }
-      act({ action: "add", valid_from: d_, ...(n ? { name: n } : {}) }, box.querySelector("#plm"), "Price list created");
+    q('[data-pla="create"]').addEventListener("click", () => {
+      const d_ = q('[data-new="date"]').value, n = q('[data-new="name"]').value.trim();
+      if (!d_) { q('[data-msg="new"]').textContent = "Choose a date"; return; }
+      act({ action: "add", valid_from: d_, ...(n ? { name: n } : {}) }, q('[data-msg="new"]'), `${kind === "supplier" ? "Agreement" : "Price list"} created`);
     });
   }
 
@@ -2380,6 +2398,7 @@ class PowerControllerPanel extends HTMLElement {
     .tabs button{font-size:13px;padding:7px 14px}
     .subs{margin:0 0 14px;flex-wrap:wrap}
     .nrow.rcv{grid-template-columns:1fr auto auto;align-items:center}
+    .psec+.psec{margin-top:26px;padding-top:18px;border-top:2px solid var(--divider-color)}
     .prow{display:grid;grid-template-columns:minmax(110px,auto) 1fr auto;gap:8px;align-items:center;padding:8px 0;border-top:1px solid var(--divider-color);font-size:13px}
     .prow .tzb{margin-top:0;flex-wrap:nowrap}
     @media (max-width:640px){.prow{grid-template-columns:1fr}}

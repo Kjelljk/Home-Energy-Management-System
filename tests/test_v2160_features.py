@@ -71,8 +71,8 @@ def test_supplier_markup_on_top_of_every_price_model_and_monthly_fee(model):
     e.grid_tariff.versions[0].periods = []
     start = datetime(2026, 12, 31, 12, tzinfo=timezone.utc)
     base = e.build_72h_price_series(start, [1.0] * 72, build_workday_mask(start, 72), 100.0)
-    new = e.price_lists.add("2027-01-01")
-    e.price_lists.update(new.id, {"supplier_markup_nok": 0.05, "supplier_monthly_fee_nok": 39.2})
+    new = e.supplier_lists.add("2027-01-01")        # a new supplier agreement from New Year
+    e.supplier_lists.update(new.id, {"supplier_markup_nok": 0.05, "supplier_monthly_fee_nok": 39.2})
     ps = e.build_72h_price_series(start, [1.0] * 72, build_workday_mask(start, 72), 100.0)
     vat = 1 + e.vat_percent / 100
     assert ps.total_price_72h[0] == pytest.approx(base.total_price_72h[0], abs=2e-5)                 # 31 Dec: old list

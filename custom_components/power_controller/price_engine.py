@@ -150,7 +150,11 @@ class EnergyPriceEngine:
         self.price_lists = PriceListSchedule([PriceList(
             "base", "Prices", "2000-01-01", norgespris_nok=norgespris_nok, norgespris_volume_kwh=norgespris_volume_kwh,
             support_threshold_nok=support_threshold_nok, support_rate=support_rate,
-            support_volume_kwh=support_volume_kwh, supplier_markup_nok=supplier_markup_nok)])
+            support_volume_kwh=support_volume_kwh)])
+        # 2.17.2: the supplier agreement (mark-up per kWh, fixed monthly fee) has its own lists –
+        # it changes on other dates than Norgespris / strømstøtte
+        self.supplier_lists = PriceListSchedule([PriceList(
+            "supplier", "Supplier agreement", "2000-01-01", supplier_markup_nok=supplier_markup_nok)])
         self.vat_percent = vat_percent
         self.baseload_24h_kw = baseload_24h_kw
         self.baseload_daytime_kw = baseload_daytime_kw
@@ -175,23 +179,27 @@ class EnergyPriceEngine:
     def price_list(self, day: date | None = None) -> PriceList:
         return self.price_lists.version_for(day or date.today())
 
-    def _pl_get(name):  # noqa: N805 – property factory
-        return property(lambda self: getattr(self.price_list(), name),
-                        lambda self, v: setattr(self.price_list(), name, float(v)))
+    def supplier_list(self, day: date | None = None) -> PriceList:
+        return self.supplier_lists.version_for(day or date.today())
+
+    def _pl_get(name, supplier=False):  # noqa: N805 – property factory
+        pick = (lambda self: self.supplier_list()) if supplier else (lambda self: self.price_list())
+        return property(lambda self: getattr(pick(self), name),
+                        lambda self, v: setattr(pick(self), name, float(v)))
 
     norgespris_nok = _pl_get("norgespris_nok")
     norgespris_volume_kwh = _pl_get("norgespris_volume_kwh")
     support_threshold_nok = _pl_get("support_threshold_nok")
     support_rate = _pl_get("support_rate")
     support_volume_kwh = _pl_get("support_volume_kwh")
-    supplier_markup_nok = _pl_get("supplier_markup_nok")
-    supplier_monthly_fee_nok = _pl_get("supplier_monthly_fee_nok")
+    supplier_markup_nok = _pl_get("supplier_markup_nok", True)
+    supplier_monthly_fee_nok = _pl_get("supplier_monthly_fee_nok", True)
     del _pl_get
 
     def supplier_fee_month_nok(self, day: date | None = None, incl_vat: bool = True) -> float:
         """The supplier's fixed monthly fee for the month of ``day`` (2.17.2). Not part of any
         hourly price – it does not change with consumption."""
-        fee = float(self.price_list(day).supplier_monthly_fee_nok)
+        fee = float(self.supplier_list(day).supplier_monthly_fee_nok)
         return round(fee * (1 + self.vat_percent / 100.0) if incl_vat else fee, 2)
 
     # ------------------------------------------------------------------
@@ -524,7 +532,7 @@ class EnergyPriceEngine:
             grid, fee, period_name = self.grid_price_at(ts, workday)
             periods.append(period_name)
 
-            markup = self.price_list(ts.date()).supplier_markup_nok
+            markup = self.supplier_list(ts.date()).supplier_markup_nok
             basis = energy + markup + grid + fee
             fee_vat = fee + basis * vat_mult
             total = energy + markup + grid + fee_vat

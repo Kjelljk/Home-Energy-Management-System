@@ -679,13 +679,19 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def _restore_settings(self, settings: dict[str, Any]) -> None:
         # grid tariff first: the selected capacity step is validated against its steps
         self.price_engine.grid_tariff = GridTariffSchedule.from_list(settings.get("grid_tariff"))
+        pe = self.price_engine
+        lists_stored = bool(settings.get("price_lists") or settings.get("supplier_lists"))
         if settings.get("price_lists"):
-            # a field the stored lists do not have yet (2.17.2: supplier mark-up) keeps its old value
-            legacy = {k: settings[k] for k in PRICE_LIST_FIELDS if k in settings}
-            self.price_engine.price_lists = PriceListSchedule.from_list(
-                [{**legacy, **r} for r in settings["price_lists"] if isinstance(r, dict)])
+            pe.price_lists = PriceListSchedule.from_list(settings["price_lists"])
+        if settings.get("supplier_lists"):
+            pe.supplier_lists = PriceListSchedule.from_list(settings["supplier_lists"])
+        elif lists_stored:
+            # 2.17.0/2.17.1 stores: the mark-up was a single setting – it becomes the first supplier list
+            pe.supplier_lists = PriceListSchedule.from_list([{
+                "id": "supplier", "name": "Supplier agreement", "valid_from": "2000-01-01",
+                "supplier_markup_nok": settings.get("supplier_markup_nok", 0.0)}])
         for key in PRICE_SETTINGS:
-            if key in PRICE_LIST_FIELDS and settings.get("price_lists"):
+            if key in PRICE_LIST_FIELDS and lists_stored:
                 continue                 # 2.16.0: the price lists hold these (older stores: first list)
             if key in settings:
                 setattr(self.price_engine, key, type(getattr(self.price_engine, key))(settings[key]))
@@ -762,6 +768,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "priority_profile": self.priority_profile.value,
             "grid_tariff": pe.grid_tariff.to_list(),
             "price_lists": pe.price_lists.to_list(),
+            "supplier_lists": pe.supplier_lists.to_list(),
             "occupancy": self.occupancy.to_dict(),
             "control": self.control.to_dict(),
             "schedules": self.schedules.to_dict(),
@@ -1209,32 +1216,36 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         await self.async_settings_changed(immediate=True)
 
     # ------------------------------------------------------------------ energy price lists (2.16.0)
-    def price_lists_payload(self) -> dict[str, Any]:
+    def price_lists_payload(self, kind: str = "energy") -> dict[str, Any]:
         pe = self.price_engine
+        sched = pe.supplier_lists if kind == "supplier" else pe.price_lists
         today = dt_util.now().date()
-        return {"lists": pe.price_lists.to_list(), "active_id": pe.price_list(today).id,
+        return {"kind": kind, "lists": sched.to_list(), "active_id": sched.version_for(today).id,
                 "price_model": pe.price_model.value, "vat_percent": pe.vat_percent}
 
     async def async_price_list_action(self, action: str, data: dict[str, Any]) -> dict[str, Any]:
-        """From the panel's Settings → General → Energy price lists: save / add / delete."""
-        pl = self.price_engine.price_lists
+        """From the panel's Settings → Prices: save / add / delete an energy (Norgespris /
+        strømstøtte) or supplier (mark-up / monthly fee) list."""
+        kind = "supplier" if data.get("kind") == "supplier" else "energy"
+        pl = self.price_engine.supplier_lists if kind == "supplier" else self.price_engine.price_lists
         if action == "save":
             errors = pl.update(str(data.get("list_id")), dict(data.get("data") or {}))
             if errors:
                 raise ValueError(" ".join(errors))
         elif action == "add":
             try:
-                new = pl.add(str(data.get("valid_from")), data.get("name"))
+                new = pl.add(str(data.get("valid_from")), data.get("name") or (
+                    f"Supplier agreement from {data.get('valid_from')}" if kind == "supplier" else None))
             except ValueError as err:
                 raise ValueError(str(err) if "already" in str(err) else "Valid from must be a date") from err
             await self.async_settings_changed()
-            return {**self.price_lists_payload(), "new_id": new.id}
+            return {**self.price_lists_payload(kind), "new_id": new.id}
         elif action == "delete":
             pl.remove(str(data.get("list_id")))
         else:
             raise ValueError(f"Unknown action {action!r}")
         await self.async_settings_changed()
-        return self.price_lists_payload()
+        return self.price_lists_payload(kind)
 
     # ------------------------------------------------------------------ presence input_text (2.15.2)
     def _presence_value(self) -> str | None:
@@ -1360,7 +1371,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             spot = pe.price_list(ts.date()).norgespris_nok
         energy = pe.energy_price_after_support(float(spot), float(month_kwh_before), ts.date())
         grid, fee, _ = pe.grid_price_at(ts, self.is_workday(ts.date()))
-        return (energy + pe.price_list(ts.date()).supplier_markup_nok + grid + fee) * (1 + pe.vat_percent / 100.0)
+        return (energy + pe.supplier_list(ts.date()).supplier_markup_nok + grid + fee) * (1 + pe.vat_percent / 100.0)
 
     async def _async_meter_hour_stats(self, start: datetime, end: datetime) -> list[tuple[datetime, float]] | None:
         """Hourly energy (kWh) of the total import meter from the recorder's statistics."""
@@ -3464,10 +3475,9 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return self.own_entity_id(domain, f"{hub}_{key}")
 
         groups = [
-            # 2.16.0: Norgespris / strømstøtte values are edited in the price lists below the group
-            ("Price", [("select", "price_model"),
-                       ("number", "vat"), ("select", "shadow_model"), ("number", "shadow_extra_fee")]),
-            # 2.15.0: shown on Settings → Grid tariff, next to the price lists
+            # 2.17.2: shown on Settings → Prices (energy price section / grid prices section)
+            ("Price model", [("select", "price_model"), ("number", "vat")]),
+            ("Norgespris vs. spot comparison", [("select", "shadow_model"), ("number", "shadow_extra_fee")]),
             ("Capacity step", [("select", "tariff")]),
             ("House", [("select", "mode"), ("select", "occupancy_select"), ("select", "priority_profile"),
                        ("datetime", "arrival_time"), ("datetime", "departure_time"),
@@ -3480,7 +3490,9 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         for title, items in groups:
             ids = [{"id": ent(dom, key), "key": key} for dom, key in items]
             out.append({"title": title, "entities": [i for i in ids if i["id"]],
-                        **({"section": "tar"} if title == "Capacity step" else {})})
+                        **({"section": {"Capacity step": "tar", "Price model": "price",
+                                        "Norgespris vs. spot comparison": "price"}.get(title)} if title in (
+                            "Capacity step", "Price model", "Norgespris vs. spot comparison") else {})})
         return out
 
     def _last_command_info(self, eid: str) -> dict | None:
@@ -3689,6 +3701,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "notifications": self.notifications_payload(),
             "presence": self.presence_payload(),
             "price_lists": self.price_lists_payload(),
+            "supplier_lists": self.price_lists_payload("supplier"),
             "phases": {
                 ph: {"amps": round(self.phase_currents.get(ph, 0.0), 2), "rated_a": rated.get(ph),
                      **self.limiters.oa.snapshot().get(ph, {})}

@@ -57,7 +57,7 @@ def hour_cost(
     energy = engine.energy_price_after_support(float(spot_nok), float(month_kwh_before), ts.date())
     grid, fee, _ = engine.grid_price_at(ts, is_workday)
     return (
-        kwh * (energy + engine.price_list(ts.date()).supplier_markup_nok) * vat,
+        kwh * (energy + engine.supplier_list(ts.date()).supplier_markup_nok) * vat,
         kwh * (grid + fee) * vat,
     )
 
