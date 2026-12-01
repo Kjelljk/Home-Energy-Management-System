@@ -292,6 +292,28 @@ def _register_websocket(hass: HomeAssistant) -> None:
         connection.send_result(msg["id"], result)
 
     websocket_api.async_register_command(hass, ws_price_list)
+
+    @websocket_api.require_admin
+    @websocket_api.websocket_command({
+        vol.Required("type"): "power_controller/step_advice",
+        vol.Required("action"): vol.In(["check", "accept"]),
+        vol.Optional("step_kw"): vol.Coerce(float),
+    })
+    @websocket_api.async_response
+    async def ws_step_advice(hass: HomeAssistant, connection, msg: dict) -> None:
+        """Is the next capacity step worth it? Check now / accept it for this month (2.19.0)."""
+        coordinator = get_hub_coordinator(hass)
+        if coordinator is None:
+            connection.send_error(msg["id"], "not_loaded", "Power Controller hub is not loaded")
+            return
+        try:
+            result = await coordinator.async_step_advice_action(msg["action"], msg.get("step_kw"))
+        except ValueError as err:
+            connection.send_error(msg["id"], "invalid", str(err))
+            return
+        connection.send_result(msg["id"], result)
+
+    websocket_api.async_register_command(hass, ws_step_advice)
     hass.data[f"{DOMAIN}_ws"] = True
 
 

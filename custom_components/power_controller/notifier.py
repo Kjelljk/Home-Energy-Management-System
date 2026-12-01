@@ -24,6 +24,7 @@ ACTION_IGNORE = "PC_IGNORE_TODAY"
 ACTION_PRIORITY_NOW = "PC_PRIORITY_NOW"
 ACTION_OPEN = "PC_OPEN_PANEL"
 ACTION_ACCEPT_STEP = "PC_ACCEPT_STEP"
+ACTION_ACCEPT_ADVICE = "PC_ACCEPT_ADVICE"      # 2.19.0: accept an advised higher step
 
 # event kinds (key prefix) -> (level, title)
 EVENTS: dict[str, tuple[str, str]] = {
@@ -38,6 +39,7 @@ EVENTS: dict[str, tuple[str, str]] = {
     "hw_sensor_dead": (LEVEL_WARNING, "Water heater sensor not reporting"),
     "hour_over": (LEVEL_WARNING, "This hour will exceed the capacity step"),
     "step_pending": (LEVEL_WARNING, "Higher capacity step – your approval is needed"),
+    "step_advice": (LEVEL_WARNING, "A higher capacity step would pay off"),
     "ev_unmet": (LEVEL_WARNING, "EV will not reach its target in time"),
     "phase_limiting": (LEVEL_WARNING, "Phase overload – power is being limited"),
     "norgespris_volume": (LEVEL_WARNING, "Norgespris volume runs out this month"),
@@ -75,6 +77,7 @@ EVENT_STYLE: dict[str, tuple[str, str]] = {      # kind -> (category, icon overr
     "ev_unmet": (CAT_PREWARNING, "mdi:car-clock"),
     "norgespris_volume": (CAT_PREWARNING, "mdi:cash-clock"),
     "step_pending": (CAT_DECISION, "mdi:stairs-up"),
+    "step_advice": (CAT_DECISION, "mdi:stairs-up"),
 }
 
 
@@ -91,7 +94,7 @@ def event_style(kind: str, level: str = LEVEL_WARNING) -> dict[str, str]:
 
 
 # minimum minutes between two messages for the same key (default: settings.repeat_minutes)
-EVENT_REPEAT_MIN: dict[str, float] = {"norgespris_volume": 24 * 60, "step_pending": 24 * 60, "prices_missing": 180}
+EVENT_REPEAT_MIN: dict[str, float] = {"norgespris_volume": 24 * 60, "step_pending": 24 * 60, "step_advice": 24 * 60, "prices_missing": 180}
 
 
 def parse_hhmm(value: str | None, default: time) -> time:
