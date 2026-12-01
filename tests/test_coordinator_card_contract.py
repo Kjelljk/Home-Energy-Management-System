@@ -1437,3 +1437,48 @@ def test_v2173_shadow_on_but_no_hour_booked_is_not_shown_as_off(coordinator):
     assert c.shadow.enabled and not c.shadow.month
     sh = c.overview_payload()["shadow"]
     assert sh and sh["waiting"] is True
+
+
+def test_v2180_heater_mode_fan_watch(coordinator):
+    import asyncio
+    c = coordinator
+    calls = []
+
+    async def _call(domain, service, data, **_k):
+        calls.append((service, data.get("hvac_mode") or data.get("fan_mode")))
+        return True
+    c._safe_call = _call
+    states = {"climate.heat_pump": _State("heat", {"hvac_modes": ["off", "heat"], "fan_modes": ["auto", "low", "silent"],
+                                                    "fan_mode": "silent", "current_temperature": 21.0})}
+    old_get = c.hass.states.get
+    c.hass.states.get = lambda e: states.get(e) or old_get(e)
+    c.committed["HP"] = True
+    c.plan_result.targets["HP"] = [21.0] * 72
+    c.control.climate_reset_hour = 3
+    assert c.climate_mode_deviation("HP") == ["fan"] and c.zone_modes_off_normal("z1")   # learning paused
+    t = NOW.replace(hour=12, minute=0)
+    asyncio.run(c._async_watch_climate_modes(t))                      # room 20.6 vs 21.0: within 0.5 -> quiet is fine
+    assert not calls
+    states["sensor.room"] = _State(20.0, {"unit_of_measurement": "°C"})
+    c.hass.states.get = lambda e: states.get(e) or old_get(e)
+    asyncio.run(c._async_watch_climate_modes(t))                      # too cold – starts the 30 min
+    asyncio.run(c._async_watch_climate_modes(t + timedelta(minutes=20)))
+    assert not calls
+    asyncio.run(c._async_watch_climate_modes(t + timedelta(minutes=31)))
+    assert calls == [("set_fan_mode", "auto")]
+    msg = c._notification_conditions(t + timedelta(minutes=32))["climate_restored:HP"]["message"]
+    assert "fan Silent" in msg and "20.0 °C" in msg
+    # nightly reset: mode off by hand -> heat again at 03:00, once
+    calls.clear()
+    states["climate.heat_pump"] = _State("off", {"hvac_modes": ["off", "heat"], "fan_modes": ["auto", "low"], "fan_mode": "auto"})
+    night = (NOW + timedelta(days=1)).replace(hour=3, minute=5)
+    asyncio.run(c._async_watch_climate_modes(night))
+    asyncio.run(c._async_watch_climate_modes(night + timedelta(minutes=1)))
+    assert calls == [("set_hvac_mode", "heat")]
+    # "never change": an emptied field
+    calls.clear()
+    c.device_entries["HP"].data["control_hvac_mode"] = None
+    c.device_entries["HP"].data["control_fan_mode"] = None
+    assert c.climate_mode_deviation("HP") == []
+    asyncio.run(c.async_restore_climate_modes("HP", "committed"))
+    assert not calls

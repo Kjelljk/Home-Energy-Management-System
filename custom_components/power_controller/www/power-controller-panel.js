@@ -13,7 +13,7 @@
  * Data: websocket "power_controller/overview" every 10 s; recorder history/statistics every 60 s.
  * Styling: Home Assistant theme variables only. No external dependencies.
  */
-const PCP_VERSION = "2.17.3";
+const PCP_VERSION = "2.18.0";
 const PCP_IMG = "/power_controller_frontend/img";
 const PCP_COLORS = ["#f97316", "#8b5cf6", "#06b6d4", "#22c55e", "#ec4899", "#eab308", "#3b82f6", "#14b8a6", "#ef4444", "#a855f7"];
 const PCP_STATUS = {
@@ -55,6 +55,8 @@ const PCP_HELP = {
   regulated_interval: "Minimum time between setpoint changes for heaters regulated by an external room sensor (typically heat pumps). Longer than for other devices to avoid wearing the compressor with frequent up/down changes. In the first 30 minutes after a device is committed, up to 3 corrections may follow at the normal interval. Urgent reductions still go out at once.",
   ev_min_step: "The EV charging current is only changed when the new value differs by at least this many amperes (start/stop always allowed).",
   setpoint_min_step: "A climate setpoint is only changed when the new value differs by at least this many degrees.",
+  climate_shortfall: "A controlled heater may stay in another mode or fan speed (e.g. Low or Silent for less noise) as long as the room keeps its temperature. If the room is this far below its target for 30 minutes, Power Controller sets the normal mode and fan (Configure the device: e.g. heat / auto) again and sends a warning.",
+  climate_reset_hour: "Every night at this hour every controlled heater gets its normal mode and fan again (e.g. heat / auto), so a quiet setting is not forgotten.",
   ev_delay_penalty: "For EVs without a deadline. Waiting is free for the first 24 hours (the cheapest hours tonight/tomorrow are simply used). Only waiting beyond 24 h costs this much per kWh and hour, so charging is not postponed for days to save a few øre. 2 øre/kWh/h: waiting 10 h beyond 24 h must save more than 20 øre/kWh.",
 };
 const PCP_OPT_HELP = {

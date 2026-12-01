@@ -1,5 +1,25 @@
 # Changelog
 
+## 2.18.0
+
+### Heater mode and fan while controlled
+- **Normal mode and fan per heater** (Configure the heating device): *Heater mode while controlled*
+  (default *heat*) and *Fan speed while controlled* (default *auto*). Leave a field empty and Power
+  Controller never changes it. Values the device does not have are ignored (e.g. no fan on a panel heater).
+- **Set when Power Controller takes over:** switching a heater to Committed sets its normal mode and fan.
+- **Manual fan or mode is allowed** – e.g. *Low* or *Silent* for less noise – as long as the room keeps
+  its temperature. The card shows "Manual: fan Silent …".
+- **Too cold → set back and warn:** if the room is more than *Heater Mode Shortfall Limit* (default
+  0.5 °C) below its target for 30 minutes while the heater is in another mode / fan, Power Controller
+  sets the normal mode and fan again and sends a warning (*Heater set back to its normal mode / fan*).
+  Not when Power Controller itself is holding the heat back (capacity step, safe mode, no power granted)
+  or a window is open.
+- **Every night** at *Nightly Heater Mode Reset Hour* (default 03:00) every committed heater gets its
+  normal mode and fan again, so a quiet setting is never forgotten.
+- **Learning pauses** while a heater in the room is in another mode or fan speed – the heat it delivers
+  is not what the room's thermal model assumes (also the learned warm-up margin).
+- The two new settings are on Settings → General → *Heater mode & fan*.
+
 ## 2.17.3
 
 ### Norgespris vs. spot

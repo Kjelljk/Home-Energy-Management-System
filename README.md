@@ -161,6 +161,10 @@ manual_modes: [heat, "off"]           # which of the device's modes are offered 
 - **Heating plan strip:** bars = planned kWh per hour, green line = **target** temperature
   (comfort / eco / out-of-town), white line = **planned setpoint** sent to the device (higher than the
   target before a comfort period or while storing cheap heat), dashed blue = expected room temperature.
+- **Heater mode & fan (2.18.0):** while committed, a heater is kept in its normal mode and fan (per
+  device, default heat / auto). A manual *Low* / *Silent* fan may stay while the room keeps its
+  temperature; if it gets too cold, or every night, Power Controller sets them back (with a warning when
+  too cold). Learning pauses meanwhile.
 - **EV:** "done ≈ hh:mm" according to the plan. **Bedroom:** Sleeping / Awake / Follow the house.
 
 ### Status text (for everyone)

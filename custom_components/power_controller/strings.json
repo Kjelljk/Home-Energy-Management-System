@@ -52,6 +52,8 @@
         "data": {
           "name": "Object Name",
           "status_name": "Name in the status text (Nynorsk, optional – e.g. Oppvaskmaskin)",
+          "control_hvac_mode": "Heater mode while controlled (e.g. heat; empty = never changed)",
+          "control_fan_mode": "Fan speed while controlled (e.g. auto; empty = never changed)",
           "target_entity": "Entity to Control",
           "power_sensor": "Live Active Power Sensor (may belong to another device, e.g. a smart plug)",
           "room_temp_sensor": "Room Temperature Sensor",
@@ -119,6 +121,8 @@
         "data": {
           "name": "Object Name",
           "status_name": "Name in the status text (Nynorsk, optional – e.g. Oppvaskmaskin)",
+          "control_hvac_mode": "Heater mode while controlled (e.g. heat; empty = never changed)",
+          "control_fan_mode": "Fan speed while controlled (e.g. auto; empty = never changed)",
           "target_entity": "Entity to Control",
           "power_sensor": "Live Active Power Sensor (may belong to another device, e.g. a smart plug)",
           "room_temp_sensor": "Room Temperature Sensor",

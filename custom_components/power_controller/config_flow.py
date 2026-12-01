@@ -84,6 +84,8 @@ from .const import (
     CONF_VOLTAGE_L31_SENSOR,
     CONF_WORKDAY_SENSOR,
     CONF_STATUS_NAME,
+    CONF_CONTROL_HVAC_MODE,
+    CONF_CONTROL_FAN_MODE,
     CONF_PRESENCE_ENTITY,
     CONF_ZONE_AREA_M2,
     CONF_ZONE_ID,
@@ -336,6 +338,9 @@ def _device_schema(
                     ], mode="list")
                 ),
                 vol.Optional(CONF_HEATING_COEFFICIENT, default=d.get(CONF_HEATING_COEFFICIENT, 1.0)): float,
+                # 2.18.0: normal mode / fan while controlled (empty = never changed by Power Controller)
+                vol.Optional(CONF_CONTROL_HVAC_MODE, description={"suggested_value": d.get(CONF_CONTROL_HVAC_MODE, "heat")}): str,
+                vol.Optional(CONF_CONTROL_FAN_MODE, description={"suggested_value": d.get(CONF_CONTROL_FAN_MODE, "auto")}): str,
                 vol.Required(CONF_COMFORT_TEMP_ENTITY, default=d.get(CONF_COMFORT_TEMP_ENTITY)): selector.EntitySelector(
                     selector.EntitySelectorConfig(domain=["number", "input_number"])
                 ),

@@ -12,7 +12,7 @@
  * Styling: only Home Assistant theme variables – follows the active (custom) theme.
  * No external dependencies.
  */
-const PC_CARD_VERSION = "2.17.3";
+const PC_CARD_VERSION = "2.18.0";
 
 const PC_STATUS = {
   running: { label: "Running", color: "var(--success-color, #43a047)", pulse: true },
@@ -570,7 +570,9 @@ class PowerControllerObjectCard extends HTMLElement {
     const lcTxt = lc && lc.value !== null && lc.value !== undefined ? ` · last command ${Number(lc.value).toFixed(lc.unit === "A" ? 0 : 1)} ${lc.unit} ${pcHHMM(new Date(lc.ts))}` : "";
     const evTxt = t === "ev_charger" && a.last_action ? ` · ${a.last_action}` : "";
     const holdTxt = (hold > 0 ? `Next change allowed in ${Math.floor(hold / 60)}:${String(hold % 60).padStart(2, "0")}` : `Plan #${a.plan_priority ?? "–"}`) + lcTxt + evTxt;
-    return `${this._stripHtml(a)}${this._governorHtml(a)}${f ? `<div class="feat">${f}</div>` : ""}
+    // 2.18.0: a manual mode / fan is allowed while the room keeps its temperature
+    const man = a.mode_manual ? `<div class="hint mman"><ha-icon icon="mdi:fan-alert"></ha-icon>Manual: ${pcEsc(a.mode_manual)} – kept while the room holds its temperature; set back if it gets too cold, and every night.</div>` : "";
+    return `${this._stripHtml(a)}${man}${this._governorHtml(a)}${f ? `<div class="feat">${f}</div>` : ""}
       <div class="acts"><button type="button" class="pn" data-act="pnow" aria-pressed="${!!a.priority_now}" ${e.priority_now ? "" : "disabled"}>
       <ha-icon icon="mdi:lightning-bolt"></ha-icon>Priority now</button><span class="hint">${holdTxt}</span></div>`;
   }
@@ -770,6 +772,7 @@ class PowerControllerObjectCard extends HTMLElement {
       .lb{display:inline-block;width:9px;height:9px;border-radius:2px;background:var(--c)}
       .ll{display:inline-block;width:12px;border-top:2px solid var(--ink)}
       .lp{display:inline-block;width:12px;border-top:2px dashed var(--info-color, #039be5)}
+      .mman{display:flex;gap:6px;align-items:center;margin:6px 0 0}.mman ha-icon{--mdc-icon-size:16px;color:var(--warning-color, #ffa600)}
       .lt{display:inline-block;width:12px;border-top:3px solid color-mix(in srgb, var(--success-color, #43a047) 70%, transparent)}
       svg.chart{display:block;width:100%;height:auto;touch-action:pan-y;cursor:crosshair}
       svg.chart .b{fill:var(--c)}svg.chart .b.now{stroke:var(--ink);stroke-width:1}
