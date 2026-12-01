@@ -1,4 +1,5 @@
-"""Energy price lists (2.16.0): Norgespris and strømstøtte values, each list valid from a date.
+"""Energy price lists (2.17.0): Norgespris and strømstøtte values and (2.17.2) the supplier's mark-up
+per kWh and fixed monthly fee, each list valid from a date.
 
 Like the grid tariff, a new list (e.g. the authorities' prices and volumes from 1 January next
 year) can be entered in advance and takes over on its date. All prices are NOK/kWh excl. VAT;
@@ -11,11 +12,12 @@ from datetime import date
 import uuid
 
 PRICE_LIST_FIELDS = ("norgespris_nok", "norgespris_volume_kwh", "support_threshold_nok", "support_rate",
-                     "support_volume_kwh")
+                     "support_volume_kwh", "supplier_markup_nok", "supplier_monthly_fee_nok")
 # (min, max) per field – plausibility limits for the editor
 PRICE_LIST_LIMITS = {
     "norgespris_nok": (0.0, 10.0), "norgespris_volume_kwh": (0.0, 100000.0),
     "support_threshold_nok": (0.0, 10.0), "support_rate": (0.0, 1.0), "support_volume_kwh": (0.0, 100000.0),
+    "supplier_markup_nok": (-1.0, 10.0), "supplier_monthly_fee_nok": (0.0, 10000.0),
 }
 
 
@@ -29,6 +31,9 @@ class PriceList:
     support_threshold_nok: float = 0.77
     support_rate: float = 0.90
     support_volume_kwh: float = 5000.0
+    # the electricity supplier (2.17.2): mark-up per kWh on top of every price model, fixed fee per month
+    supplier_markup_nok: float = 0.0
+    supplier_monthly_fee_nok: float = 0.0
 
     @property
     def valid_from_date(self) -> date:

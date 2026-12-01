@@ -39,8 +39,10 @@ records **plan vs. actual** and runs the **Norgespris vs. spot** shadow evaluati
 - **Price model:** Norgespris (fixed price up to the monthly volume, spot above it), spot with
   electricity support (strømstøtte) or plain spot. Missing spot hours are forecast from the same
   weekday last week, scaled to today's level. Norgespris and strømstøtte values (price, threshold,
-  share, monthly volumes) are **price lists with a valid-from date** on Settings → General, like the
-  grid tariff – enter next year's values in advance and they take over on their date.
+  share, monthly volumes) and the **supplier's mark-up per kWh and fixed monthly fee** are **lists with
+  a valid-from date** on Settings → Prices, like the grid tariff – enter next year's values
+  in advance and they take over on their date. The mark-up is added to every hour in all price models,
+  on top of the grid cost; the monthly fee is counted in the month's cost, not in the hourly price.
 - **Grid tariff:** fully editable on the panel's Settings page – price lists with a valid-from date
   (enter next year's list in advance; it takes over on its date), time-of-use periods (weekdays,
   hours, months), fees, VAT and capacity steps.
@@ -52,7 +54,9 @@ records **plan vs. actual** and runs the **Norgespris vs. spot** shadow evaluati
   the step in use.
 - **Norgespris remaining:** used/remaining volume this month and the projected date it runs out.
 - **Shadow evaluation:** prices the same consumption on spot, and what an optimiser planning for
-  spot would have paid – so you can see whether Norgespris is actually cheaper for you.
+  spot would have paid – so you can see whether Norgespris is actually cheaper for you. The capacity
+  charge is the same in all scenarios (same step, same limiter), so only the energy price model is
+  compared; energy the spot plan has postponed is counted as still owed. A breakdown shows each part.
 
 ### 2 · Plan
 ![Plan module](docs/img/plan.svg)
@@ -130,7 +134,7 @@ One page per module so it is clear what each part does:
 | **Distribution** | live flow grid → limiters → distribution → devices (baseload and devices that are not controlled are fed straight from the grid, at the top of the right half), incl. lending arrows, phases and the decision per device |
 | **Devices / Priorities** | object cards grouped by type (Heating, EV charging, Appliances, Hot water, Switches) and drag-and-drop priority order |
 | **Schedules** | own schedules: a week grid (tap or drag 30-minute blocks), assigned to heating, hot-water and switch devices; shows what each device follows |
-| **Settings** | the values you change often, each with a "?" explanation; **grid tariff** (price lists with valid-from dates, settings, capacity steps and all periods); **thermal models** per zone (what has been learned, manual adjustment, reset); hot-water models; appliance program registers (with your own program names); notification log |
+| **Settings** | the values you change often, each with a "?" explanation; **Prices**: energy price (price model, Norgespris / strømstøtte lists), grid prices (capacity step, grid tariff lists with settings, capacity steps and all periods) and supplier mark-up (agreements with mark-up and monthly fee), all with valid-from dates; **thermal models** per zone (what has been learned, manual adjustment, reset); hot-water models; appliance program registers (with your own program names); notification log |
 
 History comes from the Home Assistant recorder (no extra storage). Plan vs. actual keeps 7 days.
 Every chart has a full-screen button.
@@ -161,7 +165,8 @@ manual_modes: [heat, "off"]           # which of the device's modes are offered 
 
 ### Status text (for everyone)
 `sensor.power_controller_status` tells in plain words what is going on that the household notices.
-It is in **Norwegian Nynorsk** (since 2.17.0) for the family dashboard –
+It is in **Norwegian Nynorsk** (since 2.17.0) for the family dashboard. Common device names are
+translated (Dishwasher → Oppvaskmaskin); set your own under the device's *Name in the status text* –
 e.g. *"Elbil ladar med 7,2 kW, ferdig om 2 t 10 min (kl. 06:40). Vaskemaskin går (Bomull 40 °C) –
 ferdig om 1 t 5 min (kl. 14:25)."* Put it on a dashboard (entity or markdown card).
 The full text and one line per item are attributes.
@@ -175,7 +180,7 @@ Errors, early warnings and decisions go to one notify service, each with its own
 2. *Settings → Devices & services → Add integration → Power Controller.* The first entry is the
    hub (grid meter, phase currents, Nord Pool, outdoor temperature; optional: weather, external
    limiter, phase voltages). Then add thermal zones (window/door sensors optional) and one entry per load.
-3. Panel → *Settings → Grid tariff:* check prices and capacity steps against your grid operator.
+3. Panel → *Settings → Prices:* check the energy price, the grid prices (prices and capacity steps against your grid operator) and your supplier mark-up and monthly fee.
 4. Set the times on the Power Controller device and connect your own presence/sleep logic to the
    **Occupancy** select.
 

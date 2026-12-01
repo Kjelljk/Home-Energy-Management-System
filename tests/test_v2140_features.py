@@ -240,7 +240,7 @@ def test_status_text_tells_what_the_household_notices():
     texts = [x["text"] for x in lines]
     assert texts[0].startswith("Kapasitetstrinn: du må godkjenne")          # decisions before the rest
     assert "Elbil ladar med 7,2 kW, ferdig om 2 t 10 min (kl. 06:40)." in texts
-    assert "Vaskemaskin går (Cotton 40 °C) – ferdig om 1 t 5 min (kl. 05:35)." in texts
+    assert "Vaskemaskin går (Bomull 40 °C) – ferdig om 1 t 5 min (kl. 05:35)." in texts
     assert "Oppvask startar mån. kl. 02:30 (Eco 50)." in texts
     assert not any("Ovn" in t for t in texts)                            # idle: nothing to tell
     assert "Kaffetrakter er på (om lag 3 min att)." in texts

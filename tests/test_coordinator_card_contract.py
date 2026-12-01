@@ -1372,3 +1372,60 @@ def test_v2160_price_lists_and_target_on_the_card(coordinator):
     a = c.device_attributes("HP")
     assert a["target_24h"] and a["target_24h"][0] == 21.0
     assert "price_lists" in json.loads(json.dumps(c.overview_payload(), default=str))
+
+
+def test_v2172_status_text_names_in_nynorsk(coordinator):
+    c = coordinator
+    c.device_entries["EV"].title = "EV charger"
+    assert any(x["text"].startswith("Elbillader er kopla til") for x in c.status_lines(NOW))
+    c.device_entries["EV"].data["status_name"] = "Tesla-laderen"           # own name wins
+    assert any(x["text"].startswith("Tesla-laderen er kopla til") for x in c.status_lines(NOW))
+
+
+def test_v2172_supplier_markup_kept_from_a_2170_store_and_fee_in_month_cost(coordinator):
+    c = coordinator
+    stored = c._collect_store_data()["settings"]
+    old = {k: v for k, v in stored.items() if k != "supplier_lists"}
+    old["supplier_markup_nok"] = 0.07
+    c._restore_settings(old)                                 # 2.17.0/2.17.1 store: no supplier lists yet
+    assert c.price_engine.supplier_markup_nok == pytest.approx(0.07)
+    assert len(c.price_engine.supplier_lists.lists) == 1
+    c.price_engine.supplier_monthly_fee_nok = 40.0
+    c.price_engine.monthly_cost_nok = 100.0
+    snap = c._build_state_snapshot()
+    assert snap["monthly_cost_nok"] == pytest.approx(150.0) and snap["supplier_fee_nok"] == pytest.approx(50.0)
+
+
+def test_v2172_prices_tab_sections_and_supplier_agreements(coordinator):
+    import asyncio
+    c = coordinator
+
+    async def _changed(**_k):
+        return None
+    c.async_settings_changed = _changed
+    groups = {g["title"]: g for g in c._settings_entities()}
+    assert groups["Price model"]["section"] == "price" and groups["Norgespris vs. spot comparison"]["section"] == "price"
+    assert groups["Capacity step"]["section"] == "tar" and "section" not in groups["House"]
+    res = asyncio.run(c.async_price_list_action("add", {"kind": "supplier", "valid_from": "2027-03-01"}))
+    assert res["kind"] == "supplier" and res["lists"][1]["name"] == "Supplier agreement from 2027-03-01"
+    asyncio.run(c.async_price_list_action("save", {"kind": "supplier", "list_id": res["new_id"],
+                                                   "data": {"supplier_markup_nok": 0.03, "supplier_monthly_fee_nok": 29}}))
+    pe = c.price_engine
+    from datetime import date as _d
+    assert pe.supplier_list(_d(2027, 3, 2)).supplier_monthly_fee_nok == 29 and len(pe.price_lists.lists) == 1
+    stored = c._collect_store_data()["settings"]
+    c._restore_settings(stored)
+    assert len(c.price_engine.supplier_lists.lists) == 2
+    assert c.overview_payload()["supplier_lists"]["kind"] == "supplier"
+
+
+def test_v2172_shadow_hour_uses_the_plan_from_the_hours_start(coordinator):
+    c = coordinator
+    h = NOW.replace(minute=0, second=0, microsecond=0)
+    c.shadow_plan_start = h - timedelta(hours=1)               # solved at (h-1):59
+    c.shadow_plans = {"HP": [9.0, 1.5, 2.0]}
+    c._take_shadow_hour_plan(h)                                # hour h starts
+    assert c._shadow_hour_plan == {"HP": 1.5}
+    c.shadow_plan_start = h                                    # a later plan (h:59) knows the real heat …
+    c.shadow_plans = {"HP": [0.0, 0.0]}
+    assert c._shadow_hour_plan == {"HP": 1.5} and c._shadow_hour_ts == h   # … but is not used for hour h

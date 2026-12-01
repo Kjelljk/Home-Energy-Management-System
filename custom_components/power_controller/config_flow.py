@@ -83,6 +83,7 @@ from .const import (
     CONF_VOLTAGE_L23_SENSOR,
     CONF_VOLTAGE_L31_SENSOR,
     CONF_WORKDAY_SENSOR,
+    CONF_STATUS_NAME,
     CONF_PRESENCE_ENTITY,
     CONF_ZONE_AREA_M2,
     CONF_ZONE_ID,
@@ -264,6 +265,7 @@ def _device_schema(
         return vol.Schema(
             {
                 vol.Required("name", default=d.get("name", "EV Charger")): str,
+                _opt(CONF_STATUS_NAME, d): str,
                 vol.Required(CONF_PHASE_PAIR, default=d.get(CONF_PHASE_PAIR, PhasePair.L1_L2)): phase_sel,
                 vol.Required(CONF_NOMINAL_CURRENT_A, default=_dv(d, CONF_NOMINAL_CURRENT_A, 32.0, float)): vol.Coerce(float),
                 vol.Required(CONF_NOMINAL_POWER_KW, default=_dv(d, CONF_NOMINAL_POWER_KW, 7.36, float)): vol.Coerce(float),
@@ -305,6 +307,7 @@ def _device_schema(
         return vol.Schema(
             {
                 vol.Required("name", default=d.get("name", "Heater")): str,
+                _opt(CONF_STATUS_NAME, d): str,
                 vol.Required(CONF_TARGET_ENTITY, default=d.get(CONF_TARGET_ENTITY)): selector.EntitySelector(
                     selector.EntitySelectorConfig(domain="climate")
                 ),
@@ -366,6 +369,7 @@ def _device_schema(
         return vol.Schema(
             {
                 vol.Required("name", default=d.get("name", "Hot Water Tank")): str,
+                _opt(CONF_STATUS_NAME, d): str,
                 vol.Required(CONF_TARGET_ENTITY, default=d.get(CONF_TARGET_ENTITY)): selector.EntitySelector(
                     selector.EntitySelectorConfig(domain=["climate", "switch"])
                 ),
@@ -400,6 +404,7 @@ def _device_schema(
         return vol.Schema(
             {
                 vol.Required("name", default=d.get("name", "Coffee maker")): str,
+                _opt(CONF_STATUS_NAME, d): str,
                 _opt(CONF_POWER_SENSOR, d): selector.EntitySelector(selector.EntitySelectorConfig(domain="sensor")),
                 _opt(CONF_SA_STATE_ENTITY, d): selector.EntitySelector(
                     selector.EntitySelectorConfig(domain=["switch", "binary_sensor", "input_boolean", "sensor"])),
@@ -418,6 +423,7 @@ def _device_schema(
         return vol.Schema(
             {
                 vol.Required("name", default=d.get("name", "Dishwasher")): str,
+                _opt(CONF_STATUS_NAME, d): str,
                 _opt(CONF_APPLIANCE_DEVICE, d): selector.DeviceSelector(selector.DeviceSelectorConfig()),
                 _opt(CONF_POWER_SENSOR, d): selector.EntitySelector(selector.EntitySelectorConfig(domain="sensor")),
                 vol.Required(CONF_PHASE_PAIR, default=d.get(CONF_PHASE_PAIR, PhasePair.L1_L2)): phase_sel,
@@ -434,6 +440,7 @@ def _device_schema(
     return vol.Schema(
         {
             vol.Required("name", default=d.get("name", "Controllable Switch")): str,
+            _opt(CONF_STATUS_NAME, d): str,
             vol.Required(CONF_TARGET_ENTITY, default=d.get(CONF_TARGET_ENTITY)): selector.EntitySelector(
                 selector.EntitySelectorConfig(domain="switch")
             ),

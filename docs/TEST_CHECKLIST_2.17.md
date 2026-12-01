@@ -1,4 +1,4 @@
-# 2.17.0 / 2.17.1 – checklist for the first run in Home Assistant
+# 2.17.0 – 2.17.2 – checklist for the first run in Home Assistant
 
 Restart Home Assistant after the update and hard-refresh the browser. If something fails: note the item
 and copy the log lines (*Settings → System → Logs*, filter `power_controller`).
@@ -33,3 +33,20 @@ and copy the log lines (*Settings → System → Logs*, filter `power_controller
 - [ ] *Modes offered on the card* lists the device's own modes; tick only Heat and Off → in manual the
       card shows just those two buttons. Untick *Modes* above → the mode list disappears from the editor.
 - [ ] A card without these options set still shows every control and mode the device has.
+
+## 2.17.2 (status text names)
+- [ ] `sensor.power_controller_status`: the dishwasher is called *Oppvaskmaskin* (not Dishwasher) while it
+      runs or has a delayed start; program words like Cotton / Intensive are in Nynorsk.
+- [ ] Configure a device → the field *Name in the status text* is there; enter a name, save → the status
+      text uses it within a minute (no restart).
+- [ ] Settings: the tab *Grid tariff* is now *Prices*, with the sections Energy price, Grid prices and
+      Supplier mark-up. General has no price fields any more.
+- [ ] Prices → Energy price: price model, VAT, comparison settings and the Norgespris / strømstøtte lists.
+- [ ] Prices → Supplier mark-up: one agreement with your old mark-up; enter the monthly fee (excl. VAT)
+      → Save. The row shows mark-up and fee incl. VAT. *New agreement* from a later date works.
+- [ ] *Monthly Energy Cost* rises by the fee incl. VAT (attribute `supplier_fee_nok`); hourly prices on the
+      Price page are unchanged by the fee.
+- [ ] Price page → Norgespris vs. spot: both sides include the supplier fee.
+- [ ] Price page → Norgespris vs. spot: after the update the month starts again (0 h counted); after a few
+      hours with high spot prices *Actual · Norgespris* is the cheapest. *Breakdown* shows the same
+      capacity charge in all three columns.

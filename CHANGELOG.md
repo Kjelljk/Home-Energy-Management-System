@@ -1,5 +1,49 @@
 # Changelog
 
+## 2.17.2
+
+### Norgespris vs. spot comparison (fix)
+- **Spot looked too cheap.** The "optimised for spot" scenario got its own capacity charge from its own
+  peaks. Early in the month those peaks are low mostly because it has *postponed* load (e.g. EV
+  charging it still owes), which would raise its peak later – worth 100+ NOK on a full month's capacity
+  charge. The capacity charge is now the actual one in all three scenarios: the same limiter keeps every
+  hour inside the same capacity step whatever the price model.
+- **No hindsight:** each hour is booked with the spot plan that was valid when the hour started. Before,
+  it used a plan made at xx:59 of the same hour, after the real house had already been heated – the
+  spot plan then "needed" less heat.
+- **Breakdown** under the bars (Price page): kWh, energy, grid energy, capacity, supplier fee, EV settled
+  and still owed per scenario.
+- The running month's comparison starts again once after the update (it was counted the old way);
+  earlier months are kept.
+
+### Settings → Prices (was Grid tariff)
+- **All prices in one place**, in three sections: **Energy price** (price model, VAT, the Norgespris vs.
+  spot comparison settings and the Norgespris / strømstøtte lists), **Grid prices** (capacity step and
+  the grid tariff lists) and **Supplier mark-up** (the supplier agreements). The General tab no longer
+  has price fields.
+
+### Supplier mark-up and monthly fee
+- **Supplier agreements with a valid-from date** (Settings → Prices → Supplier mark-up): *Mark-up*
+  (NOK/kWh, påslag) and, new, *Monthly fee* (NOK/month, fastbeløp), both excl. VAT. They are separate
+  from the Norgespris / strømstøtte lists, since a supplier agreement changes on its own dates – a new
+  agreement can be entered in advance.
+- The **mark-up** is added to every hour in all price models (Norgespris, spot, spot with strømstøtte),
+  on top of the grid cost – as before; your current value is kept.
+- The **monthly fee** is counted in the month's cost (*Monthly Energy Cost* sensor and the panel; new
+  attribute `supplier_fee_nok`) and on both sides of the Norgespris vs. spot comparison. It is not in the
+  hourly prices the plan uses, since it does not change with consumption. *Shadow Extra Monthly Fee* is
+  now what the alternative agreement costs on top of your own supplier's fee.
+- Your current mark-up becomes the first agreement. The number entity still works (today's agreement).
+
+### Status text
+- **Device names in Nynorsk:** common English names become the Nynorsk word (Dishwasher →
+  Oppvaskmaskin, Washing machine → Vaskemaskin, EV charger → Elbillader, Hot water tank →
+  Varmtvassberedar, …). Names that are not known (e.g. "Tesla") are kept.
+- **Own name per device:** new optional field *Name in the status text* in each device's settings
+  (Configure). When filled in, it is always used.
+- **Program names:** common program words are translated (Cotton → Bomull, Intensive → Intensiv,
+  Quick → Hurtig, …); your own program names are kept.
+
 ## 2.17.1
 
 ### Cards

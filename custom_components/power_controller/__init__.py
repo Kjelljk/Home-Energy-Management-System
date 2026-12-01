@@ -270,6 +270,7 @@ def _register_websocket(hass: HomeAssistant) -> None:
     @websocket_api.websocket_command({
         vol.Required("type"): "power_controller/price_list",
         vol.Required("action"): vol.In(["save", "add", "delete"]),
+        vol.Optional("kind"): vol.In(["energy", "supplier"]),
         vol.Optional("list_id"): str,
         vol.Optional("valid_from"): str,
         vol.Optional("name"): str,
