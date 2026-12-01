@@ -165,6 +165,7 @@ from .climate_modes import (
 from .card_model import EV_CHECK_DELAY_S, ev_checks, next_action, plan_index, plan_window, ui_status, value_at
 from .energy_meter import ClosedHour, HourEnergyTracker, max_hour_kwh_for_fuse, rebuild_month
 from .spot_forecast import external_prices
+from .report import BENCHMARK_SOURCES, ConsumptionLedger
 from .step_advice import evaluate as evaluate_step, plan_cost
 from .price_lists import PRICE_LIST_FIELDS, PriceListSchedule
 from .presence import PRESENCE_SELECTORS, PresenceSettings
@@ -230,6 +231,16 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.shadow_planner = EnergyPlanner()
         self.shadow_plans: dict[str, list[float | None]] = {}
         self.shadow_plan_start: datetime | None = None
+        # 2.20.0: consumption report and benchmark (reference run that ignores prices)
+        self.consumption = ConsumptionLedger()
+        self._consumption_backfilled = False
+        self.reference = ShadowEvaluator()
+        self.reference.same_capacity = False
+        self.reference_planner = EnergyPlanner()
+        self.reference_plans: dict[str, list[float | None]] = {}
+        self.reference_plan_start: datetime | None = None
+        self._ref_hour_plan: dict[str, float | None] | None = None
+        self._ref_hour_ts: datetime | None = None
         # 2.17.2: the shadow plan for the running hour, taken when the hour started
         self._shadow_hour_plan: dict[str, float | None] | None = None
         self._shadow_hour_ts: datetime | None = None
@@ -401,6 +412,10 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.price_engine.forecast_errors = dict(saved.get("forecast_errors", {}))
         self.price_engine.outdoor_history = dict(saved.get("outdoor_history", {}))
         self.shadow = ShadowEvaluator.from_dict(saved.get("shadow"))
+        self.reference = ShadowEvaluator.from_dict(saved.get("reference"))
+        self.reference.same_capacity = False
+        self.consumption = ConsumptionLedger.from_dict(saved.get("consumption"))
+        self._consumption_backfilled = bool(saved.get("consumption_backfilled"))
         self.plan_history = list(saved.get("plan_history", []))[-168:]
         for aid, adata in saved.get("appliance_models", {}).items():
             try:
@@ -486,6 +501,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         await self.async_rebuild_month_from_statistics()
         await self.async_run_price_update()
         await self.async_run_planner()
+        self.hass.async_create_task(self._async_backfill_consumption())
 
     def _subscribe_hub_sensors(self) -> None:
         for unsub in self._grid_unsubs:
@@ -839,6 +855,9 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         d["notifier"] = self.notifier.to_dict()
         d["own_hours"] = dict(self.own_hours)
         d["shadow"] = self.shadow.to_dict()
+        d["reference"] = self.reference.to_dict()
+        d["consumption"] = self.consumption.to_dict()
+        d["consumption_backfilled"] = self._consumption_backfilled
         d["plan_history"] = self.plan_history[-168:]
         d["day_counters"] = {"day": self._day_key, "energy": self._day_energy_kwh, "runtime": self._day_runtime_h}
         return d
@@ -1877,6 +1896,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         ]
         _LOGGER.debug("Plan solved by %s in %.0f ms", self.plan_result.solver, self.plan_result.solve_ms)
         await self._async_run_shadow_planner(now, outdoor, specs)
+        await self._async_run_reference_planner(now, outdoor, specs)
         if self._step_advice_force or (now.hour >= STEP_ADVICE_HOUR and self._step_advice_day != now.date().isoformat()):
             try:
                 await self._async_step_advice(now, outdoor, specs, prices, result_plans)
@@ -2201,11 +2221,124 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             _LOGGER.exception("Shadow planner failed")
 
     def _close_shadow_hour(self, hour_ts: datetime) -> None:
-        """Book the finished hour, then take the shadow plan for the hour that starts now."""
+        """Book the finished hour, then take the shadow plan for the hour that starts now.
+        The benchmark's reference run is booked the same way (2.20.0)."""
         try:
             self._book_shadow_hour(hour_ts)
         finally:
             self._take_shadow_hour_plan(hour_ts + timedelta(hours=1))
+        try:
+            self._book_reference_hour(hour_ts)
+        except Exception:  # noqa: BLE001
+            _LOGGER.exception("Benchmark bookkeeping failed")
+        finally:
+            self._take_reference_hour_plan(hour_ts + timedelta(hours=1))
+
+    # ------------------------------------------------------------------ report & benchmark (2.20.0)
+    def _record_consumption(self, hour_ts: datetime) -> None:
+        try:
+            hour_ts = hour_ts.replace(minute=0, second=0, microsecond=0)
+            price = self._hour_price(hour_ts, self.price_engine.monthly_energy_kwh)
+            self.consumption.add_hour(hour_ts, self.energy_this_hour_kwh, price, dict(self._hour_dev_kwh))
+        except Exception:  # noqa: BLE001
+            _LOGGER.exception("Consumption ledger failed")
+
+    async def _async_backfill_consumption(self) -> None:
+        """Once: daily totals for the last 400 days from the grid meter's statistics."""
+        if self._consumption_backfilled:
+            return
+        now = dt_util.now()
+        start = (now - timedelta(days=400)).replace(hour=0, minute=0, second=0, microsecond=0)
+        today = now.replace(hour=0, minute=0, second=0, microsecond=0)
+        hours = await self._async_meter_hour_stats(start, today)
+        if hours is None:
+            return
+        days: dict[Any, float] = {}
+        for ts, kwh in hours:
+            days[ts.date()] = days.get(ts.date(), 0.0) + kwh
+        added = sum(1 for d, k in days.items() if self.consumption.backfill_day(d, k))
+        self._consumption_backfilled = True
+        _LOGGER.info("Consumption report: %d earlier days filled from the meter's statistics", added)
+        self.schedule_save()
+
+    def _device_meta(self) -> dict[str, dict[str, Any]]:
+        return {eid: {"name": e.title, "type": str(self.device_cfg(eid).get(CONF_DEVICE_TYPE))}
+                for eid, e in self.device_entries.items()}
+
+    def report_payload(self, period: str = "day") -> dict[str, Any]:
+        return {"report": self.consumption.report(period, dt_util.now().date(), self._device_meta()),
+                "benchmark": self.benchmark_payload()}
+
+    async def _async_run_reference_planner(self, now: datetime, outdoor: list[float], specs: list[dict]) -> None:
+        """The benchmark's reference: the same house and comfort, but the plan ignores prices and the
+        capacity step (flat price, only the main fuse) – it uses the least energy and charges at once."""
+        try:
+            ref_specs = self.reference.shadow_specs(specs)
+            H = PLANNING_HORIZON_HOURS
+            plans = await self.hass.async_add_executor_job(
+                lambda: self.reference_planner.optimize_72h(
+                    now, self.mode, [1.0] * H, outdoor, self.baseload_72h, 999.0,
+                    min(self.limiters.effective_phase_limits_a().values()),
+                    ref_specs, self.arrival_time, self.departure_time, [999.0] * H, self.priority_profile,
+                    ev_delay_penalty=self.control.ev_delay_penalty_nok,
+                )
+            )
+            spp = self.reference_planner.last_result.slots_per_hour or 1
+            self.reference_plans = {k: aggregate_hourly(v, spp) for k, v in plans.items()}
+            self.reference_plan_start = now
+        except Exception:  # noqa: BLE001 – never disturb the real controller
+            _LOGGER.exception("Reference planner failed")
+
+    def _take_reference_hour_plan(self, hour_ts: datetime) -> None:
+        hour_ts = hour_ts.replace(minute=0, second=0, microsecond=0)
+        self._ref_hour_ts, self._ref_hour_plan = hour_ts, None
+        if self.reference_plan_start is None:
+            return
+        idx = int(round((hour_ts - self.reference_plan_start).total_seconds() / 3600.0))
+        self._ref_hour_plan = {eid: plan[idx] if 0 <= idx < len(plan) else None
+                               for eid, plan in self.reference_plans.items()}
+
+    def _book_reference_hour(self, hour_ts: datetime) -> None:
+        if self.price_series is None or not self.price_series.timestamps:
+            return
+        hour_ts = hour_ts.replace(minute=0, second=0, microsecond=0)
+        ps = self.price_series
+        idx = int(round((hour_ts - ps.timestamps[0]).total_seconds() / 3600.0))
+        if not 0 <= idx < len(ps.raw_spot_72h):
+            return
+        self.reference.shadow_model = self.price_engine.price_model.value   # same prices as reality
+        ref_hour = dict(self._ref_hour_plan or {}) if self._ref_hour_ts == hour_ts else {}
+        self.reference.close_hour(
+            hour_ts=hour_ts, real_engine=self.price_engine, spot_nok=ps.raw_spot_72h[idx],
+            spot_is_forecast=ps.spot_is_forecast_72h[idx], is_workday=self._workday_mask(hour_ts)[0],
+            measured_kwh=self.energy_this_hour_kwh, actual_device_kwh=dict(self._hour_dev_kwh),
+            shadow_device_kwh=ref_hour, specs=[self._device_spec(eid, {}) for eid in self.device_entries],
+        )
+
+    def benchmark_payload(self) -> dict[str, Any]:
+        """KPIs of this month: Power Controller (actual) vs. the reference that ignores prices."""
+        r, pe = self.reference, self.price_engine
+        out: dict[str, Any] = {"sources": BENCHMARK_SOURCES}
+        if not r.month:
+            return {**out, "waiting": True}
+        m = r.month_summary(pe, same_capacity=False)
+        act, ref = m["actual"], m["optimised_spot"]
+        ref_energy = ref["energy_nok"] + ref["grid_energy_nok"] + ref["ev_settlement_nok"] + ref.get("pending_nok", 0.0)
+        act_energy = act["energy_nok"] + act["grid_energy_nok"]
+        energy_saving = ref_energy - act_energy
+        shifted = r.shifted_kwh
+        hist = {k: round(h["optimised_spot"]["total_nok"] - h["actual"]["total_nok"], 2) for k, h in sorted(r.history.items())}
+        return {**out, "month": m["month"], "hours": m["hours"],
+                "saving_nok": round(ref["total_nok"] - act["total_nok"], 2),
+                "saving_pct": round(100.0 * (ref["total_nok"] - act["total_nok"]) / ref["total_nok"], 1) if ref["total_nok"] > 1 else None,
+                "energy_saving_nok": round(energy_saving, 2),
+                "capacity_saving_nok": round(ref["capacity_nok"] - act["capacity_nok"], 2),
+                "actual_kwh": act["kwh"], "reference_kwh": round(ref["kwh"] + ref.get("pending_kwh", 0.0), 2),
+                "extra_kwh": round(act["kwh"] - ref["kwh"] - ref.get("pending_kwh", 0.0), 2),
+                "shifted_kwh": round(shifted, 1),
+                "nok_per_shifted_kwh": round(energy_saving / shifted, 3) if shifted >= 1.0 else None,
+                "peak_actual_kw": act["top3_mean_kw"], "peak_reference_kw": ref["top3_mean_kw"],
+                "actual_nok": act["total_nok"], "reference_nok": ref["total_nok"], "history": hist}
 
     def _book_shadow_hour(self, hour_ts: datetime) -> None:
         """Book the finished hour in the shadow ledgers (actual / passive / optimised)."""
@@ -2303,6 +2436,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if closed is not None:
             self.energy_this_hour_kwh = closed.kwh
             self._close_shadow_hour(closed.hour_start)
+            self._record_consumption(closed.hour_start)
             self._record_plan_history(closed.hour_start)
             self._hour_dev_kwh = {}
             self.hass.async_create_task(self._async_process_hourly_rollover(now, closed))

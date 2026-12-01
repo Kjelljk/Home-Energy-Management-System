@@ -1514,3 +1514,32 @@ def test_v2190_step_advice_runs_and_can_be_accepted(coordinator):
     assert not any(k.startswith("step_advice:") for k in c._notification_conditions(now))
     rt = c._collect_store_data()["runtime"]
     assert rt["step_advice"]["accepted_kw"] == adv["next_kw"]
+
+
+def test_v2200_report_and_benchmark_from_the_coordinator(coordinator):
+    import asyncio
+    c = coordinator
+
+    async def _exec(fn, *a):
+        return fn(*a)
+    c.hass.async_add_executor_job = _exec
+    c.energy_this_hour_kwh = 4.0
+    c._hour_dev_kwh = {"HP": 1.5, "EV": 2.0}
+    h = NOW.replace(minute=0, second=0, microsecond=0)
+    c._record_consumption(h)
+    rep = c.report_payload("day")
+    b = rep["report"]["buckets"][-1]
+    assert b["kwh"] == 4.0 and b["categories"]["Heating"] == 1.5 and b["categories"]["EV charging"] == 2.0
+    assert rep["report"]["devices"]["HP"]["name"] == "Heat Pump"
+    assert rep["benchmark"]["waiting"] and len(rep["benchmark"]["sources"]) >= 3
+    # reference plan for the next hour, then book it
+    specs = [c._device_spec(e, {}) for e in c.device_entries]
+    asyncio.run(c._async_run_reference_planner(h - timedelta(hours=1), [0.0] * 72, specs))
+    assert c.reference_plans and c.reference_plan_start == h - timedelta(hours=1)
+    c._take_reference_hour_plan(h)
+    assert c._ref_hour_ts == h and c._ref_hour_plan is not None
+    c._book_reference_hour(h)
+    bm = c.benchmark_payload()
+    assert not bm.get("waiting") and bm["hours"] == 1 and "saving_nok" in bm and "extra_kwh" in bm
+    stored = c._collect_store_data()
+    assert stored["consumption"] and stored["reference"]["hours"] == 1

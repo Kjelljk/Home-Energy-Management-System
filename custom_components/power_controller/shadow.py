@@ -125,6 +125,8 @@ class Ledger:
 class ShadowEvaluator:
     """Keeps the shadow state, prices the three scenarios and keeps monthly history."""
 
+    same_capacity = True        # the benchmark (2.20.0) sets False: each scenario keeps its own peaks
+
     def __init__(self, shadow_model: PriceModel | str = PriceModel.SPOT_SUPPORT, extra_monthly_fee_nok: float = 0.0) -> None:
         self.shadow_model: str = str(PriceModel(shadow_model).value if shadow_model != SHADOW_OFF else SHADOW_OFF)
         self.extra_monthly_fee_nok = float(extra_monthly_fee_nok)
@@ -135,6 +137,7 @@ class ShadowEvaluator:
         self.hours = 0
         self.hours_estimated_spot = 0
         self.ev_shortfall_kwh = 0.0
+        self.shifted_kwh = 0.0          # 2.20.0: sum of |shadow − actual| device kWh / 2 (moved in time)
         # carried shadow state
         self.zone_offset_c: dict[str, float] = {}
         self.tank_offset_c: dict[str, float] = {}
@@ -233,6 +236,7 @@ class ShadowEvaluator:
             shd = max(0.0, float(planned))
             swapped[eid] = shd - act
             delta += shd - act
+        self.shifted_kwh += sum(abs(v) for v in swapped.values()) / 2.0
         opt_kwh = max(0.0, measured_kwh + delta)
         e, g = hour_cost(shadow_eng, hour_ts, opt_kwh, spot_nok, is_workday, self.optimised.kwh)
         self.optimised.add(hour_ts, opt_kwh, e, g)
@@ -309,10 +313,12 @@ class ShadowEvaluator:
         return kwh, kwh * self.last_unit_price
 
     # ------------------------------------------------------------------ reporting
-    def month_summary(self, real_engine: EnergyPriceEngine, day=None) -> dict[str, Any]:
+    def month_summary(self, real_engine: EnergyPriceEngine, day=None, same_capacity: bool = True) -> dict[str, Any]:
+        """``same_capacity`` (Norgespris vs. spot): the actual capacity charge in every scenario.
+        The benchmark (2.20.0) keeps each scenario's own peaks – the peak change is what it measures."""
         day = day or datetime.strptime((self.month or "2000-01") + "-01", "%Y-%m-%d").date()
         actual = self.actual.summary(real_engine, day)
-        cap = actual["capacity_nok"]                       # the same capacity charge in all scenarios
+        cap = actual["capacity_nok"] if same_capacity else None
         passive = self.passive.summary(real_engine, day, self.extra_monthly_fee_nok, cap)
         optimised = self.optimised.summary(real_engine, day, self.extra_monthly_fee_nok, cap)
         pend_kwh, pend_nok = self.pending_balance()
@@ -332,15 +338,16 @@ class ShadowEvaluator:
             "hours": self.hours,
             "hours_estimated_spot": self.hours_estimated_spot,
             "ev_shortfall_kwh": round(self.ev_shortfall_kwh, 2),
+            "shifted_kwh": round(self.shifted_kwh, 2),
             "zone_offset_c": {k: round(v, 2) for k, v in self.zone_offset_c.items()},
             "ev_balance_kwh": {k: round(v, 2) for k, v in self.ev_balance_kwh.items()},
         }
 
-    def rolling_12m(self, real_engine: EnergyPriceEngine) -> dict[str, Any]:
+    def rolling_12m(self, real_engine: EnergyPriceEngine, same_capacity: bool = True) -> dict[str, Any]:
         months = sorted(self.history)[-11:]
         rows = [self.history[m] for m in months]
         if self.month:
-            rows.append(self.month_summary(real_engine))
+            rows.append(self.month_summary(real_engine, same_capacity=same_capacity))
         return {
             "months": len(rows),
             "actual_nok": round(sum(r["actual"]["total_nok"] for r in rows), 2),
@@ -350,7 +357,7 @@ class ShadowEvaluator:
         }
 
     def _archive_month(self, real_engine: EnergyPriceEngine) -> None:
-        summary = self.month_summary(real_engine)
+        summary = self.month_summary(real_engine, same_capacity=self.same_capacity)
         # open balances continue into the next month and are settled there -> archive without them
         opt = summary["optimised_spot"]
         opt["total_nok"] = round(opt["total_nok"] - opt["pending_nok"], 2)
@@ -362,6 +369,7 @@ class ShadowEvaluator:
         self.actual, self.passive, self.optimised = Ledger(), Ledger(), Ledger()
         self.hours = self.hours_estimated_spot = 0
         self.ev_shortfall_kwh = 0.0
+        self.shifted_kwh = 0.0
         self.shadow_daily_peaks.clear()
 
     def reset(self) -> None:
@@ -383,6 +391,7 @@ class ShadowEvaluator:
             "hours": self.hours,
             "hours_estimated_spot": self.hours_estimated_spot,
             "ev_shortfall_kwh": self.ev_shortfall_kwh,
+            "shifted_kwh": self.shifted_kwh,
             "zone_offset_c": self.zone_offset_c,
             "tank_offset_c": self.tank_offset_c,
             "ev_balance_kwh": self.ev_balance_kwh,
@@ -409,6 +418,7 @@ class ShadowEvaluator:
         for key in ("hours", "hours_estimated_spot"):
             setattr(ev, key, int(data.get(key, 0)))
         ev.ev_shortfall_kwh = float(data.get("ev_shortfall_kwh", 0.0))
+        ev.shifted_kwh = float(data.get("shifted_kwh", 0.0))
         for key in ("zone_offset_c", "tank_offset_c", "ev_balance_kwh", "ev_was_connected",
                     "day_energy_kwh", "day_runtime_h", "shadow_daily_peaks", "kwh_per_c", "history"):
             setattr(ev, key, dict(data.get(key, {})))

@@ -1,5 +1,32 @@
 # Changelog
 
+## 2.20.0
+
+Follow-up – the owner's items #19 and #20, on a new **Reports** page in the panel.
+
+### Consumption report (#19)
+- **Per day, week, month and year:** what the house used (kWh) and what it cost (energy after the price
+  model + supplier mark-up + grid energy charge + fees, incl. VAT), the highest hour, and a stacked
+  chart by category (Heating, Hot water, EV charging, Appliances, Switches, *Other (not configured)* =
+  the part of the meter's total no device explains).
+- **Per device:** tap a bar for that period's table – kWh, NOK and share per device.
+- Recorded every hour from the grid meter and each device's power (its sensor, or the estimate used
+  elsewhere). Days before the update are filled once from the grid meter's statistics in Home Assistant
+  (last 400 days, the total only). Kept for about two years. The fixed monthly parts (capacity charge,
+  supplier's monthly fee) are not in the hourly cost – the Price page and the benchmark include them.
+
+### Benchmark (#20)
+- **Reference run:** every plan, the planner also plans the same house and comfort **without prices and
+  without the capacity step** (flat price, only the main fuse): the least energy, EV charged at once.
+  Each hour is booked like the Norgespris vs. spot comparison (the plan valid when the hour started,
+  the reference's own room temperatures and EV balance carried forward, postponed energy still owed).
+- **KPIs this month:** NOK saved in total and in % of the reference, split into *cheaper hours* (energy
+  + grid energy) and *lower peaks* (capacity charge from each run's own top-3); the **energy used extra**
+  (pre-heating losses); **kWh moved in time** and **øre saved per kWh moved**; earlier months.
+- **What studies found:** quoted findings from published studies (predictive heating control field test,
+  Norwegian hot-water tank and heating studies, Norwegian smart EV charging) as context – with sources,
+  not as targets.
+
 ## 2.19.0
 
 Better planning – the owner's items #21 and #22.

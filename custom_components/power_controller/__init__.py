@@ -314,6 +314,21 @@ def _register_websocket(hass: HomeAssistant) -> None:
         connection.send_result(msg["id"], result)
 
     websocket_api.async_register_command(hass, ws_step_advice)
+
+    @websocket_api.websocket_command({
+        vol.Required("type"): "power_controller/report",
+        vol.Optional("period", default="day"): vol.In(["day", "week", "month", "year"]),
+    })
+    @callback
+    def ws_report(hass: HomeAssistant, connection, msg: dict) -> None:
+        """Consumption report and benchmark for the panel's Reports page (2.20.0). Read-only."""
+        coordinator = get_hub_coordinator(hass)
+        if coordinator is None:
+            connection.send_error(msg["id"], "not_loaded", "Power Controller hub is not loaded")
+            return
+        connection.send_result(msg["id"], coordinator.report_payload(msg["period"]))
+
+    websocket_api.async_register_command(hass, ws_report)
     hass.data[f"{DOMAIN}_ws"] = True
 
 
