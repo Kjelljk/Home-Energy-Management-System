@@ -1429,3 +1429,11 @@ def test_v2172_shadow_hour_uses_the_plan_from_the_hours_start(coordinator):
     c.shadow_plan_start = h                                    # a later plan (h:59) knows the real heat …
     c.shadow_plans = {"HP": [0.0, 0.0]}
     assert c._shadow_hour_plan == {"HP": 1.5} and c._shadow_hour_ts == h   # … but is not used for hour h
+
+
+def test_v2173_shadow_on_but_no_hour_booked_is_not_shown_as_off(coordinator):
+    c = coordinator
+    c.shadow.reset()                                           # e.g. restarted once by the 2.17.2 update
+    assert c.shadow.enabled and not c.shadow.month
+    sh = c.overview_payload()["shadow"]
+    assert sh and sh["waiting"] is True

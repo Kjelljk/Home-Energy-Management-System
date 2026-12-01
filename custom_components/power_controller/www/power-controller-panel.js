@@ -13,7 +13,7 @@
  * Data: websocket "power_controller/overview" every 10 s; recorder history/statistics every 60 s.
  * Styling: Home Assistant theme variables only. No external dependencies.
  */
-const PCP_VERSION = "2.17.2";
+const PCP_VERSION = "2.17.3";
 const PCP_IMG = "/power_controller_frontend/img";
 const PCP_COLORS = ["#f97316", "#8b5cf6", "#06b6d4", "#22c55e", "#ec4899", "#eab308", "#3b82f6", "#14b8a6", "#ef4444", "#a855f7"];
 const PCP_STATUS = {
@@ -791,7 +791,7 @@ class PowerControllerPanel extends HTMLElement {
       ["Price now", pF(pn.total), "NOK/kWh", `energy ${pF(pn.energy)} + grid ${pF(pn.grid)}${pn.period ? ` (${pE(pn.period)})` : ""}`],
       ["Month to date", pNok(k.month_cost_nok), "NOK", `${pNok(k.month_energy_kwh)} kWh · ${k.month_source?.source === "statistics" ? `from meter statistics${k.month_source.missing_hours ? ` (${k.month_source.missing_hours} h missing)` : ""}${k.month_source.corrected_hours ? ` · ${k.month_source.corrected_hours} implausible h corrected` : ""}` : "live (no meter statistics)"}`],
       np.active ? ["Norgespris left", pNok(np.remaining_kwh), "kWh", np.projected_reach_date ? `runs out ≈ ${pDay(new Date(np.projected_reach_date))}` : `of ${pNok(np.volume_kwh)} kWh · lasts the month`, 100 - this._pct(np.used_kwh, np.volume_kwh), "var(--info-color, var(--primary-color))"]
-        : ["Norgespris benefit", k.shadow_benefit_nok === null ? "Off" : `${k.shadow_benefit_nok >= 0 ? "+" : ""}${pNok(k.shadow_benefit_nok)}`, k.shadow_benefit_nok === null ? "" : "NOK", "vs. optimised spot this month"],
+        : ["Norgespris benefit", k.shadow_benefit_nok === null || k.shadow_benefit_nok === undefined ? (d.shadow?.waiting ? "Starting" : "Off") : `${k.shadow_benefit_nok >= 0 ? "+" : ""}${pNok(k.shadow_benefit_nok)}`, k.shadow_benefit_nok === null || k.shadow_benefit_nok === undefined ? "" : "NOK", "vs. optimised spot this month"],
     ]);
     this._renderLive(d);
     this._renderPhases(d);
@@ -979,7 +979,16 @@ class PowerControllerPanel extends HTMLElement {
   _renderShadow(d) {
     const r = this.shadowRoot, sh = d.shadow;
     if (!sh) {
-      r.getElementById("sh").innerHTML = `<div class="hint">Shadow evaluation is off. Select <b>Shadow Comparison Model</b> on the Power Controller device to enable it.</div>`;
+      r.getElementById("sh").innerHTML = `<div class="hint">Shadow evaluation is off. Select <b>Shadow Comparison Model</b> under Settings → Prices → Energy price to enable it.</div>`;
+      return;
+    }
+    if (sh.waiting) {
+      r.getElementById("shm").textContent = "Shadow evaluation · starting";
+      const nx = new Date(); nx.setHours(nx.getHours() + 1, 0, 0, 0);
+      const r12 = sh.rolling_12_months;
+      r.getElementById("sh").innerHTML = `<div class="hint">The comparison is on and counting from the current hour. The first result is shown when that hour ends (about ${pHH(nx)}).
+        It starts again after it is switched on, reset, or once after an update that changes how it is counted.</div>
+        ${r12 && r12.months ? `<div class="hint" style="margin-top:8px">Earlier months: ${r12.benefit_nok >= 0 ? "+" : ""}${pNok(r12.benefit_nok)} NOK for your current price model.</div>` : ""}`;
       return;
     }
     const rows = [["Actual · " + pE(d.price_model), sh.actual.total_nok, "var(--primary-color)"], ["Optimised for spot", sh.optimised_spot.total_nok, "#8b5cf6"], ["Same usage on spot", sh.passive_spot.total_nok, "var(--secondary-text-color)"]];

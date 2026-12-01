@@ -3589,6 +3589,10 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if self.shadow.enabled and self.shadow.month:
             shadow = self.shadow.month_summary(pe)
             shadow["rolling_12_months"] = self.shadow.rolling_12m(pe)
+        elif self.shadow.enabled:
+            # on, but no finished hour booked yet (just enabled, reset or restarted by an update)
+            shadow = {"waiting": True, "shadow_model": self.shadow.shadow_model,
+                      "rolling_12_months": self.shadow.rolling_12m(pe) if self.shadow.history else None}
 
         cfg = self._hub_cfg()
         from .const import (
@@ -3701,7 +3705,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "month_cost_nok": round(pe.monthly_cost_nok + pe.supplier_fee_month_nok(), 2),
                 "supplier_fee_nok": pe.supplier_fee_month_nok(),
                 "month_energy_kwh": round(pe.monthly_energy_kwh, 2),
-                "shadow_benefit_nok": shadow["benefit_nok"] if shadow else None,
+                "shadow_benefit_nok": shadow.get("benefit_nok") if shadow else None,
                 "warning": self.warning_active,
                 "safe_mode": self.safe_mode_active,
                 "safe_mode_sensor_ok": self.safe_mode_sensor_ok,

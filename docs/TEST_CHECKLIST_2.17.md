@@ -1,4 +1,4 @@
-# 2.17.0 – 2.17.2 – checklist for the first run in Home Assistant
+# 2.17.0 – 2.17.3 – checklist for the first run in Home Assistant
 
 Restart Home Assistant after the update and hard-refresh the browser. If something fails: note the item
 and copy the log lines (*Settings → System → Logs*, filter `power_controller`).
@@ -50,3 +50,8 @@ and copy the log lines (*Settings → System → Logs*, filter `power_controller
 - [ ] Price page → Norgespris vs. spot: after the update the month starts again (0 h counted); after a few
       hours with high spot prices *Actual · Norgespris* is the cheapest. *Breakdown* shows the same
       capacity charge in all three columns.
+
+## 2.17.3
+- [ ] Right after the update (or after *Reset shadow evaluation*): Price page → Norgespris vs. spot says
+      it is starting and when the first result comes; the Overview tile says *Starting*, not *Off*.
+- [ ] After the next full hour the comparison shows numbers again.

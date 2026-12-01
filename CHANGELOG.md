@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.17.3
+
+### Norgespris vs. spot
+- **"Shadow evaluation is off" while it was on:** after it is switched on, reset, or restarted by an
+  update (2.17.2 restarted the running month once), there is no result until the first full hour is
+  booked. The Price page and the Overview tile now say *starting* and when the first result comes,
+  instead of *off*. The "off" text points to Settings → Prices → Energy price.
+
 ## 2.17.2
 
 ### Norgespris vs. spot comparison (fix)
