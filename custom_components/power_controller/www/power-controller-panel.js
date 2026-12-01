@@ -7,13 +7,14 @@
  *   Plan          – 72 h plan (incl. forecast for uncommitted devices), occupancy 7 days, plan vs. actual
  *   Distribution  – live flow: grid → limiters → distribution → devices, incl. lending
  *   Devices       – the object cards
+ *   Reports       – consumption per device / category by day, week, month, year; benchmark (2.20.0)
  *   Settings      – sub-menu: General, Schedules (house schedule + own schedules), Priorities,
  *                   Prices (energy price, grid prices, supplier mark-up), Learned models (thermal / hot water / appliances), Notifications
  *
  * Data: websocket "power_controller/overview" every 10 s; recorder history/statistics every 60 s.
  * Styling: Home Assistant theme variables only. No external dependencies.
  */
-const PCP_VERSION = "2.19.0";
+const PCP_VERSION = "2.20.0";
 const PCP_IMG = "/power_controller_frontend/img";
 const PCP_COLORS = ["#f97316", "#8b5cf6", "#06b6d4", "#22c55e", "#ec4899", "#eab308", "#3b82f6", "#14b8a6", "#ef4444", "#a855f7"];
 const PCP_STATUS = {
@@ -25,7 +26,7 @@ const PCP_OCC = {
   away_work: ["Away", "#9e9e9e"], sleep: ["Sleeping", "#3b4a8a"], out_of_town: ["Out of town", "#888"],
 };
 const PCP_TYPE = { climate_heating: "Heating", climate_hotwater: "Hot water", ev_charger: "EV charger", switch: "Switch", appliance: "Appliance", simple_appliance: "Simple appliance" };
-const PCP_TABS = [["ov", "Overview"], ["pr", "Price"], ["pl", "Plan"], ["di", "Distribution"], ["dv", "Devices"], ["se", "Settings"]];
+const PCP_TABS = [["ov", "Overview"], ["pr", "Price"], ["pl", "Plan"], ["di", "Distribution"], ["dv", "Devices"], ["rp", "Reports"], ["se", "Settings"]];
 // 2.15.0: Settings has its own menu; Schedules and Priorities moved in here
 const PCP_SUBS = [["gen", "General"], ["sch", "Schedules"], ["prs", "Presence"], ["pri", "Priorities"], ["tar", "Prices"], ["mod", "Learned models"], ["not", "Notifications"]];
 const PCP_CAT = { alarm: "Alarm", error: "Error", irregular: "Irregular", prewarning: "Early warning", decision: "Decision", info: "Info" };
@@ -503,6 +504,19 @@ class PowerControllerPanel extends HTMLElement {
           </div>
         </section>
 
+        <section id="v-rp" hidden>
+          <div class="hd"><div><h2>Reports</h2><div class="hint">What the house used and what it cost, per device and category, and how much Power Controller saves.
+            Recorded every hour from the grid meter and the devices' power; earlier days show the meter's total only.</div></div>
+            <div class="seg" id="rpper">${[["day", "Day"], ["week", "Week"], ["month", "Month"], ["year", "Year"]].map(([k, l]) =>
+              `<button type="button" data-per="${k}" aria-pressed="${k === "day"}">${l}</button>`).join("")}</div></div>
+          <div class="card mb"><div class="hd"><h2 id="rpt">Consumption</h2><span class="hint" id="rpsel"></span></div>
+            <div class="kpis" id="rptiles"></div><div class="tblw" id="rpchart"></div><div class="legend static" id="rplg"></div></div>
+          <div class="card mb"><div class="hd"><h2>Per device</h2><span class="hint">tap a bar above to choose the period</span></div><div class="tblw" id="rpdev"></div></div>
+          <div class="card"><div class="hd"><div><h2>Benchmark</h2><div class="hint">This month compared with a reference run of the same house and comfort, planned
+            without prices and without the capacity step (the least energy, EV charged at once). Each hour is booked like the Norgespris vs. spot comparison.</div></div></div>
+            <div id="rpbm"></div></div>
+        </section>
+
         <section id="v-dv" hidden><div class="hd"><div><h2>Devices</h2><div class="hint">The cards for everyday dashboards. Add one with the card type “Power Controller object”.</div></div></div><div id="cards"></div></section>
 
 
@@ -613,6 +627,7 @@ class PowerControllerPanel extends HTMLElement {
     this._redrawCharts();
     this._applyLive();
     if (this._tab === "dv") this._renderCards(d);
+    if (this._tab === "rp") this._renderReports();
     if (this._tab === "se") {
       if (this._sub === "pri") this._renderPrio();
       else if (this._sub === "sch") { this._renderHouse(d); this._renderSchedules(d); }
@@ -1170,6 +1185,94 @@ class PowerControllerPanel extends HTMLElement {
       if (!d_) { q('[data-msg="new"]').textContent = "Choose a date"; return; }
       act({ action: "add", valid_from: d_, ...(n ? { name: n } : {}) }, q('[data-msg="new"]'), `${kind === "supplier" ? "Agreement" : "Price list"} created`);
     });
+  }
+
+  // ------------------------------------------------------------------ REPORTS (2.20.0)
+  async _renderReports(force = false) {
+    const r = this.shadowRoot, per = this._rpPer || "day";
+    const pb = r.getElementById("rpper");
+    if (pb && !pb._b) {
+      pb._b = true;
+      pb.querySelectorAll("[data-per]").forEach((b) => b.addEventListener("click", () => {
+        this._rpPer = b.dataset.per; this._rpSel = null;
+        pb.querySelectorAll("[data-per]").forEach((x) => x.setAttribute("aria-pressed", x === b ? "true" : "false"));
+        this._renderReports(true);
+      }));
+    }
+    const stale = !this._rp || this._rp.period !== per || Date.now() - this._rpAt > 300e3;
+    if ((force || stale) && !this._rpBusy) {
+      this._rpBusy = true;
+      try {
+        const res = await this._hass.callWS({ type: "power_controller/report", period: per });
+        this._rp = { period: per, ...res }; this._rpAt = Date.now();
+      } catch (err) { r.getElementById("rpchart").innerHTML = `<div class="hint">Could not load the report: ${pE(err?.message || err)}</div>`; }
+      this._rpBusy = false;
+    }
+    if (this._rp) { this._drawReport(); this._drawBenchmark(); }
+  }
+
+  _drawReport() {
+    const r = this.shadowRoot, rep = this._rp.report, bks = rep.buckets || [];
+    const COL = { "Heating": "#f97316", "Hot water": "#06b6d4", "EV charging": "#22c55e", "Appliances": "#8b5cf6", "Switches": "#eab308", "Other (not configured)": "#94a3b8" };
+    const cats = (rep.categories || []).filter((c) => bks.some((b) => (b.categories[c] || 0) > 0));
+    if (this._rpSel === null || this._rpSel === undefined || this._rpSel >= bks.length) this._rpSel = bks.length - 1;
+    const sel = bks[this._rpSel];
+    // stacked bars (kWh); backfilled days are grey (total only)
+    const W = 720, H = 200, L = 44, B = 34, iw = W - L - 8, n = Math.max(1, bks.length), bw = iw / n;
+    const mx = Math.max(1, ...bks.map((b) => b.kwh));
+    const yOf = (v) => H - B - (v / mx) * (H - B - 10);
+    let o = `<line x1="${L}" x2="${W - 8}" y1="${H - B}" y2="${H - B}" class="ax"/><text x="${L - 6}" y="${yOf(mx) + 4}" class="tl" text-anchor="end">${pF(mx, 0)}</text><text x="${L - 6}" y="${H - B + 4}" class="tl" text-anchor="end">0</text><text x="12" y="${H / 2}" class="tl" transform="rotate(-90 12 ${H / 2})" text-anchor="middle">kWh</text>`;
+    bks.forEach((b, i) => {
+      const x = L + i * bw + bw * 0.12, w = bw * 0.76;
+      let y0 = H - B;
+      const parts = b.days && Object.keys(b.categories).length ? cats.map((c) => [c, b.categories[c] || 0]) : [["Meter total", b.kwh]];
+      parts.forEach(([c, v]) => { if (v <= 0) return; const h = (v / mx) * (H - B - 10); y0 -= h; o += `<rect x="${x}" y="${y0}" width="${w}" height="${h}" fill="${COL[c] || "#cbd5e1"}" opacity="${i === this._rpSel ? 1 : 0.75}"><title>${pE(b.label)} · ${pE(c)} ${pF(v, 1)} kWh</title></rect>`; });
+      if (b.kwh <= 0) o += `<rect x="${x}" y="${H - B - 1}" width="${w}" height="1" fill="var(--divider-color)"/>`;
+      o += `<rect x="${L + i * bw}" y="0" width="${bw}" height="${H - B}" fill="transparent" data-bk="${i}" style="cursor:pointer"><title>${pE(b.label)}: ${pF(b.kwh, 1)} kWh${b.nok_complete && b.days ? ` · ${pNok(b.nok)} NOK` : ""}</title></rect>`;
+      if (i === this._rpSel) o += `<rect x="${L + i * bw + 1}" y="1" width="${bw - 2}" height="${H - B - 1}" fill="none" stroke="var(--primary-color)" stroke-width="1.2" rx="3"/>`;
+      const every = Math.ceil(n / 8);
+      if (i % every === 0 || i === n - 1) o += `<text x="${L + i * bw + bw / 2}" y="${H - B + 16}" class="tl" text-anchor="middle">${pE(b.label.replace(/^Week /, "W").replace(/ \d{4}$/, rep.period === "week" ? "" : "$&"))}</text>`;
+    });
+    r.getElementById("rpchart").innerHTML = `<svg viewBox="0 0 ${W} ${H}" class="rpsvg" role="img" aria-label="Consumption per ${rep.period}">${o}</svg>`;
+    r.getElementById("rpchart").querySelectorAll("[data-bk]").forEach((el) => el.addEventListener("click", () => { this._rpSel = Number(el.dataset.bk); this._drawReport(); }));
+    r.getElementById("rplg").innerHTML = cats.map((c) => `<span class="lg static"><span class="sw" style="background:${COL[c] || "#cbd5e1"}"></span>${pE(c)}</span>`).join("")
+      + (bks.some((b) => b.backfilled_days) ? `<span class="lg static"><span class="sw" style="background:#cbd5e1"></span>Meter total (before the report started)</span>` : "");
+    r.getElementById("rpt").textContent = `Consumption per ${rep.period}`;
+    r.getElementById("rpsel").textContent = sel ? sel.label : "";
+    if (!sel) return;
+    const other = sel.categories["Other (not configured)"] || 0;
+    const tiles = [["Used", `${pF(sel.kwh, 1)}`, "kWh", sel.days ? `${sel.days} day${sel.days === 1 ? "" : "s"}` : "no data"],
+      ["Cost", sel.days && sel.nok_complete ? pNok(sel.nok) : "–", sel.days && sel.nok_complete ? "NOK" : "", "energy + grid energy incl. VAT"],
+      ["Highest hour", sel.peak ? pF(sel.peak, 2) : "–", sel.peak ? "kWh" : "", "the period's top hour"],
+      ["Not configured", sel.kwh ? `${pF(100 * other / sel.kwh, 0)}` : "–", sel.kwh ? "%" : "", "lights, cooking, fridge …"]];
+    r.getElementById("rptiles").innerHTML = this._kpiHtml(tiles.map(([t, v, u, h]) => [t, v, u ? ` ${u}` : "", pE(h)]));
+    const devs = Object.entries(sel.devices).map(([eid, [kwh, nok]]) => ({ name: rep.devices[eid]?.name || eid, cat: rep.devices[eid]?.category || "", kwh, nok }))
+      .sort((a, b) => b.kwh - a.kwh);
+    if (other > 0) devs.push({ name: "Other (not configured)", cat: "", kwh: other, nok: null });
+    r.getElementById("rpdev").innerHTML = devs.length ? `<table class="shb"><thead><tr><th>Device</th><th>Category</th><th>kWh</th><th>NOK</th><th>Share</th></tr></thead><tbody>
+      ${devs.map((x) => `<tr><th>${pE(x.name)}</th><td style="text-align:left">${pE(x.cat)}</td><td class="num">${pF(x.kwh, 1)}</td><td class="num">${x.nok === null ? "–" : pNok(x.nok)}</td><td class="num">${sel.kwh ? pF(100 * x.kwh / sel.kwh, 0) : "–"} %</td></tr>`).join("")}
+      </tbody></table>${sel.backfilled_days ? `<div class="hint" style="margin-top:6px">${sel.backfilled_days} day${sel.backfilled_days === 1 ? "" : "s"} in this period from before the report started: the meter's total only.</div>` : ""}`
+      : `<div class="hint">${sel.backfilled_days ? "Only the meter's total is known for this period (before the report started)." : "No consumption recorded in this period yet."}</div>`;
+  }
+
+  _drawBenchmark() {
+    const box = this.shadowRoot.getElementById("rpbm"), b = this._rp.benchmark || {};
+    const src = (b.sources || []).map((x) => `<li><b>${pE(x.topic)}:</b> ${pE(x.finding)} <span class="hint">– ${pE(x.source)}${x.url ? ` · <a href="${pE(x.url)}" target="_blank" rel="noopener">link</a>` : ""}</span></li>`).join("");
+    const lit = `<details class="tzm"><summary>What studies found (context, not targets)</summary><ul class="srcl">${src}</ul>
+      <div class="hint">Not directly comparable: other countries, tariffs, devices and years. Your own figures above are what counts for your house.</div></details>`;
+    if (b.waiting) { box.innerHTML = `<div class="hint">The benchmark starts counting with the next full hour after the update.</div>${lit}`; return; }
+    const sgn = (v) => (v > 0 ? "+" : "");
+    const tiles = [
+      ["Saved this month", `${sgn(b.saving_nok)}${pNok(b.saving_nok)}`, "NOK", b.saving_pct !== null && b.saving_pct !== undefined ? `${sgn(b.saving_pct)}${pF(b.saving_pct, 1)} % of the reference` : ""],
+      ["From cheaper hours", `${sgn(b.energy_saving_nok)}${pNok(b.energy_saving_nok)}`, "NOK", "energy + grid energy"],
+      ["From lower peaks", `${sgn(b.capacity_saving_nok)}${pNok(b.capacity_saving_nok)}`, "NOK", `top-3 ${pF(b.peak_actual_kw, 2)} vs. ${pF(b.peak_reference_kw, 2)} kWh/h`],
+      ["Energy used extra", `${sgn(b.extra_kwh)}${pF(b.extra_kwh, 1)}`, "kWh", "pre-heating losses (– = less)"],
+      ["Moved in time", pF(b.shifted_kwh, 0), "kWh", b.nok_per_shifted_kwh !== null && b.nok_per_shifted_kwh !== undefined ? `${pF(b.nok_per_shifted_kwh * 100, 1)} øre saved per kWh moved` : ""],
+    ];
+    const hist = Object.entries(b.history || {});
+    box.innerHTML = `<div class="kpis">${this._kpiHtml(tiles.map(([t, v, u, h]) => [t, v, ` ${u}`, pE(h)]))}</div>
+      <div class="hint" style="margin:6px 0">${pE(b.month)} · ${b.hours} h counted · actual ${pNok(b.actual_nok)} NOK, reference ${pNok(b.reference_nok)} NOK (incl. capacity charge and supplier fee).</div>
+      ${hist.length ? `<div class="hint">Earlier months: ${hist.map(([m, v]) => `${pE(m)} ${sgn(v)}${pNok(v)} NOK`).join(" · ")}</div>` : ""}${lit}`;
   }
 
   // 2.19.0: is the next capacity step worth it?
@@ -2481,6 +2584,8 @@ class PowerControllerPanel extends HTMLElement {
     .shb th,.shb td{padding:4px 6px;border-top:1px solid var(--divider-color);text-align:right;white-space:nowrap}
     .shb th:first-child{text-align:left;font-weight:500;color:var(--secondary-text-color)}.shb thead th{border-top:0;font-weight:600}
     .shb .tot th,.shb .tot td{font-weight:700;border-top:2px solid var(--divider-color)}
+    .rpsvg{width:100%;min-width:420px;height:auto;display:block}.rpsvg .ax{stroke:var(--divider-color)}.rpsvg .tl{font-size:10px;fill:var(--secondary-text-color)}
+    .srcl{margin:8px 0;padding-left:18px;font-size:12.5px;line-height:1.5}.srcl li{margin-bottom:6px}
     .psec+.psec{margin-top:26px;padding-top:18px;border-top:2px solid var(--divider-color)}
     .prow{display:grid;grid-template-columns:minmax(110px,auto) 1fr auto;gap:8px;align-items:center;padding:8px 0;border-top:1px solid var(--divider-color);font-size:13px}
     .prow .tzb{margin-top:0;flex-wrap:nowrap}
