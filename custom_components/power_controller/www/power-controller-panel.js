@@ -40,7 +40,7 @@ const PCP_HELP = {
   vat: "VAT in percent. All prices you enter excl. VAT are multiplied by (1 + VAT).",
   tariff: "Capacity step (kapasitetsledd) you aim to stay inside. The limiter keeps every hour below this step. If the month's top-3 hours point to a higher step, you are asked to accept it – Power Controller never takes a higher step by itself.",
   shadow_model: "The price model the shadow evaluation compares your bill against. It never controls anything.",
-  shadow_extra_fee: "A fixed monthly fee for the alternative agreement (e.g. a spot agreement's fee), added in the comparison.",
+  shadow_extra_fee: "Extra fixed monthly cost of the alternative agreement in the comparison, on top of your own supplier's monthly fee (which is counted on both sides). 0 = same supplier fee.",
   grid_default: "Grid energy charge (energiledd) for all hours that are not covered by a period, e.g. nights and weekends.",
   grid_fee: "Consumption tax (forbruksavgift) + Enova fee per kWh. Added to every hour.",
   grid_period: "Grid energy charge for this period of the price list in use. Hours, days and months are edited below under Grid tariff.",
@@ -453,7 +453,7 @@ class PowerControllerPanel extends HTMLElement {
             Sensors, devices and zones are under Settings → Devices &amp; services.</div></div>
             <a class="btn" href="/config/integrations/integration/power_controller">Open integration settings</a></div></div>
           <div class="setg" id="setg"></div>
-          <div class="hd" style="margin:18px 0 10px"><div><h2>Energy price lists</h2><div class="hint">Norgespris and strømstøtte as set by the authorities, each list valid from a date – like the grid tariff.
+          <div class="hd" style="margin:18px 0 10px"><div><h2>Energy price lists</h2><div class="hint">Norgespris and strømstøtte as set by the authorities, and your supplier's mark-up and monthly fee – each list valid from a date, like the grid tariff.
             Enter next year's prices and volumes in advance; they take over on their date. All prices excl. VAT.</div></div></div>
           <div class="setg tzg" id="eplb"></div>
           </div>
@@ -1067,12 +1067,14 @@ class PowerControllerPanel extends HTMLElement {
       ["support_threshold_nok", "Strømstøtte threshold", "NOK/kWh", 0.0001, 1, "The state covers a share of the spot price above this level (excl. VAT)."],
       ["support_rate", "Strømstøtte share", "%", 1, 100, "The share of the spot price above the threshold that is covered."],
       ["support_volume_kwh", "Strømstøtte volume", "kWh/month", 1, 1, "Monthly volume that gets strømstøtte."],
+      ["supplier_markup_nok", "Supplier mark-up", "NOK/kWh", 0.0001, 1, "Your electricity supplier's mark-up per kWh excl. VAT (påslag). Added to every hour in all price models – Norgespris, spot and spot with strømstøtte – on top of the grid cost."],
+      ["supplier_monthly_fee_nok", "Supplier monthly fee", "NOK/month", 0.01, 1, "The supplier's fixed fee per month excl. VAT (fastbeløp). Counted in the month's cost and in the Norgespris vs. spot comparison, not in the hourly prices the plan uses – it does not change with consumption."],
     ];
-    const used = { norgespris: ["norgespris_nok", "norgespris_volume_kwh"], spot_support: ["support_threshold_nok", "support_rate", "support_volume_kwh"] }[pl.price_model] || [];
+    const used = ["supplier_markup_nok", "supplier_monthly_fee_nok"].concat({ norgespris: ["norgespris_nok", "norgespris_volume_kwh"], spot_support: ["support_threshold_nok", "support_rate", "support_volume_kwh"] }[pl.price_model] || []);
     const fmt = (x, k, mul) => { const n = Number(x) * mul; return k.endsWith("_nok") ? n.toFixed(4).replace(/0+$/, "").replace(/\.$/, "") : String(Math.round(n * 100) / 100); };
     box.innerHTML = `<div class="card"><div class="hd"><h2>Lists</h2></div>
       <div class="tvl" role="list">${pl.lists.map((x) => { const [t, c] = status(x); return `<button type="button" class="tvr" role="listitem" data-plid="${pE(x.id)}" aria-pressed="${x.id === this._plid}">
-        <b>${pE(x.name)}</b><span class="hint">from ${pE(x.valid_from)} · Norgespris ${pF(x.norgespris_nok * vat, 2)} incl. VAT</span><span class="chip c-${c}">${t}</span></button>`; }).join("")}</div>
+        <b>${pE(x.name)}</b><span class="hint">from ${pE(x.valid_from)} · Norgespris ${pF(x.norgespris_nok * vat, 2)} · mark-up ${pF((x.supplier_markup_nok || 0) * vat * 100, 1)} øre/kWh · fee ${pF((x.supplier_monthly_fee_nok || 0) * vat, 0)} kr/month, incl. VAT</span><span class="chip c-${c}">${t}</span></button>`; }).join("")}</div>
       <details class="tzm"><summary>New price list</summary>
         <div class="hint" style="margin:6px 0">A copy of the list in effect on the date you choose, starting that day – e.g. the new Norgespris and strømstøtte values from 1 January.</div>
         <label class="sf"><span>Name</span><span class="sc2"><input type="text" id="pln" maxlength="60" placeholder="e.g. Prices 2027"></span></label>

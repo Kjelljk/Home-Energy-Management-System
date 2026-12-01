@@ -2,6 +2,18 @@
 
 ## 2.17.2
 
+### Supplier mark-up and monthly fee
+- **The supplier's costs are in the energy price lists** (Settings → General → Energy price lists):
+  *Supplier mark-up* (NOK/kWh, påslag) and, new, *Supplier monthly fee* (NOK/month, fastbeløp), both
+  excl. VAT and valid from the list's date – a new supplier agreement can be entered in advance.
+- The **mark-up** is added to every hour in all price models (Norgespris, spot, spot with strømstøtte),
+  on top of the grid cost – as before; your current value is kept.
+- The **monthly fee** is counted in the month's cost (*Monthly Energy Cost* sensor and the panel; new
+  attribute `supplier_fee_nok`) and on both sides of the Norgespris vs. spot comparison. It is not in the
+  hourly prices the plan uses, since it does not change with consumption. *Shadow Extra Monthly Fee* is
+  now what the alternative agreement costs on top of your own supplier's fee.
+- The mark-up is no longer a field in the Price group; the number entity still works (today's list).
+
 ### Status text
 - **Device names in Nynorsk:** common English names become the Nynorsk word (Dishwasher →
   Oppvaskmaskin, Washing machine → Vaskemaskin, EV charger → Elbillader, Hot water tank →

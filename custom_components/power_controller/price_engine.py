@@ -150,8 +150,7 @@ class EnergyPriceEngine:
         self.price_lists = PriceListSchedule([PriceList(
             "base", "Prices", "2000-01-01", norgespris_nok=norgespris_nok, norgespris_volume_kwh=norgespris_volume_kwh,
             support_threshold_nok=support_threshold_nok, support_rate=support_rate,
-            support_volume_kwh=support_volume_kwh)])
-        self.supplier_markup_nok = supplier_markup_nok
+            support_volume_kwh=support_volume_kwh, supplier_markup_nok=supplier_markup_nok)])
         self.vat_percent = vat_percent
         self.baseload_24h_kw = baseload_24h_kw
         self.baseload_daytime_kw = baseload_daytime_kw
@@ -185,7 +184,15 @@ class EnergyPriceEngine:
     support_threshold_nok = _pl_get("support_threshold_nok")
     support_rate = _pl_get("support_rate")
     support_volume_kwh = _pl_get("support_volume_kwh")
+    supplier_markup_nok = _pl_get("supplier_markup_nok")
+    supplier_monthly_fee_nok = _pl_get("supplier_monthly_fee_nok")
     del _pl_get
+
+    def supplier_fee_month_nok(self, day: date | None = None, incl_vat: bool = True) -> float:
+        """The supplier's fixed monthly fee for the month of ``day`` (2.17.2). Not part of any
+        hourly price – it does not change with consumption."""
+        fee = float(self.price_list(day).supplier_monthly_fee_nok)
+        return round(fee * (1 + self.vat_percent / 100.0) if incl_vat else fee, 2)
 
     # ------------------------------------------------------------------
     # Kapasitetsledd
@@ -517,9 +524,10 @@ class EnergyPriceEngine:
             grid, fee, period_name = self.grid_price_at(ts, workday)
             periods.append(period_name)
 
-            basis = energy + self.supplier_markup_nok + grid + fee
+            markup = self.price_list(ts.date()).supplier_markup_nok
+            basis = energy + markup + grid + fee
             fee_vat = fee + basis * vat_mult
-            total = energy + self.supplier_markup_nok + grid + fee_vat
+            total = energy + markup + grid + fee_vat
 
             for q in range(4):
                 qi = idx * 4 + q
@@ -528,9 +536,9 @@ class EnergyPriceEngine:
                 q_spots.append(round(sq, 5))
                 e_q = self.energy_price_after_support(sq, running_kwh - max(0.0, float(loads[idx])) + 0.25 * q * max(0.0, float(loads[idx])),
                                                      ts.date())
-                b_q = e_q + self.supplier_markup_nok + grid + fee
-                q_tot.append(round(e_q + self.supplier_markup_nok + grid + fee + b_q * vat_mult, 5))
-                q_en.append(round(e_q + self.supplier_markup_nok, 5))
+                b_q = e_q + markup + grid + fee
+                q_tot.append(round(e_q + markup + grid + fee + b_q * vat_mult, 5))
+                q_en.append(round(e_q + markup, 5))
 
             after_support.append(round(energy, 5))
             grid_prices.append(round(grid, 5))

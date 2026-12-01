@@ -57,7 +57,7 @@ def hour_cost(
     energy = engine.energy_price_after_support(float(spot_nok), float(month_kwh_before), ts.date())
     grid, fee, _ = engine.grid_price_at(ts, is_workday)
     return (
-        kwh * (energy + engine.supplier_markup_nok) * vat,
+        kwh * (energy + engine.price_list(ts.date()).supplier_markup_nok) * vat,
         kwh * (grid + fee) * vat,
     )
 
@@ -93,12 +93,16 @@ class Ledger:
 
     def summary(self, engine: EnergyPriceEngine, day, extra_fee_nok: float = 0.0) -> dict[str, float]:
         capacity = self.capacity_nok(engine, day)
-        total = self.energy_nok + self.grid_nok + capacity + self.ev_settlement_nok + extra_fee_nok
+        # 2.17.2: the supplier's fixed monthly fee counts in every scenario (like the mark-up);
+        # extra_fee_nok is what the alternative agreement costs on top of that
+        supplier = engine.supplier_fee_month_nok(day)
+        total = self.energy_nok + self.grid_nok + capacity + self.ev_settlement_nok + supplier + extra_fee_nok
         return {
             "energy_nok": round(self.energy_nok, 2),
             "grid_energy_nok": round(self.grid_nok, 2),
             "capacity_nok": round(capacity, 2),
             "ev_settlement_nok": round(self.ev_settlement_nok, 2),
+            "supplier_fee_nok": round(supplier, 2),
             "extra_fee_nok": round(extra_fee_nok, 2),
             "total_nok": round(total, 2),
             "kwh": round(self.kwh, 2),

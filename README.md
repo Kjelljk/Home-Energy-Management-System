@@ -39,8 +39,10 @@ records **plan vs. actual** and runs the **Norgespris vs. spot** shadow evaluati
 - **Price model:** Norgespris (fixed price up to the monthly volume, spot above it), spot with
   electricity support (strømstøtte) or plain spot. Missing spot hours are forecast from the same
   weekday last week, scaled to today's level. Norgespris and strømstøtte values (price, threshold,
-  share, monthly volumes) are **price lists with a valid-from date** on Settings → General, like the
-  grid tariff – enter next year's values in advance and they take over on their date.
+  share, monthly volumes) and the **supplier's mark-up per kWh and fixed monthly fee** are **price
+  lists with a valid-from date** on Settings → General, like the grid tariff – enter next year's values
+  in advance and they take over on their date. The mark-up is added to every hour in all price models,
+  on top of the grid cost; the monthly fee is counted in the month's cost, not in the hourly price.
 - **Grid tariff:** fully editable on the panel's Settings page – price lists with a valid-from date
   (enter next year's list in advance; it takes over on its date), time-of-use periods (weekdays,
   hours, months), fees, VAT and capacity steps.

@@ -39,3 +39,8 @@ and copy the log lines (*Settings → System → Logs*, filter `power_controller
       runs or has a delayed start; program words like Cotton / Intensive are in Nynorsk.
 - [ ] Configure a device → the field *Name in the status text* is there; enter a name, save → the status
       text uses it within a minute (no restart).
+- [ ] Settings → General → Energy price lists: *Supplier mark-up* shows your old value; enter your
+      supplier's monthly fee (excl. VAT) → Save. The list row shows mark-up and fee incl. VAT.
+- [ ] *Monthly Energy Cost* rises by the fee incl. VAT (attribute `supplier_fee_nok`); hourly prices on the
+      Price page are unchanged by the fee.
+- [ ] Price page → Norgespris vs. spot: both sides include the supplier fee.

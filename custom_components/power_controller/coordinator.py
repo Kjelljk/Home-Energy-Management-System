@@ -680,7 +680,10 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # grid tariff first: the selected capacity step is validated against its steps
         self.price_engine.grid_tariff = GridTariffSchedule.from_list(settings.get("grid_tariff"))
         if settings.get("price_lists"):
-            self.price_engine.price_lists = PriceListSchedule.from_list(settings["price_lists"])
+            # a field the stored lists do not have yet (2.17.2: supplier mark-up) keeps its old value
+            legacy = {k: settings[k] for k in PRICE_LIST_FIELDS if k in settings}
+            self.price_engine.price_lists = PriceListSchedule.from_list(
+                [{**legacy, **r} for r in settings["price_lists"] if isinstance(r, dict)])
         for key in PRICE_SETTINGS:
             if key in PRICE_LIST_FIELDS and settings.get("price_lists"):
                 continue                 # 2.16.0: the price lists hold these (older stores: first list)
@@ -1357,7 +1360,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             spot = pe.price_list(ts.date()).norgespris_nok
         energy = pe.energy_price_after_support(float(spot), float(month_kwh_before), ts.date())
         grid, fee, _ = pe.grid_price_at(ts, self.is_workday(ts.date()))
-        return (energy + pe.supplier_markup_nok + grid + fee) * (1 + pe.vat_percent / 100.0)
+        return (energy + pe.price_list(ts.date()).supplier_markup_nok + grid + fee) * (1 + pe.vat_percent / 100.0)
 
     async def _async_meter_hour_stats(self, start: datetime, end: datetime) -> list[tuple[datetime, float]] | None:
         """Hourly energy (kWh) of the total import meter from the recorder's statistics."""
@@ -3462,7 +3465,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         groups = [
             # 2.16.0: Norgespris / strømstøtte values are edited in the price lists below the group
-            ("Price", [("select", "price_model"), ("number", "supplier_markup"),
+            ("Price", [("select", "price_model"),
                        ("number", "vat"), ("select", "shadow_model"), ("number", "shadow_extra_fee")]),
             # 2.15.0: shown on Settings → Grid tariff, next to the price lists
             ("Capacity step", [("select", "tariff")]),
@@ -3667,7 +3670,8 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "top3_mean_kw": round(pe.monthly_max_kw, 3),
                 "capacity_charge_nok": pe.capacity_charge_nok(),
                 "price_now": price_now,
-                "month_cost_nok": round(pe.monthly_cost_nok, 2),
+                "month_cost_nok": round(pe.monthly_cost_nok + pe.supplier_fee_month_nok(), 2),
+                "supplier_fee_nok": pe.supplier_fee_month_nok(),
                 "month_energy_kwh": round(pe.monthly_energy_kwh, 2),
                 "shadow_benefit_nok": shadow["benefit_nok"] if shadow else None,
                 "warning": self.warning_active,
@@ -3708,7 +3712,10 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "energy_projected_kwh": self.energy_projected_kwh,
             "monthly_max_kw": round(self.price_engine.monthly_max_kw, 3),
             "monthly_energy_kwh": round(self.price_engine.monthly_energy_kwh, 3),
-            "monthly_cost_nok": round(self.price_engine.monthly_cost_nok, 2),
+            # 2.17.2: incl. the supplier's fixed monthly fee (energy + grid energy + fee; the
+            # capacity charge is its own sensor)
+            "monthly_cost_nok": round(self.price_engine.monthly_cost_nok + self.price_engine.supplier_fee_month_nok(), 2),
+            "supplier_fee_nok": self.price_engine.supplier_fee_month_nok(),
             "current_l1": round(self.phase_currents["L1"], 2),
             "current_l2": round(self.phase_currents["L2"], 2),
             "current_l3": round(self.phase_currents["L3"], 2),

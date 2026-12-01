@@ -1380,3 +1380,16 @@ def test_v2172_status_text_names_in_nynorsk(coordinator):
     assert any(x["text"].startswith("Elbillader er kopla til") for x in c.status_lines(NOW))
     c.device_entries["EV"].data["status_name"] = "Tesla-laderen"           # own name wins
     assert any(x["text"].startswith("Tesla-laderen er kopla til") for x in c.status_lines(NOW))
+
+
+def test_v2172_supplier_markup_kept_from_a_2170_store_and_fee_in_month_cost(coordinator):
+    c = coordinator
+    stored = c._collect_store_data()["settings"]
+    old = {**stored, "supplier_markup_nok": 0.07,
+           "price_lists": [{k: v for k, v in pl.items() if not k.startswith("supplier_")} for pl in stored["price_lists"]]}
+    c._restore_settings(old)                                 # 2.17.0/2.17.1 store: lists without supplier fields
+    assert c.price_engine.supplier_markup_nok == pytest.approx(0.07)
+    c.price_engine.supplier_monthly_fee_nok = 40.0
+    c.price_engine.monthly_cost_nok = 100.0
+    snap = c._build_state_snapshot()
+    assert snap["monthly_cost_nok"] == pytest.approx(150.0) and snap["supplier_fee_nok"] == pytest.approx(50.0)
