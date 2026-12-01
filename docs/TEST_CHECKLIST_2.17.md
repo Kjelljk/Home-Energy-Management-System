@@ -1,4 +1,4 @@
-# 2.17.0 – checklist for the first run in Home Assistant
+# 2.17.0 / 2.17.1 – checklist for the first run in Home Assistant
 
 Restart Home Assistant after the update and hard-refresh the browser. If something fails: note the item
 and copy the log lines (*Settings → System → Logs*, filter `power_controller`).
@@ -25,3 +25,11 @@ and copy the log lines (*Settings → System → Logs*, filter `power_controller
 
 ## Status text
 - [ ] `sensor.power_controller_status` is in Nynorsk ("Alt normalt.", "Elbil ladar med …").
+
+## 2.17.1 (card editor)
+- [ ] Card editor of a panel-heater card: *Controls shown when not controlled* lists only Modes and Target
+      temperature (no Preset / Fan speed / Swing / On-off).
+- [ ] Heat-pump card: the list matches what the heat pump has (e.g. also Fan speed).
+- [ ] *Modes offered on the card* lists the device's own modes; tick only Heat and Off → in manual the
+      card shows just those two buttons. Untick *Modes* above → the mode list disappears from the editor.
+- [ ] A card without these options set still shows every control and mode the device has.

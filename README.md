@@ -144,15 +144,16 @@ entity: sensor.pc_heat_pump_plan      # the device's plan sensor
 show_plan: true                       # 24 h strip: kWh per hour (bars) + setpoint °C (line), tap for values
 show_distribution: true               # live status from the distribution module
 show_targets: true                    # comfort/eco, nominal temp, runtime, EV target
-manual_features: [modes, temperature, preset, fan, swing, onoff]   # controls shown in manual (default: all)
+manual_features: [modes, temperature, preset, fan, swing, onoff]   # controls shown in manual (default: all the device has)
+manual_modes: [heat, "off"]           # which of the device's modes are offered (default: all)
 ```
 
 - **Committed:** distribution status, 24 h plan with axis and units, next action, targets,
   *Priority now*, and – when an external room sensor regulates the device – an expandable
   **Regulator** section (room temp, target, error, P and I terms, offset, setpoint sent).
 - **Uncommitted (manual):** normal controls for the entity and the *forecast* the plan uses for it.
-  Choose in the card editor which controls appear (modes, target temperature, preset, fan speed,
-  swing, on/off); only those the device has are shown.
+  Choose in the card editor which controls appear – the editor lists only the controls the device
+  has – and which of its modes are offered (e.g. only Heat and Off).
 - **Heating plan strip:** bars = planned kWh per hour, green line = **target** temperature
   (comfort / eco / out-of-town), white line = **planned setpoint** sent to the device (higher than the
   target before a comfort period or while storing cheap heat), dashed blue = expected room temperature.
