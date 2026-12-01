@@ -1543,3 +1543,21 @@ def test_v2200_report_and_benchmark_from_the_coordinator(coordinator):
     assert not bm.get("waiting") and bm["hours"] == 1 and "saving_nok" in bm and "extra_kwh" in bm
     stored = c._collect_store_data()
     assert stored["consumption"] and stored["reference"]["hours"] == 1
+
+
+def test_v2201_arrival_departure_can_be_cleared_and_departure_comes_first(coordinator):
+    import asyncio
+    c = coordinator
+
+    async def _changed(**_k):
+        return None
+    c.async_settings_changed = _changed
+    c.arrival_time = NOW + timedelta(days=2)
+    c.departure_time = NOW + timedelta(hours=5)
+    asyncio.run(c.async_clear_time("arrival"))
+    assert c.arrival_time is None and c.departure_time is not None
+    asyncio.run(c.async_clear_time("both"))
+    assert c.departure_time is None
+    house = next(g for g in c._settings_entities() if g["title"] == "House")
+    keys = [e["key"] for e in house["entities"]]
+    assert keys.index("departure_time") < keys.index("arrival_time")
