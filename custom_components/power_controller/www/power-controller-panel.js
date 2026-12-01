@@ -988,7 +988,22 @@ class PowerControllerPanel extends HTMLElement {
     r.getElementById("sh").innerHTML = `<div class="big ${b >= 0 ? "pos" : "neg"}">${b >= 0 ? "+" : ""}${pNok(b)} NOK</div>
       <div class="hint" style="margin-bottom:12px">${b >= 0 ? "Your current price model is cheaper this month" : "Spot with optimisation would have been cheaper this month"} · 12 months: ${sh.rolling_12_months.benefit_nok >= 0 ? "+" : ""}${pNok(sh.rolling_12_months.benefit_nok)} NOK</div>
       ${rows.map(([n, v, c]) => `<div class="sc"><div class="t"><span>${n}</span><b class="num">${pNok(v)} NOK</b></div><div class="bar" style="height:9px"><i style="width:${v / mx * 100}%;background:${c}"></i></div></div>`).join("")}
-      <div class="hint">Optimiser gain on spot: ${pNok(sh.optimiser_gain_nok)} NOK · EV shortfall ${pF(sh.ev_shortfall_kwh, 1)} kWh · ${sh.hours} h counted (${sh.hours_estimated_spot} with estimated spot)</div>`;
+      <div class="hint">Optimiser gain on spot: ${pNok(sh.optimiser_gain_nok)} NOK · EV shortfall ${pF(sh.ev_shortfall_kwh, 1)} kWh · ${sh.hours} h counted (${sh.hours_estimated_spot} with estimated spot)</div>
+      ${this._shadowBreakdown(sh)}`;
+  }
+
+  // 2.17.2: where the difference comes from – NOK incl. VAT per part and scenario
+  _shadowBreakdown(sh) {
+    const cols = [["Actual", sh.actual], ["Optimised", sh.optimised_spot], ["Same usage", sh.passive_spot]];
+    const parts = [["kWh", "kwh", 1], ["Energy", "energy_nok"], ["Grid energy", "grid_energy_nok"], ["Capacity (same for all)", "capacity_nok"],
+      ["Supplier fee", "supplier_fee_nok"], ["Extra fee (alternative)", "extra_fee_nok"], ["EV settled", "ev_settlement_nok"], ["Still owed (EV / heat)", "pending_nok"]];
+    const cell = (o, k, kwh) => (o[k] === undefined || o[k] === null ? "–" : kwh ? pF(o[k], 1) : pNok(o[k]));
+    return `<details class="tzm"><summary>Breakdown (NOK incl. VAT)</summary><div class="tblw"><table class="shb">
+      <thead><tr><th></th>${cols.map(([n]) => `<th>${n}</th>`).join("")}</tr></thead><tbody>
+      ${parts.filter(([, k]) => cols.some(([, o]) => Math.abs(Number(o[k] || 0)) > 0.005)).map(([label, k, kwh]) => `<tr><th>${label}</th>${cols.map(([, o]) => `<td class="num">${cell(o, k, kwh)}</td>`).join("")}</tr>`).join("")}
+      <tr class="tot"><th>Total</th>${cols.map(([, o]) => `<td class="num">${pNok(o.total_nok)}</td>`).join("")}</tr></tbody></table></div>
+      <div class="hint" style="margin-top:6px">The capacity charge is counted the same in all three: Power Controller keeps every hour inside the same capacity step whatever the price model.
+        <i>Still owed</i> is energy the spot plan has postponed (e.g. charging later), valued at the last spot price.</div></details>`;
   }
 
   // ------------------------------------------------------------------ SETTINGS
@@ -2398,6 +2413,10 @@ class PowerControllerPanel extends HTMLElement {
     .tabs button{font-size:13px;padding:7px 14px}
     .subs{margin:0 0 14px;flex-wrap:wrap}
     .nrow.rcv{grid-template-columns:1fr auto auto;align-items:center}
+    .tblw{overflow-x:auto}.shb{width:100%;border-collapse:collapse;font-size:12.5px;margin-top:6px}
+    .shb th,.shb td{padding:4px 6px;border-top:1px solid var(--divider-color);text-align:right;white-space:nowrap}
+    .shb th:first-child{text-align:left;font-weight:500;color:var(--secondary-text-color)}.shb thead th{border-top:0;font-weight:600}
+    .shb .tot th,.shb .tot td{font-weight:700;border-top:2px solid var(--divider-color)}
     .psec+.psec{margin-top:26px;padding-top:18px;border-top:2px solid var(--divider-color)}
     .prow{display:grid;grid-template-columns:minmax(110px,auto) 1fr auto;gap:8px;align-items:center;padding:8px 0;border-top:1px solid var(--divider-color);font-size:13px}
     .prow .tzb{margin-top:0;flex-wrap:nowrap}

@@ -1417,3 +1417,15 @@ def test_v2172_prices_tab_sections_and_supplier_agreements(coordinator):
     c._restore_settings(stored)
     assert len(c.price_engine.supplier_lists.lists) == 2
     assert c.overview_payload()["supplier_lists"]["kind"] == "supplier"
+
+
+def test_v2172_shadow_hour_uses_the_plan_from_the_hours_start(coordinator):
+    c = coordinator
+    h = NOW.replace(minute=0, second=0, microsecond=0)
+    c.shadow_plan_start = h - timedelta(hours=1)               # solved at (h-1):59
+    c.shadow_plans = {"HP": [9.0, 1.5, 2.0]}
+    c._take_shadow_hour_plan(h)                                # hour h starts
+    assert c._shadow_hour_plan == {"HP": 1.5}
+    c.shadow_plan_start = h                                    # a later plan (h:59) knows the real heat …
+    c.shadow_plans = {"HP": [0.0, 0.0]}
+    assert c._shadow_hour_plan == {"HP": 1.5} and c._shadow_hour_ts == h   # … but is not used for hour h

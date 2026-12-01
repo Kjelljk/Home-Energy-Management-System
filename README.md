@@ -54,7 +54,9 @@ records **plan vs. actual** and runs the **Norgespris vs. spot** shadow evaluati
   the step in use.
 - **Norgespris remaining:** used/remaining volume this month and the projected date it runs out.
 - **Shadow evaluation:** prices the same consumption on spot, and what an optimiser planning for
-  spot would have paid – so you can see whether Norgespris is actually cheaper for you.
+  spot would have paid – so you can see whether Norgespris is actually cheaper for you. The capacity
+  charge is the same in all scenarios (same step, same limiter), so only the energy price model is
+  compared; energy the spot plan has postponed is counted as still owed. A breakdown shows each part.
 
 ### 2 · Plan
 ![Plan module](docs/img/plan.svg)

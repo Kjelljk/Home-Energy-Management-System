@@ -220,6 +220,9 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.shadow_planner = EnergyPlanner()
         self.shadow_plans: dict[str, list[float | None]] = {}
         self.shadow_plan_start: datetime | None = None
+        # 2.17.2: the shadow plan for the running hour, taken when the hour started
+        self._shadow_hour_plan: dict[str, float | None] | None = None
+        self._shadow_hour_ts: datetime | None = None
         self._hour_dev_kwh: dict[str, float] = {}
         self.distributor = PowerDistributor()
 
@@ -2072,6 +2075,13 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             _LOGGER.exception("Shadow planner failed")
 
     def _close_shadow_hour(self, hour_ts: datetime) -> None:
+        """Book the finished hour, then take the shadow plan for the hour that starts now."""
+        try:
+            self._book_shadow_hour(hour_ts)
+        finally:
+            self._take_shadow_hour_plan(hour_ts + timedelta(hours=1))
+
+    def _book_shadow_hour(self, hour_ts: datetime) -> None:
         """Book the finished hour in the shadow ledgers (actual / passive / optimised)."""
         if not self.shadow.enabled or self.price_series is None or not self.price_series.timestamps:
             return
@@ -2081,12 +2091,8 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             idx = int(round((hour_ts - ps.timestamps[0]).total_seconds() / 3600.0))
             if not 0 <= idx < len(ps.raw_spot_72h):
                 return
-            sidx = None
-            if self.shadow_plan_start is not None:
-                sidx = int(round((hour_ts - self.shadow_plan_start).total_seconds() / 3600.0))
-            shadow_hour: dict[str, float | None] = {}
-            for eid, plan in self.shadow_plans.items():
-                shadow_hour[eid] = plan[sidx] if (sidx is not None and 0 <= sidx < len(plan)) else None
+            # the plan valid when this hour started (none after a restart: the hour is booked as actual)
+            shadow_hour = dict(self._shadow_hour_plan or {}) if self._shadow_hour_ts == hour_ts else {}
             specs = [self._device_spec(eid, {}) for eid in self.device_entries]
             self.shadow.close_hour(
                 hour_ts=hour_ts,
@@ -2101,6 +2107,16 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
         except Exception:  # noqa: BLE001
             _LOGGER.exception("Shadow bookkeeping failed")
+
+    def _take_shadow_hour_plan(self, hour_ts: datetime) -> None:
+        """Remember the shadow plan for the hour that starts now (2.17.2) – booked when it ends."""
+        hour_ts = hour_ts.replace(minute=0, second=0, microsecond=0)
+        self._shadow_hour_ts, self._shadow_hour_plan = hour_ts, None
+        if self.shadow_plan_start is None:
+            return
+        sidx = int(round((hour_ts - self.shadow_plan_start).total_seconds() / 3600.0))
+        self._shadow_hour_plan = {eid: plan[sidx] if 0 <= sidx < len(plan) else None
+                                  for eid, plan in self.shadow_plans.items()}
 
     def _record_plan_history(self, hour_ts: datetime) -> None:
         """Plan vs. actual for the finished hour (kept 7 days) – the plan that was valid for it."""

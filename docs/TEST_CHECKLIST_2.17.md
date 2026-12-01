@@ -47,3 +47,6 @@ and copy the log lines (*Settings → System → Logs*, filter `power_controller
 - [ ] *Monthly Energy Cost* rises by the fee incl. VAT (attribute `supplier_fee_nok`); hourly prices on the
       Price page are unchanged by the fee.
 - [ ] Price page → Norgespris vs. spot: both sides include the supplier fee.
+- [ ] Price page → Norgespris vs. spot: after the update the month starts again (0 h counted); after a few
+      hours with high spot prices *Actual · Norgespris* is the cheapest. *Breakdown* shows the same
+      capacity charge in all three columns.

@@ -137,3 +137,35 @@ def test_zone_offset_carried_into_shadow_specs():
     sh.close_hour(START, real, 1.0, False, True, 2.0, {"heat": 1.0}, {"heat": 0.0}, [spec])
     assert sh.zone_offset_c["z"] == pytest.approx(-1.4)
     assert sh.shadow_specs([spec])[0]["current_temp"] == pytest.approx(18.6)
+
+
+def test_v2172_postponed_ev_charging_does_not_lower_the_capacity_charge():
+    """Owner's case (Dec 2026, spot ~2 NOK/kWh): the spot shadow postponed EV charging, got a low
+    peak and a 'cheaper' month. The capacity charge is now the actual one in all scenarios."""
+    real = EnergyPriceEngine(price_model=PriceModel.NORGESPRIS)
+    ev = ShadowEvaluator(PriceModel.SPOT_SUPPORT)
+    specs = [{"entry_id": "ev", "device_type": DeviceType.EV_CHARGER, "committed": True, "connected": True}]
+    t0 = datetime(2026, 12, 1, 0, tzinfo=timezone.utc)
+    for h in range(19):
+        charging = h < 4                                       # the real car charged 4 h at night
+        measured = 2.0 + (7.0 if charging else 0.0)
+        ev.close_hour(t0 + timedelta(hours=h), real, 2.0, False, True, measured,
+                      {"ev": 7.0 if charging else 0.0}, {"ev": 0.0}, specs)   # shadow: not yet
+    s = ev.month_summary(real, t0.date())
+    opt, act, pas = s["optimised_spot"], s["actual"], s["passive_spot"]
+    assert opt["own_capacity_nok"] < act["capacity_nok"]       # its own peak would be lower …
+    assert opt["capacity_nok"] == act["capacity_nok"] == pas["capacity_nok"]   # … but it is not counted
+    assert opt["pending_kwh"] == pytest.approx(28.0)           # the postponed charging is still owed
+    assert s["benefit_nok"] > 0 and s["benefit_passive_nok"] > 0   # Norgespris wins at spot 2 NOK/kWh
+
+
+def test_v2172_old_month_restarts_once_history_kept():
+    ev = ShadowEvaluator(PriceModel.SPOT_SUPPORT)
+    ev.month = "2026-12"
+    ev.hours = 19
+    ev.history = {"2026-11": {"benefit_nok": 54.0}}
+    data = ev.to_dict()
+    data.pop("method")                                         # a 2.17.1 store
+    again = ShadowEvaluator.from_dict(data)
+    assert again.hours == 0 and again.month == "" and again.history == {"2026-11": {"benefit_nok": 54.0}}
+    assert ShadowEvaluator.from_dict(ev.to_dict()).hours == 19  # current method: kept

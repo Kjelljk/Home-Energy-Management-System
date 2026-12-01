@@ -8,7 +8,15 @@ scenarios are priced with the same spot price and the same grid tariff:
                    (spot + electricity support, or plain spot)
 * ``optimised``  – measured consumption where the controllable loads are replaced by what a
                    second planner, optimising for the shadow prices, would have used.
-                   Priced with the shadow model and with its own capacity-charge peaks.
+                   Priced with the shadow model.
+
+The capacity charge (2.17.2) is the ACTUAL one in all three scenarios: the same limiter keeps every
+hour inside the same capacity step whatever the price model, so it is not part of the choice. A
+shadow's own peaks early in the month mostly reflect load it has postponed (e.g. EV charging still
+owed), which would raise its peak later – counting them made spot look far too cheap.
+
+Each hour is booked with the shadow plan that was valid when the hour STARTED (2.17.2) – not with a
+plan made at xx:59 of the same hour, which already knew the real house's heat.
 
 To keep the comparison honest the shadow planner carries its own state forward instead of
 being re-seeded from the real house every hour:
@@ -36,6 +44,7 @@ ZONE_OFFSET_LIMIT_C = 5.0
 TANK_OFFSET_LIMIT_C = 20.0
 TANK_STANDBY_DECAY = 0.992
 HISTORY_MONTHS = 24
+SHADOW_METHOD = 2      # 2.17.2: same capacity charge, plan from the hour's start – older months restart
 
 
 def hour_cost(
@@ -91,8 +100,10 @@ class Ledger:
         ex = version.monthly_capacity_ex_vat(self.top3_mean_kw, engine.vat_percent)
         return ex * (1.0 + engine.vat_percent / 100.0)
 
-    def summary(self, engine: EnergyPriceEngine, day, extra_fee_nok: float = 0.0) -> dict[str, float]:
-        capacity = self.capacity_nok(engine, day)
+    def summary(self, engine: EnergyPriceEngine, day, extra_fee_nok: float = 0.0,
+                capacity_nok: float | None = None) -> dict[str, float]:
+        own_capacity = self.capacity_nok(engine, day)
+        capacity = own_capacity if capacity_nok is None else capacity_nok
         # 2.17.2: the supplier's fixed monthly fee counts in every scenario (like the mark-up);
         # extra_fee_nok is what the alternative agreement costs on top of that
         supplier = engine.supplier_fee_month_nok(day)
@@ -101,6 +112,7 @@ class Ledger:
             "energy_nok": round(self.energy_nok, 2),
             "grid_energy_nok": round(self.grid_nok, 2),
             "capacity_nok": round(capacity, 2),
+            "own_capacity_nok": round(own_capacity, 2),
             "ev_settlement_nok": round(self.ev_settlement_nok, 2),
             "supplier_fee_nok": round(supplier, 2),
             "extra_fee_nok": round(extra_fee_nok, 2),
@@ -300,8 +312,9 @@ class ShadowEvaluator:
     def month_summary(self, real_engine: EnergyPriceEngine, day=None) -> dict[str, Any]:
         day = day or datetime.strptime((self.month or "2000-01") + "-01", "%Y-%m-%d").date()
         actual = self.actual.summary(real_engine, day)
-        passive = self.passive.summary(real_engine, day, self.extra_monthly_fee_nok)
-        optimised = self.optimised.summary(real_engine, day, self.extra_monthly_fee_nok)
+        cap = actual["capacity_nok"]                       # the same capacity charge in all scenarios
+        passive = self.passive.summary(real_engine, day, self.extra_monthly_fee_nok, cap)
+        optimised = self.optimised.summary(real_engine, day, self.extra_monthly_fee_nok, cap)
         pend_kwh, pend_nok = self.pending_balance()
         optimised["pending_kwh"] = round(pend_kwh, 2)
         optimised["pending_nok"] = round(pend_nok, 2)
@@ -360,6 +373,7 @@ class ShadowEvaluator:
     # ------------------------------------------------------------------ persistence
     def to_dict(self) -> dict[str, Any]:
         return {
+            "method": SHADOW_METHOD,
             "shadow_model": self.shadow_model,
             "extra_monthly_fee_nok": self.extra_monthly_fee_nok,
             "month": self.month,
@@ -400,4 +414,8 @@ class ShadowEvaluator:
             setattr(ev, key, dict(data.get(key, {})))
         ev.day = data.get("day", "")
         ev.last_unit_price = float(data.get("last_unit_price", 0.0))
+        if int(data.get("method", 1)) < SHADOW_METHOD and ev.month:
+            # the running month was counted the old way (own capacity peaks, plan made with
+            # hindsight): start it again; archived months are kept
+            ev.reset()
         return ev

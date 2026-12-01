@@ -2,6 +2,20 @@
 
 ## 2.17.2
 
+### Norgespris vs. spot comparison (fix)
+- **Spot looked too cheap.** The "optimised for spot" scenario got its own capacity charge from its own
+  peaks. Early in the month those peaks are low mostly because it has *postponed* load (e.g. EV
+  charging it still owes), which would raise its peak later – worth 100+ NOK on a full month's capacity
+  charge. The capacity charge is now the actual one in all three scenarios: the same limiter keeps every
+  hour inside the same capacity step whatever the price model.
+- **No hindsight:** each hour is booked with the spot plan that was valid when the hour started. Before,
+  it used a plan made at xx:59 of the same hour, after the real house had already been heated – the
+  spot plan then "needed" less heat.
+- **Breakdown** under the bars (Price page): kWh, energy, grid energy, capacity, supplier fee, EV settled
+  and still owed per scenario.
+- The running month's comparison starts again once after the update (it was counted the old way);
+  earlier months are kept.
+
 ### Settings → Prices (was Grid tariff)
 - **All prices in one place**, in three sections: **Energy price** (price model, VAT, the Norgespris vs.
   spot comparison settings and the Norgespris / strømstøtte lists), **Grid prices** (capacity step and
