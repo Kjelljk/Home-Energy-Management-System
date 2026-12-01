@@ -33,8 +33,8 @@ async def async_setup_entry(
     if etype == ENTRY_TYPE_HUB:
         async_add_entities(
             [
-                HubDateTimeEntity(coordinator, "arrival_time", "Arrival Time"),
                 HubDateTimeEntity(coordinator, "departure_time", "Departure Time"),
+                HubDateTimeEntity(coordinator, "arrival_time", "Arrival Time"),
             ]
         )
     elif etype == ENTRY_TYPE_DEVICE and entry.data.get(CONF_DEVICE_TYPE) == DeviceType.EV_CHARGER.value:

@@ -14,7 +14,7 @@
  * Data: websocket "power_controller/overview" every 10 s; recorder history/statistics every 60 s.
  * Styling: Home Assistant theme variables only. No external dependencies.
  */
-const PCP_VERSION = "2.20.0";
+const PCP_VERSION = "2.20.1";
 const PCP_IMG = "/power_controller_frontend/img";
 const PCP_COLORS = ["#f97316", "#8b5cf6", "#06b6d4", "#22c55e", "#ec4899", "#eab308", "#3b82f6", "#14b8a6", "#ef4444", "#a855f7"];
 const PCP_STATUS = {
@@ -1412,7 +1412,10 @@ class PowerControllerPanel extends HTMLElement {
       } else if (dom === "datetime") {
         const v = s.state && s.state !== "unknown" ? new Date(s.state) : null;
         const loc = v && !isNaN(v) ? new Date(v.getTime() - v.getTimezoneOffset() * 60000).toISOString().slice(0, 16) : "";
-        ctl = `<input type="datetime-local" data-eid="${pE(id)}" value="${loc}">`;
+        // 2.20.1: arrival / departure can be emptied (power_controller.clear_time)
+        const clr = ["arrival_time", "departure_time"].includes(e.key) && loc
+          ? `<button type="button" class="lnk" data-clr="${e.key === "arrival_time" ? "arrival" : "departure"}" aria-label="Clear ${pE(name(e))}">Clear</button>` : "";
+        ctl = `<input type="datetime-local" data-eid="${pE(id)}" data-key="${pE(e.key)}" value="${loc}">${clr}`;
       }
       const opts = PCP_OPT_HELP[e.key];
       const optHtml = opts ? `<dl class="opth">${Object.entries(opts).map(([o, t]) => `<dt${o === s.state ? ' class="cur"' : ""}>${pE(o)}</dt><dd>${t}</dd>`).join("")}</dl>` : "";
@@ -1428,7 +1431,18 @@ class PowerControllerPanel extends HTMLElement {
       } else if (dom === "select") this._call("select", "select_option", { entity_id: id, option: el.value });
       else if (dom === "time" && el.value) this._call("time", "set_value", { entity_id: id, time: `${el.value}:00` });
       else if (dom === "datetime" && el.value) this._call("datetime", "set_value", { entity_id: id, datetime: `${el.value.replace("T", " ")}:00` });
+      else if (dom === "datetime" && ["arrival_time", "departure_time"].includes(el.dataset.key)) {
+        this._call("power_controller", "clear_time", { which: el.dataset.key === "arrival_time" ? "arrival" : "departure" });
+        this._say(`${el.dataset.key === "arrival_time" ? "Arrival" : "Departure"} time cleared`); return;
+      } else if (dom === "datetime") return;
       this._say(`${id} saved`);
+    }));
+    box.querySelectorAll("[data-clr]").forEach((b) => b.addEventListener("click", (ev) => {
+      ev.preventDefault();
+      this._call("power_controller", "clear_time", { which: b.dataset.clr });
+      const inp = b.parentElement.querySelector("input"); if (inp) inp.value = "";
+      b.remove();
+      this._say(`${b.dataset.clr === "arrival" ? "Arrival" : "Departure"} time cleared`);
     }));
     this._bindHelp(box);
   }

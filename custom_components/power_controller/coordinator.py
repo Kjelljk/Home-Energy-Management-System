@@ -1264,6 +1264,15 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self.room_state[eid] = {"state": state, "since": dt_util.now().isoformat()}
         await self.async_settings_changed(reprice=False, immediate=True)
 
+    async def async_clear_time(self, which: str) -> None:
+        """2.20.1: empty the arrival and/or departure time (a datetime entity cannot be set to
+        'no value' with datetime.set_value)."""
+        if which in ("arrival", "both"):
+            self.arrival_time = None
+        if which in ("departure", "both"):
+            self.departure_time = None
+        await self.async_settings_changed()
+
     async def async_set_occupancy(self, state: str) -> None:
         if state not in OCC_SELECT_OPTIONS:
             raise ValueError(state)
@@ -3871,7 +3880,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             ("Norgespris vs. spot comparison", [("select", "shadow_model"), ("number", "shadow_extra_fee")]),
             ("Capacity step", [("select", "tariff")]),
             ("House", [("select", "mode"), ("select", "occupancy_select"), ("select", "priority_profile"),
-                       ("datetime", "arrival_time"), ("datetime", "departure_time"),
+                       ("datetime", "departure_time"), ("datetime", "arrival_time"),
                        ("number", "baseload_24h"), ("number", "baseload_daytime")]),
             ("Heater mode & fan", [("number", "climate_shortfall"), ("number", "climate_reset_hour")]),
             ("Limits & command patience", [("number", "internal_limit"), ("number", "cmd_interval"), ("number", "regulated_interval"),

@@ -27,6 +27,7 @@ from .const import (
     SERVICE_CAPACITY_STEP,
     SERVICE_RECALCULATE_PLAN,
     SERVICE_RESET_SHADOW,
+    SERVICE_CLEAR_TIME,
     SERVICE_SET_HOME_OFFICE,
     SERVICE_THERMAL_MODEL,
     SERVICE_TEST_NOTIFICATION,
@@ -504,6 +505,17 @@ def _register_services(hass: HomeAssistant) -> None:
             await coordinator.async_reset_shadow()
 
     hass.services.async_register(DOMAIN, SERVICE_RESET_SHADOW, handle_reset_shadow)
+
+    async def handle_clear_time(call: ServiceCall) -> None:
+        coordinator = get_hub_coordinator(hass)
+        if coordinator is None:
+            raise ServiceValidationError("Power Controller hub is not loaded")
+        await coordinator.async_clear_time(call.data["which"])
+
+    hass.services.async_register(
+        DOMAIN, SERVICE_CLEAR_TIME, handle_clear_time,
+        schema=vol.Schema({vol.Required("which"): vol.In(["arrival", "departure", "both"])}),
+    )
 
     async def handle_appliance_program(call: ServiceCall) -> None:
         coordinator = get_hub_coordinator(hass)

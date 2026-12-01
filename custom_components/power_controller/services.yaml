@@ -44,6 +44,22 @@ capacity_step:
             - accept
             - keep
 
+clear_time:
+  name: Clear Arrival / Departure Time
+  description: Empty the planned arrival and/or departure time (the date-time entities cannot be emptied otherwise).
+  fields:
+    which:
+      name: Which
+      description: arrival, departure or both.
+      required: true
+      example: both
+      selector:
+        select:
+          options:
+            - arrival
+            - departure
+            - both
+
 reset_shadow_evaluation:
   name: Reset Shadow Evaluation
   description: Restart the running month's Norgespris vs. spot comparison (archived months are kept).

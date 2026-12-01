@@ -20,3 +20,9 @@ and copy the log lines (*Settings → System → Logs*, filter `power_controller
 - [ ] After some hours: Saved this month, From cheaper hours, From lower peaks, Energy used extra, Moved in
       time. The reference's top-3 is usually higher (it charges the EV at once).
 - [ ] *What studies found* lists the sources with links.
+
+## 2.20.1
+- [ ] Settings → General → House: *Departure Time* is above *Arrival Time*.
+- [ ] Set an arrival time, then clear it (browser clear button or *Clear*): the field stays empty after a
+      refresh; `datetime.power_controller_arrival_time` is *unknown*.
+- [ ] Same for the departure time.

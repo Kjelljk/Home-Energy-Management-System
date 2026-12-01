@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.20.1
+
+### Arrival and departure time
+- **Can be cleared:** emptying the field on Settings → General (the browser's clear button, or the new
+  *Clear* link next to a time that is set) now removes the time. Before, the old time came back at the
+  next refresh – Home Assistant's date-time entities cannot be set to "no value".
+- New service `power_controller.clear_time` (`which`: arrival, departure or both), e.g. for automations.
+- **Departure is listed above Arrival** (Settings → General and on the Power Controller device).
+
 ## 2.20.0
 
 Follow-up – the owner's items #19 and #20, on a new **Reports** page in the panel.
