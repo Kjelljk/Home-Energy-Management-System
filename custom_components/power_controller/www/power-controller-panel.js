@@ -13,7 +13,7 @@
  * Data: websocket "power_controller/overview" every 10 s; recorder history/statistics every 60 s.
  * Styling: Home Assistant theme variables only. No external dependencies.
  */
-const PCP_VERSION = "2.17.2";
+const PCP_VERSION = "2.18.0";
 const PCP_IMG = "/power_controller_frontend/img";
 const PCP_COLORS = ["#f97316", "#8b5cf6", "#06b6d4", "#22c55e", "#ec4899", "#eab308", "#3b82f6", "#14b8a6", "#ef4444", "#a855f7"];
 const PCP_STATUS = {
@@ -55,6 +55,8 @@ const PCP_HELP = {
   regulated_interval: "Minimum time between setpoint changes for heaters regulated by an external room sensor (typically heat pumps). Longer than for other devices to avoid wearing the compressor with frequent up/down changes. In the first 30 minutes after a device is committed, up to 3 corrections may follow at the normal interval. Urgent reductions still go out at once.",
   ev_min_step: "The EV charging current is only changed when the new value differs by at least this many amperes (start/stop always allowed).",
   setpoint_min_step: "A climate setpoint is only changed when the new value differs by at least this many degrees.",
+  climate_shortfall: "A controlled heater may stay in another mode or fan speed (e.g. Low or Silent for less noise) as long as the room keeps its temperature. If the room is this far below its target for 30 minutes, Power Controller sets the normal mode and fan (Configure the device: e.g. heat / auto) again and sends a warning.",
+  climate_reset_hour: "Every night at this hour every controlled heater gets its normal mode and fan again (e.g. heat / auto), so a quiet setting is not forgotten.",
   ev_delay_penalty: "For EVs without a deadline. Waiting is free for the first 24 hours (the cheapest hours tonight/tomorrow are simply used). Only waiting beyond 24 h costs this much per kWh and hour, so charging is not postponed for days to save a few øre. 2 øre/kWh/h: waiting 10 h beyond 24 h must save more than 20 øre/kWh.",
 };
 const PCP_OPT_HELP = {
@@ -791,7 +793,7 @@ class PowerControllerPanel extends HTMLElement {
       ["Price now", pF(pn.total), "NOK/kWh", `energy ${pF(pn.energy)} + grid ${pF(pn.grid)}${pn.period ? ` (${pE(pn.period)})` : ""}`],
       ["Month to date", pNok(k.month_cost_nok), "NOK", `${pNok(k.month_energy_kwh)} kWh · ${k.month_source?.source === "statistics" ? `from meter statistics${k.month_source.missing_hours ? ` (${k.month_source.missing_hours} h missing)` : ""}${k.month_source.corrected_hours ? ` · ${k.month_source.corrected_hours} implausible h corrected` : ""}` : "live (no meter statistics)"}`],
       np.active ? ["Norgespris left", pNok(np.remaining_kwh), "kWh", np.projected_reach_date ? `runs out ≈ ${pDay(new Date(np.projected_reach_date))}` : `of ${pNok(np.volume_kwh)} kWh · lasts the month`, 100 - this._pct(np.used_kwh, np.volume_kwh), "var(--info-color, var(--primary-color))"]
-        : ["Norgespris benefit", k.shadow_benefit_nok === null ? "Off" : `${k.shadow_benefit_nok >= 0 ? "+" : ""}${pNok(k.shadow_benefit_nok)}`, k.shadow_benefit_nok === null ? "" : "NOK", "vs. optimised spot this month"],
+        : ["Norgespris benefit", k.shadow_benefit_nok === null || k.shadow_benefit_nok === undefined ? (d.shadow?.waiting ? "Starting" : "Off") : `${k.shadow_benefit_nok >= 0 ? "+" : ""}${pNok(k.shadow_benefit_nok)}`, k.shadow_benefit_nok === null || k.shadow_benefit_nok === undefined ? "" : "NOK", "vs. optimised spot this month"],
     ]);
     this._renderLive(d);
     this._renderPhases(d);
@@ -979,7 +981,16 @@ class PowerControllerPanel extends HTMLElement {
   _renderShadow(d) {
     const r = this.shadowRoot, sh = d.shadow;
     if (!sh) {
-      r.getElementById("sh").innerHTML = `<div class="hint">Shadow evaluation is off. Select <b>Shadow Comparison Model</b> on the Power Controller device to enable it.</div>`;
+      r.getElementById("sh").innerHTML = `<div class="hint">Shadow evaluation is off. Select <b>Shadow Comparison Model</b> under Settings → Prices → Energy price to enable it.</div>`;
+      return;
+    }
+    if (sh.waiting) {
+      r.getElementById("shm").textContent = "Shadow evaluation · starting";
+      const nx = new Date(); nx.setHours(nx.getHours() + 1, 0, 0, 0);
+      const r12 = sh.rolling_12_months;
+      r.getElementById("sh").innerHTML = `<div class="hint">The comparison is on and counting from the current hour. The first result is shown when that hour ends (about ${pHH(nx)}).
+        It starts again after it is switched on, reset, or once after an update that changes how it is counted.</div>
+        ${r12 && r12.months ? `<div class="hint" style="margin-top:8px">Earlier months: ${r12.benefit_nok >= 0 ? "+" : ""}${pNok(r12.benefit_nok)} NOK for your current price model.</div>` : ""}`;
       return;
     }
     const rows = [["Actual · " + pE(d.price_model), sh.actual.total_nok, "var(--primary-color)"], ["Optimised for spot", sh.optimised_spot.total_nok, "#8b5cf6"], ["Same usage on spot", sh.passive_spot.total_nok, "var(--secondary-text-color)"]];

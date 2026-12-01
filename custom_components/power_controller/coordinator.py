@@ -99,6 +99,8 @@ from .const import (
     CONF_WORKDAY_SENSOR,
     CONF_PRESENCE_ENTITY,
     CONF_STATUS_NAME,
+    CONF_CONTROL_HVAC_MODE,
+    CONF_CONTROL_FAN_MODE,
     CONF_ZONE_AREA_M2,
     CONF_ZONE_NAME,
     CONF_ZONE_ID,
@@ -155,6 +157,10 @@ from .grid_tariff import (
     version_valid_to,
 )
 from .price_engine import EnergyPriceEngine, PriceSeries72h, build_workday_mask, is_norwegian_workday
+from .climate_modes import (
+    DEFAULT_FAN_MODE, DEFAULT_HVAC_MODE, SHORTFALL_MINUTES, describe as describe_modes, deviations as mode_deviations,
+    normal_modes,
+)
 from .card_model import EV_CHECK_DELAY_S, ev_checks, next_action, plan_index, plan_window, ui_status, value_at
 from .energy_meter import ClosedHour, HourEnergyTracker, max_hour_kwh_for_fuse, rebuild_month
 from .price_lists import PRICE_LIST_FIELDS, PriceListSchedule
@@ -354,6 +360,10 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._temp_changed_at: datetime | None = None
         self._user_change_ts: datetime | None = None         # occupancy / bedroom / mode changed (2.14.5)             # eid -> "HH:MM error" of the last rejected setpoint
         self._ocpp_rejected: dict[str, datetime] = {}
+        # 2.18.0: heater mode / fan – too cold since, last nightly reset (date), last set-back (ts, text)
+        self._mode_short_since: dict[str, datetime] = {}
+        self._mode_reset_day: dict[str, str] = {}
+        self._mode_restored: dict[str, tuple[datetime, str]] = {}
         # EV start sequence (2.14.2): Charge Control on -> wait for the session -> then the current
         self._ev_start: dict[str, dict[str, Any]] = {}      # eid -> {"since", "last_try", "tries"}
         self._ev_start_failed: dict[str, datetime] = {}
@@ -1456,6 +1466,9 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             c["safe_mode"] = {"message": ("The grid power sensor has not updated. " if not self.safe_mode_sensor_ok else
                                           "The grid power sensor is back, but safe mode is held to the end of the hour. ")
                               + "Power Controller limits the house to the safe-mode budget. Check the meter/HAN reader."}
+        for eid, (ts, text) in list(self._mode_restored.items()):
+            if (now - ts).total_seconds() < 1800:
+                c[f"climate_restored:{eid}"] = {"message": text}
         for eid, ts in list(self._ocpp_rejected.items()):
             if (now - ts).total_seconds() < 1800:
                 c[f"ocpp_rejected:{eid}"] = {"message": f"{name(eid)}: the charger did not accept the charging current "
@@ -2431,8 +2444,8 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             zid = d.get(CONF_ZONE_ID) or "default_zone"
             if self._warmup_seen.get(zid) == hour.isoformat():
                 continue
-            if self.open_windows(self.zone_windows.get(zid)):
-                continue
+            if self.open_windows(self.zone_windows.get(zid)) or self.zone_modes_off_normal(zid):
+                continue                       # 2.18.0: also not while a heater is in another mode / fan
             comfort = self._read_float(d.get(CONF_COMFORT_TEMP_ENTITY))
             comfort = comfort + self.temp_offset.get(eid, 0.0) if comfort is not None else None
             room = self._read_float(d.get(CONF_ROOM_TEMP_SENSOR))
@@ -3227,6 +3240,115 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             await self._send_ev_limit(eid, d, int(d.get(CONF_NOMINAL_CURRENT_A) or 32), dt_util.now())
         self._last_ev_target_a.pop(eid, None)
 
+    # ------------------------------------------------------------------ heater mode / fan (2.18.0)
+    def climate_normal_modes(self, eid: str) -> tuple[str | None, str | None, Any]:
+        """(normal mode, normal fan, state) for a heating device – each None when not set, not
+        supported by the device, or the device is not a climate entity."""
+        d = self.device_cfg(eid)
+        target = d.get(CONF_TARGET_ENTITY) or ""
+        if d.get(CONF_DEVICE_TYPE) != DeviceType.CLIMATE_HEATING or not target.startswith("climate."):
+            return None, None, None
+        st = self.hass.states.get(target)
+        if st is None or st.state in ("unknown", "unavailable"):
+            return None, None, st
+        hvac = d[CONF_CONTROL_HVAC_MODE] if CONF_CONTROL_HVAC_MODE in d else DEFAULT_HVAC_MODE
+        fan = d[CONF_CONTROL_FAN_MODE] if CONF_CONTROL_FAN_MODE in d else DEFAULT_FAN_MODE
+        h, f = normal_modes(hvac, fan, st.attributes or {})
+        return h, f, st
+
+    def climate_mode_deviation(self, eid: str) -> list[str]:
+        h, f, st = self.climate_normal_modes(eid)
+        return mode_deviations(st.state, st.attributes or {}, h, f) if st is not None and (h or f) else []
+
+    def _mode_manual_text(self, eid: str) -> str | None:
+        """'fan Silent' while a committed heater is not in its normal mode / fan (for the card)."""
+        try:
+            h, f, st = self.climate_normal_modes(eid)
+            devs = mode_deviations(st.state, st.attributes or {}, h, f) if st is not None and (h or f) else []
+            return describe_modes(st.state, st.attributes or {}, devs) if devs else None
+        except Exception:  # noqa: BLE001
+            return None
+
+    def zone_modes_off_normal(self, zid: str) -> bool:
+        return any(self.committed.get(e, False) and self.climate_mode_deviation(e)
+                   for e in self.device_entries if self.device_cfg(e).get(CONF_ZONE_ID) == zid)
+
+    async def async_restore_climate_modes(self, eid: str, reason: str = "") -> list[str]:
+        """Set the heater's normal mode and fan (only what differs). Returns what was changed."""
+        h, f, st = self.climate_normal_modes(eid)
+        if st is None or not (h or f):
+            return []
+        devs = mode_deviations(st.state, st.attributes or {}, h, f)
+        entity = self.device_cfg(eid).get(CONF_TARGET_ENTITY)
+        changed = []
+        if "mode" in devs and await self._safe_call("climate", "set_hvac_mode", {"entity_id": entity, "hvac_mode": h}):
+            changed.append("mode")
+        if "fan" in devs and await self._safe_call("climate", "set_fan_mode", {"entity_id": entity, "fan_mode": f}):
+            changed.append("fan")
+        if changed:
+            _LOGGER.info("%s: %s set back to normal (%s)", self.device_entries[eid].title, ", ".join(changed), reason)
+        return changed
+
+    def _room_temp_now(self, eid: str) -> float | None:
+        d = self.device_cfg(eid)
+        t = self._read_float(d.get(CONF_ROOM_TEMP_SENSOR))
+        if t is None:
+            st = self.hass.states.get(d.get(CONF_TARGET_ENTITY) or "")
+            try:
+                t = float(st.attributes.get("current_temperature")) if st else None
+            except (TypeError, ValueError):
+                t = None
+        return t
+
+    async def _async_watch_climate_modes(self, now: datetime) -> None:
+        """Committed heaters: a manual mode / fan may stay while the room keeps its temperature.
+        Too cold for SHORTFALL_MINUTES -> set back + warning. Every night -> set back."""
+        reset_hour = int(self.control.climate_reset_hour)
+        today = now.date().isoformat()
+        for eid in list(self.device_entries):
+            if not self.committed.get(eid, False):
+                self._mode_short_since.pop(eid, None)
+                continue
+            h, f, st = self.climate_normal_modes(eid)
+            if st is None or not (h or f):
+                continue
+            devs = mode_deviations(st.state, st.attributes or {}, h, f)
+            # nightly: back to normal on every committed heater (once per night)
+            if now.hour == reset_hour and self._mode_reset_day.get(eid) != today:
+                self._mode_reset_day[eid] = today
+                if devs:
+                    await self.async_restore_climate_modes(eid, "nightly reset")
+                self._mode_short_since.pop(eid, None)
+                continue
+            if not devs:
+                self._mode_short_since.pop(eid, None)
+                continue
+            # can the room hold its temperature? (not when Power Controller itself holds the heat back)
+            target = value_at(self.plan_result.targets.get(eid), self.plan_idx(now))
+            room = self._room_temp_now(eid)
+            zid = self.device_cfg(eid).get(CONF_ZONE_ID)
+            alloc = self.allocations.get(eid)
+            limited = self.warning_active or self.safe_mode_active or (alloc is not None and alloc.allowed_kw <= 0.01)
+            too_cold = (target is not None and room is not None and not limited
+                        and not self.open_windows(self.zone_windows.get(zid))
+                        and room < float(target) - self.control.climate_shortfall_c)
+            if not too_cold:
+                self._mode_short_since.pop(eid, None)
+                continue
+            since = self._mode_short_since.setdefault(eid, now)
+            if (now - since).total_seconds() < SHORTFALL_MINUTES * 60:
+                continue
+            was = describe_modes(st.state, st.attributes or {}, devs)
+            changed = await self.async_restore_climate_modes(eid, "room too cold")
+            self._mode_short_since.pop(eid, None)
+            if changed:
+                normal = ", ".join(x for x in (f"mode {h}" if h and "mode" in changed else "",
+                                                f"fan {f}" if f and "fan" in changed else "") if x)
+                self._mode_restored[eid] = (now, (
+                    f"{self.device_entries[eid].title}: the room is {room:.1f} °C, target {float(target):.1f} °C, with "
+                    f"{was} for {SHORTFALL_MINUTES}+ minutes. Set back to {normal}. Change it again if you need it "
+                    f"quiet – it is set back every night at {reset_hour:02d}:00 anyway."))
+
     # ------------------------------------------------------------------
     # Loop 4: learning & legionella
     # ------------------------------------------------------------------
@@ -3235,6 +3357,10 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.hass.async_create_task(self._async_run_slow_loop(dt_util.now()))
 
     async def _async_run_slow_loop(self, now: datetime) -> None:
+        try:
+            await self._async_watch_climate_modes(now)
+        except Exception:  # noqa: BLE001 – never stop the learning loop
+            _LOGGER.exception("Heater mode / fan watch failed")
         t_out = self._read_float(self._hub_cfg().get(CONF_OUTDOOR_TEMP_SENSOR))
         t_out = 5.0 if t_out is None else t_out
         for zid, zone in self.zones.items():
@@ -3244,7 +3370,8 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if not temps:
                 continue
             t_curr = sum(temps) / len(temps)
-            window_open = bool(self.open_windows(self.zone_windows.get(zid)))
+            # 2.18.0: a heater in another mode / fan delivers other heat than the model assumes -> no learning
+            window_open = bool(self.open_windows(self.zone_windows.get(zid))) or self.zone_modes_off_normal(zid)
             prev = self._last_zone_sample.get(zid)
             if prev is None or window_open:
                 if window_open:
@@ -3456,6 +3583,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                                        self.plan_slots.setpoints.get(eid) if self.plans_15m.get(eid) else setpoints,
                                        self.plan_start, now, 1.0 / max(1, self.plan_spp) if self.plans_15m.get(eid) else 1.0),
             "has_power_sensor": bool(d.get(CONF_POWER_SENSOR)),
+            "mode_manual": self._mode_manual_text(eid) if committed else None,
             "power_source": self.device_power(eid)[1],
             "plan_start": self.plan_start.isoformat() if self.plan_start else None,
             "plan_15m_24h": (self.plans_15m.get(eid) or [])[self.slot_idx(now) - self.slot_idx(now) % self.plan_spp:][:24 * self.plan_spp],
@@ -3498,6 +3626,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             ("House", [("select", "mode"), ("select", "occupancy_select"), ("select", "priority_profile"),
                        ("datetime", "arrival_time"), ("datetime", "departure_time"),
                        ("number", "baseload_24h"), ("number", "baseload_daytime")]),
+            ("Heater mode & fan", [("number", "climate_shortfall"), ("number", "climate_reset_hour")]),
             ("Limits & command patience", [("number", "internal_limit"), ("number", "cmd_interval"), ("number", "regulated_interval"),
                                            ("number", "ev_min_step"), ("number", "setpoint_min_step"),
                                            ("number", "ev_delay_penalty")]),
@@ -3589,6 +3718,10 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if self.shadow.enabled and self.shadow.month:
             shadow = self.shadow.month_summary(pe)
             shadow["rolling_12_months"] = self.shadow.rolling_12m(pe)
+        elif self.shadow.enabled:
+            # on, but no finished hour booked yet (just enabled, reset or restarted by an update)
+            shadow = {"waiting": True, "shadow_model": self.shadow.shadow_model,
+                      "rolling_12_months": self.shadow.rolling_12m(pe) if self.shadow.history else None}
 
         cfg = self._hub_cfg()
         from .const import (
@@ -3701,7 +3834,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "month_cost_nok": round(pe.monthly_cost_nok + pe.supplier_fee_month_nok(), 2),
                 "supplier_fee_nok": pe.supplier_fee_month_nok(),
                 "month_energy_kwh": round(pe.monthly_energy_kwh, 2),
-                "shadow_benefit_nok": shadow["benefit_nok"] if shadow else None,
+                "shadow_benefit_nok": shadow.get("benefit_nok") if shadow else None,
                 "warning": self.warning_active,
                 "safe_mode": self.safe_mode_active,
                 "safe_mode_sensor_ok": self.safe_mode_sensor_ok,
