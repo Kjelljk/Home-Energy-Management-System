@@ -37,8 +37,12 @@ records **plan vs. actual** and runs the **Norgespris vs. spot** shadow evaluati
 ![Price module](docs/img/price.svg)
 
 - **Price model:** Norgespris (fixed price up to the monthly volume, spot above it), spot with
-  electricity support (strømstøtte) or plain spot. Missing spot hours are forecast from the same
-  weekday last week, scaled to today's level. Norgespris and strømstøtte values (price, threshold,
+  electricity support (strømstøtte) or plain spot. Spot hours Nord Pool has not published yet are
+  **forecast locally** (2.19.0): the usual daily shape of recent workdays / days off, a level that starts
+  at the latest known prices and drifts towards the last two weeks' level, and – once two weeks of
+  outdoor temperatures are stored – the effect of a colder or milder day. An optional forecast sensor
+  can supply hours directly. The Price page shows which hours are forecast and the average error of
+  past forecasts. Norgespris and strømstøtte values (price, threshold,
   share, monthly volumes) and the **supplier's mark-up per kWh and fixed monthly fee** are **lists with
   a valid-from date** on Settings → Prices, like the grid tariff – enter next year's values
   in advance and they take over on their date. The mark-up is added to every hour in all price models,
@@ -52,6 +56,10 @@ records **plan vs. actual** and runs the **Norgespris vs. spot** shadow evaluati
   step you get a notification (and a banner on the panel) to **accept** it for the rest of the month
   or **keep** the current step, e.g. after a measurement error. Until then the house stays inside
   the step in use.
+- **Is a higher step worth it? (2.19.0)** Once a day (from 14:00) the plan is also made with the next
+  capacity step. If the energy saving for the rest of the month is larger than the step's extra monthly
+  charge, you get a notification with an **Accept** button; Settings → Prices → Grid prices shows the
+  comparison (also EV kWh and room comfort with each step) and a *Check now* button.
 - **Norgespris remaining:** used/remaining volume this month and the projected date it runs out.
 - **Shadow evaluation:** prices the same consumption on spot, and what an optimiser planning for
   spot would have paid – so you can see whether Norgespris is actually cheaper for you. The capacity

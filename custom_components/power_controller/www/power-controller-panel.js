@@ -13,7 +13,7 @@
  * Data: websocket "power_controller/overview" every 10 s; recorder history/statistics every 60 s.
  * Styling: Home Assistant theme variables only. No external dependencies.
  */
-const PCP_VERSION = "2.18.0";
+const PCP_VERSION = "2.19.0";
 const PCP_IMG = "/power_controller_frontend/img";
 const PCP_COLORS = ["#f97316", "#8b5cf6", "#06b6d4", "#22c55e", "#ec4899", "#eab308", "#3b82f6", "#14b8a6", "#ef4444", "#a855f7"];
 const PCP_STATUS = {
@@ -481,6 +481,7 @@ class PowerControllerPanel extends HTMLElement {
           <div class="setg tzg" id="eplb"></div></div>
           <div class="psec"><div class="hd" style="margin:0 0 10px"><div><h2>Grid prices</h2><div class="hint">Price lists from your grid operator, each valid from a date: the price for other hours, the energy fee, the capacity steps and the periods (hours, days and months) with their own price. Enter next year's list in advance – it takes over on its date. Saving recalculates the plan at once.</div></div><span id="tfsel"></span></div>
           <div class="setg mb" id="tarset"></div>
+          <div class="card mb" id="stepadv"></div>
           <div class="setg tzg" id="tfe"></div></div>
           <div class="psec"><div class="hd" style="margin:0 0 10px"><div><h2>Supplier mark-up</h2><div class="hint">Your electricity supplier's agreement: the mark-up per kWh (påslag), added to every hour on top of
             Norgespris, spot or spot with strømstøtte and the grid cost, and the fixed fee per month (fastbeløp), counted in the month's cost. Each agreement valid from a date; prices excl. VAT.</div></div></div>
@@ -941,8 +942,13 @@ class PowerControllerPanel extends HTMLElement {
       lines: [{ name: "spot", color: "var(--primary-text-color)", values: times.map((_, t) => spot(t)), dash: "4 3", width: 1.3 }] });
     this._geo.pr = { ...g, html: (t) => `<b>${pDay(times[t])} ${pHH(times[t])}${q ? "–" + pHH(new Date(times[t].getTime() + 900e3)) : ""}</b><div class="r"><span>All-in</span><b class="num">${pF(tot(t))}</b></div>
       <div class="r"><span>Energy</span><span class="num">${pF(energy[t])}</span></div><div class="r"><span>Grid (${pE((d.plan.grid_period_72h || [])[hr(t)] || "")})</span><span class="num">${pF(grid[t])}</span></div>
-      <div class="r"><span>Spot incl. VAT</span><span class="num">${pF(spot(t))}</span></div>` };
-    r.getElementById("prres").textContent = q ? "15-minute prices (Nord Pool quarters)" : "hourly prices";
+      <div class="r"><span>Spot incl. VAT${(d.plan.spot_forecast_72h || [])[hr(t)] ? " · forecast" : ""}</span><span class="num">${pF(spot(t))}</span></div>` };
+    // 2.19.0: which hours are forecast, and how good the forecast has been
+    const fc = d.plan.spot_forecast_72h || [], fi = fc.findIndex((x) => x);
+    const acc = d.plan.forecast_accuracy || {};
+    const fcTxt = fi >= 0 ? ` · forecast from ${pDay(new Date(new Date(d.plan.start).getTime() + fi * 3600e3))} ${pHH(new Date(new Date(d.plan.start).getTime() + fi * 3600e3))}` : "";
+    const accTxt = acc.days ? ` (average error ${pF(acc.mae_nok * (1 + ((d.price_lists || {}).vat_percent ?? 25) / 100) * 100, 1)} øre/kWh incl. VAT, last ${acc.days} days)` : (fi >= 0 ? " (accuracy shown after the first forecast day has passed)" : "");
+    r.getElementById("prres").textContent = (q ? "15-minute prices (Nord Pool quarters)" : "hourly prices") + fcTxt + accTxt;
     r.getElementById("lg-pr").innerHTML = `<span class="lg static"><span class="sw" style="background:#64748b"></span>Energy</span><span class="lg static"><span class="sw" style="background:#a8a29e"></span>Grid + fees</span><span class="lg static"><span class="sw ln" style="border-color:var(--primary-text-color)"></span>Spot (shadow)</span>`;
     // Norgespris volume
     r.getElementById("npm").textContent = np.active ? "price model: Norgespris" : "not active (price model is not Norgespris)";
@@ -1024,6 +1030,8 @@ class PowerControllerPanel extends HTMLElement {
     const active = this.shadowRoot.activeElement;
     const typing = active && ["INPUT", "SELECT"].includes(active.tagName);
     if (!(typing && box.contains(active))) this._renderSettingFields(d, box);
+    const sa = this.shadowRoot.getElementById("stepadv");
+    if (sa) this._renderStepAdvice(d, sa);
     const pb = this.shadowRoot.getElementById("prset");
     if (pb && !(typing && pb.contains(active))) this._renderSettingFields(d, pb, "price");
     const tb = this.shadowRoot.getElementById("tarset");
@@ -1161,6 +1169,51 @@ class PowerControllerPanel extends HTMLElement {
       const d_ = q('[data-new="date"]').value, n = q('[data-new="name"]').value.trim();
       if (!d_) { q('[data-msg="new"]').textContent = "Choose a date"; return; }
       act({ action: "add", valid_from: d_, ...(n ? { name: n } : {}) }, q('[data-msg="new"]'), `${kind === "supplier" ? "Agreement" : "Price list"} created`);
+    });
+  }
+
+  // 2.19.0: is the next capacity step worth it?
+  _renderStepAdvice(d, box) {
+    const a = d.step_advice;
+    const sig = JSON.stringify(a);
+    if (sig === this._saSig) return;
+    this._saSig = sig;
+    const V = {
+      worth_it: ["Worth it", "warn", "The saving for the rest of the month is larger than the step's extra cost."],
+      comfort: ["Better comfort, costs more", "info", "It does not pay, but with the higher step the EV and/or rooms get what they need."],
+      not_worth: ["Not worth it", "ok", "The step in use is the cheapest choice."],
+      not_limiting: ["Not holding anything back", "ok", "The plans are the same with both steps – the step in use is enough."],
+      no_next_step: ["Highest step", "mut", "There is no higher step in the grid tariff."],
+      pending: ["Approval needed", "warn", "The month's peaks already point to a higher step – see the banner to accept or keep."],
+    };
+    const [label, cls, why] = a ? (V[a.verdict] || [a.verdict, "mut", ""]) : ["Not checked yet", "mut", "Checked once a day from 14:00, when tomorrow's prices are known."];
+    const n = (x, dec = 0) => (x === undefined || x === null ? "–" : pF(x, dec));
+    const rows = a && a.next_kw ? `<div class="kv">
+        <span>Step in use → next</span><b>${n(a.current_kw)} kW → ${n(a.next_kw)} kW</b>
+        ${a.extra_cost_nok !== undefined ? `<span>Extra capacity charge this month</span><b>${n(a.extra_cost_nok)} NOK</b>
+        <span>Saving with the next step</span><b>${n(a.saving_avg_day_nok)} NOK/day (average of ${a.days_averaged} day${a.days_averaged === 1 ? "" : "s"})</b>
+        <span>Saving rest of month (${n(a.days_left, 1)} days)</span><b>${n(a.saving_rest_of_month_nok)} NOK</b>
+        <span>EV missing (now → next step)</span><b>${n(a.ev_missing_kwh?.[0], 1)} → ${n(a.ev_missing_kwh?.[1], 1)} kWh</b>
+        <span>Rooms too cold (now → next step)</span><b>${n(a.room_too_cold_ch?.[0], 1)} → ${n(a.room_too_cold_ch?.[1], 1)} °C·h</b>` : ""}</div>` : "";
+    const canAccept = a && ["worth_it", "comfort"].includes(a.verdict) && !a.accepted_kw;
+    box.innerHTML = `<div class="hd"><div><h2>Is a higher step worth it?</h2><div class="hint">Once a day the plan is also made with the next capacity step. The capacity charge is for the whole month,
+        so a higher step costs the full difference; the saving only counts for the days left. Energy an EV would miss is valued at the average price.</div></div>
+        <span class="chip c-${cls}">${pE(label)}</span></div>
+      <div class="hint" style="margin:4px 0">${pE(why)}${a?.ts ? ` Checked ${pDay(new Date(a.ts))} ${pHH(new Date(a.ts))}.` : ""}${a?.accepted_kw ? ` <b>${pF(a.accepted_kw, 0)} kW accepted for this month.</b>` : ""}</div>
+      ${rows}
+      <div class="tzb"><button type="button" class="btn" id="sachk">Check now</button>
+        ${canAccept ? `<button type="button" class="btn pri" id="saacc">Accept ${pF(a.next_kw, 0)} kW for this month</button>` : ""}<span class="hint" role="status" id="samsg"></span></div>`;
+    const ws = async (payload, busy, done) => {
+      box.querySelector("#samsg").textContent = busy;
+      try {
+        const res = await this._hass.callWS({ type: "power_controller/step_advice", ...payload });
+        this._data.step_advice = res; this._saSig = null; this._renderStepAdvice(this._data, box); this._say(done);
+      } catch (err) { box.querySelector("#samsg").textContent = `Not done: ${err?.message || err}`; }
+    };
+    box.querySelector("#sachk").addEventListener("click", () => ws({ action: "check" }, "Planning with the next step…", "Step advice updated"));
+    box.querySelector("#saacc")?.addEventListener("click", (e) => {
+      if (e.currentTarget.dataset.sure !== "1") { e.currentTarget.dataset.sure = "1"; e.currentTarget.textContent = `Accept ${pF(a.next_kw, 0)} kW – sure?`; return; }
+      ws({ action: "accept", step_kw: a.next_kw }, "Accepting…", "Higher step accepted for this month. Replanning.");
     });
   }
 

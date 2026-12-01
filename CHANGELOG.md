@@ -1,5 +1,35 @@
 # Changelog
 
+## 2.19.0
+
+Better planning – the owner's items #21 and #22.
+
+### Is a higher capacity step worth it? (#21)
+- Once a day from 14:00 (when tomorrow's prices are known) the planner also plans the next 72 hours
+  with the **next capacity step** and compares: the energy cost of the controlled devices (energy an EV
+  would miss is valued at the average price, so "charging less" is not a saving), EV kWh missing and
+  room degree-hours too cold with each step.
+- The saving per day is averaged over the last 7 checks and multiplied by the days left in the month.
+  The extra cost is the full difference in the monthly capacity charge (it is charged for the whole
+  month however late it is accepted).
+- **Worth it** → a notification *A higher capacity step would pay off* with an **Accept** button
+  (once a day). The step is accepted for the rest of the month only.
+- Settings → Prices → Grid prices: a card with the verdict (worth it / better comfort but costs more /
+  not worth it / not holding anything back / highest step), the numbers, **Check now** and **Accept**.
+
+### Better spot price forecast (#22)
+- The hours Nord Pool has not published are forecast by a local model (no outside service):
+  the **shape** of recent days of the same kind (workday vs. weekend / public holiday), a **level** that
+  starts at the latest known 24 hours and drifts towards the last two weeks' level, the usual
+  difference between workdays and days off, and – after two weeks of stored outdoor temperatures – the
+  effect of a **colder or milder** day ahead (from the weather forecast).
+- **Accuracy is tracked:** each forecast day is compared with Nord Pool's prices when they arrive. The
+  Price page shows which hours are forecast and the average error of the last 14 days.
+- Optional **Spot price forecast sensor** (Configure → Sensors and general settings): hours it provides
+  are used as they are (a list of hourly prices in the attribute `forecast`, `prices` or `data`;
+  NOK/kWh, øre/kWh or NOK/MWh excl. VAT).
+- 35 days of spot prices and daily outdoor means are kept (was 15 days of prices).
+
 ## 2.18.0
 
 ### Heater mode and fan while controlled

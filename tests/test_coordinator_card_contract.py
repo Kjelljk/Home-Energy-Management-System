@@ -1482,3 +1482,35 @@ def test_v2180_heater_mode_fan_watch(coordinator):
     assert c.climate_mode_deviation("HP") == []
     asyncio.run(c.async_restore_climate_modes("HP", "committed"))
     assert not calls
+
+
+def test_v2190_step_advice_runs_and_can_be_accepted(coordinator):
+    import asyncio
+    c = coordinator
+
+    async def _exec(fn, *a):
+        return fn(*a)
+    c.hass.async_add_executor_job = _exec
+
+    async def _changed(**_k):
+        return None
+    c.async_settings_changed = _changed
+    c.schedule_save = lambda: None
+    c.price_engine.set_selected_tariff_kw(5.0)
+    specs = [c._device_spec(e, {}) for e in c.device_entries]
+    now = NOW.replace(hour=14, minute=0)
+    prices = [1.0] * 72
+    asyncio.run(c._async_step_advice(now, [0.0] * 72, specs, prices, dict(c.plans_72h)))
+    adv = c.step_advice
+    assert adv["verdict"] in ("worth_it", "comfort", "not_worth", "not_limiting") and adv["next_kw"] > 5
+    assert c._step_advice_day == now.date().isoformat()
+    assert c.overview_payload()["step_advice"]["next_kw"] == adv["next_kw"]
+    adv["verdict"] = "worth_it"
+    adv.setdefault("saving_rest_of_month_nok", 300.0); adv.setdefault("saving_avg_day_nok", 20.0)
+    adv.setdefault("extra_cost_nok", 200.0)
+    assert any(k.startswith("step_advice:") for k in c._notification_conditions(now))
+    asyncio.run(c.async_step_advice_action("accept", adv["next_kw"]))
+    assert c.price_engine.active_tariff_kw == adv["next_kw"] and c.step_advice["accepted_kw"] == adv["next_kw"]
+    assert not any(k.startswith("step_advice:") for k in c._notification_conditions(now))
+    rt = c._collect_store_data()["runtime"]
+    assert rt["step_advice"]["accepted_kw"] == adv["next_kw"]

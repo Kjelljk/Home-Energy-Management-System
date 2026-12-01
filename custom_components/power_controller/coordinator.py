@@ -99,6 +99,7 @@ from .const import (
     CONF_WORKDAY_SENSOR,
     CONF_PRESENCE_ENTITY,
     CONF_STATUS_NAME,
+    CONF_SPOT_FORECAST_ENTITY,
     CONF_CONTROL_HVAC_MODE,
     CONF_CONTROL_FAN_MODE,
     CONF_ZONE_AREA_M2,
@@ -163,9 +164,11 @@ from .climate_modes import (
 )
 from .card_model import EV_CHECK_DELAY_S, ev_checks, next_action, plan_index, plan_window, ui_status, value_at
 from .energy_meter import ClosedHour, HourEnergyTracker, max_hour_kwh_for_fuse, rebuild_month
+from .spot_forecast import external_prices
+from .step_advice import evaluate as evaluate_step, plan_cost
 from .price_lists import PRICE_LIST_FIELDS, PriceListSchedule
 from .presence import PRESENCE_SELECTORS, PresenceSettings
-from .notifier import ACTION_ACCEPT_STEP, ACTION_IGNORE, ACTION_PRIORITY_NOW, NotifySettings, Notifier, parse_hhmm
+from .notifier import ACTION_ACCEPT_ADVICE, ACTION_ACCEPT_STEP, ACTION_IGNORE, ACTION_PRIORITY_NOW, NotifySettings, Notifier, parse_hhmm
 from .occupancy import (
     OCC_SELECT_OPTIONS,
     ROOM_AWAKE,
@@ -201,6 +204,7 @@ from .thermodynamics import ThermalZoneModel, seed_thermal_parameters
 _LOGGER = logging.getLogger(__name__)
 
 # price-engine attributes persisted as user settings (edited through number/select entities)
+STEP_ADVICE_HOUR = 14      # 2.19.0: the step advice is checked once a day from this hour (prices are known)
 PRICE_SETTINGS = (
     "norgespris_nok", "norgespris_volume_kwh", "support_threshold_nok", "support_rate",
     "support_volume_kwh", "supplier_markup_nok", "vat_percent",
@@ -362,6 +366,13 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._ocpp_rejected: dict[str, datetime] = {}
         # 2.18.0: heater mode / fan – too cold since, last nightly reset (date), last set-back (ts, text)
         self._mode_short_since: dict[str, datetime] = {}
+        self._outdoor_day: tuple[Any, float, int] = (None, 0.0, 0)
+        # 2.19.0: is the next capacity step worth it? (checked once a day from 14:00)
+        self.advice_planner = EnergyPlanner()
+        self.step_advice: dict[str, Any] | None = None
+        self._step_advice_history: list[float] = []
+        self._step_advice_day: str = ""
+        self._step_advice_force = False   # 2.19.0: running daily outdoor mean
         self._mode_reset_day: dict[str, str] = {}
         self._mode_restored: dict[str, tuple[datetime, str]] = {}
         # EV start sequence (2.14.2): Charge Control on -> wait for the session -> then the current
@@ -386,6 +397,9 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # 2.14.0: only a step the user accepted is restored (older versions raised it by themselves)
             self.price_engine.approved_tariff_kw = float(saved.get("approved_tariff_kw", 0.0))
         self.price_engine.spot_history = dict(saved.get("spot_history", {}))
+        self.price_engine.spot_forecasts = dict(saved.get("spot_forecasts", {}))
+        self.price_engine.forecast_errors = dict(saved.get("forecast_errors", {}))
+        self.price_engine.outdoor_history = dict(saved.get("outdoor_history", {}))
         self.shadow = ShadowEvaluator.from_dict(saved.get("shadow"))
         self.plan_history = list(saved.get("plan_history", []))[-168:]
         for aid, adata in saved.get("appliance_models", {}).items():
@@ -748,6 +762,10 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         sel = STATE_HOME if sel == "home_office" else sel          # 2.15.0: no live home-office state
         self.occupancy_selected = sel if sel in OCC_SELECT_OPTIONS else None
         self.ev_tx_cache.update({k: int(v) for k, v in rt.get("ev_tx_cache", {}).items() if str(v).isdigit() and int(v) > 0})
+        adv = rt.get("step_advice")
+        self.step_advice = dict(adv) if isinstance(adv, dict) else None
+        self._step_advice_history = [float(x) for x in rt.get("step_advice_history", [])][-7:]
+        self._step_advice_day = str((self.step_advice or {}).get("ts", ""))[:10]
         self.warmup_margin.update({k: int(v) for k, v in rt.get("warmup_margin", {}).items() if str(v).isdigit()})
         for k, v in rt.get("temp_offset", {}).items():
             try:
@@ -768,6 +786,9 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         d["active_tariff_kw"] = pe.active_tariff_kw
         d["approved_tariff_kw"] = pe.approved_tariff_kw
         d["spot_history"] = pe.spot_history
+        d["spot_forecasts"] = pe.spot_forecasts
+        d["forecast_errors"] = pe.forecast_errors
+        d["outdoor_history"] = pe.outdoor_history
         d["thermal_zones"] = {zid: z.to_dict() for zid, z in self.zones.items()}
         d["hotwater_models"] = {tid: m.to_dict() for tid, m in self.tanks.items()}
         d["appliance_models"] = {aid: m.to_dict() for aid, m in self.appliances.items()}
@@ -802,6 +823,8 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "occupancy_selected": self.occupancy_selected,
             "room_state": dict(self.room_state),
             "ev_tx_cache": dict(self.ev_tx_cache),
+            "step_advice": self.step_advice,
+            "step_advice_history": list(self._step_advice_history),
             "warmup_margin": dict(self.warmup_margin),
             "temp_offset": dict(self.temp_offset),
             "ev_deadline_enabled": dict(self.ev_deadline_enabled),
@@ -1372,6 +1395,18 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def _handle_month_reconcile(self, _now: datetime) -> None:
         self.hass.async_create_task(self.async_rebuild_month_from_statistics())
 
+    def _record_outdoor_hour(self, hour_ts: datetime) -> None:
+        """Daily mean outdoor temperature for the spot forecast's temperature effect (2.19.0)."""
+        t = self._read_float(self._hub_cfg().get(CONF_OUTDOOR_TEMP_SENSOR))
+        if t is None:
+            return
+        day = hour_ts.date()
+        if self._outdoor_day[0] != day:
+            self._outdoor_day = (day, 0.0, 0)
+        _, total, n = self._outdoor_day
+        self._outdoor_day = (day, total + t, n + 1)
+        self.price_engine.record_outdoor_mean(day, (total + t) / (n + 1))
+
     def _hour_price(self, ts: datetime, month_kwh_before: float) -> float:
         """All-in price incl. VAT for a past or current hour (spot from the stored history)."""
         pe = self.price_engine
@@ -1466,6 +1501,14 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             c["safe_mode"] = {"message": ("The grid power sensor has not updated. " if not self.safe_mode_sensor_ok else
                                           "The grid power sensor is back, but safe mode is held to the end of the hour. ")
                               + "Power Controller limits the house to the safe-mode budget. Check the meter/HAN reader."}
+        adv = self.step_advice or {}
+        if adv.get("verdict") == "worth_it" and not adv.get("accepted_kw") and adv.get("ts", "")[:10] == now.date().isoformat():
+            kw = adv["next_kw"]
+            c[f"step_advice:{now:%Y-%m}"] = {
+                "message": (f"With the {kw:g} kW step the plan would save about {adv['saving_rest_of_month_nok']:.0f} NOK "
+                            f"for the rest of the month ({adv['saving_avg_day_nok']:.0f} NOK/day), while the step costs "
+                            f"{adv['extra_cost_nok']:.0f} NOK more this month. Accept it for this month, or ignore."),
+                "actions": [{"action": f"{ACTION_ACCEPT_ADVICE}|{kw:g}", "title": f"Accept {kw:g} kW"}]}
         for eid, (ts, text) in list(self._mode_restored.items()):
             if (now - ts).total_seconds() < 1800:
                 c[f"climate_restored:{eid}"] = {"message": text}
@@ -1579,6 +1622,8 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if kind == ACTION_IGNORE and arg:
             self.notifier.snooze_today(arg, now)
             self.schedule_save()
+        elif kind == ACTION_ACCEPT_ADVICE and arg:
+            self.hass.async_create_task(self.async_step_advice_action("accept", float(arg)))
         elif kind == ACTION_ACCEPT_STEP:
             self.hass.async_create_task(self.async_capacity_step("accept"))
         elif kind == ACTION_PRIORITY_NOW and arg in self.device_entries:
@@ -1663,6 +1708,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         new hour, with the energy of the ended hour – before anything is reset)."""
         self.warning_active = False
         prev_hour = closed.hour_start
+        self._record_outdoor_hour(prev_hour)
         price_prev = self._hour_price(prev_hour, self.price_engine.monthly_energy_kwh)
         if prev_hour.month != now.month:
             self.price_engine.reset_monthly_counters()
@@ -1757,6 +1803,14 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self.baseload_72h[t] + (self.total_plan_72h[t] if t < len(self.total_plan_72h) else 0.0)
             for t in range(PLANNING_HORIZON_HOURS)
         ]
+        # 2.19.0: inputs for the spot forecast (outdoor forecast, optional external forecast entity)
+        try:
+            self.price_engine.outdoor_forecast_72h = await self._async_outdoor_forecast(now)
+        except Exception:  # noqa: BLE001
+            self.price_engine.outdoor_forecast_72h = None
+        fc_ent = self._hub_cfg().get(CONF_SPOT_FORECAST_ENTITY)
+        fc_st = self.hass.states.get(fc_ent) if fc_ent else None
+        self.price_engine.external_forecast = external_prices(dict(fc_st.attributes)) if fc_st else {}
         self.price_series = self.price_engine.build_72h_price_series(
             start_time=now,
             spot_prices_72h=known,
@@ -1823,7 +1877,66 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         ]
         _LOGGER.debug("Plan solved by %s in %.0f ms", self.plan_result.solver, self.plan_result.solve_ms)
         await self._async_run_shadow_planner(now, outdoor, specs)
+        if self._step_advice_force or (now.hour >= STEP_ADVICE_HOUR and self._step_advice_day != now.date().isoformat()):
+            try:
+                await self._async_step_advice(now, outdoor, specs, prices, result_plans)
+            except Exception:  # noqa: BLE001 – advice must never disturb the real plan
+                _LOGGER.exception("Step advice failed")
+            self._step_advice_force = False
         self.async_set_updated_data(self._build_state_snapshot())
+
+    async def _async_step_advice(self, now: datetime, outdoor: list[float], specs: list[dict],
+                                 prices: list[float], plans_now: dict[str, list]) -> None:
+        """Plan again with the next capacity step and compare (step_advice.py)."""
+        import calendar
+        pe = self.price_engine
+        self._step_advice_day = now.date().isoformat()
+        if pe.pending_tariff_kw > 0:            # the month's peaks already point higher: approval flow
+            self.step_advice = {"verdict": "pending", "current_kw": pe.active_tariff_kw,
+                                "next_kw": pe.pending_tariff_kw, "ts": now.isoformat()}
+            return
+        nxt = pe.next_step_kw(now.date())
+        spp = self.planner.last_result.slots_per_hour or 1
+        dt = 1.0 / spp
+        days_left = calendar.monthrange(now.year, now.month)[1] - (now.day - 1) - now.hour / 24.0
+        if nxt is None:
+            self.step_advice = {"verdict": "no_next_step", "current_kw": pe.active_tariff_kw, "ts": now.isoformat()}
+            return
+        caps_hi = pe.hourly_cap_series_72h(now, step_kw=nxt)
+        plans_hi = await self.hass.async_add_executor_job(
+            lambda: self.advice_planner.optimize_72h(
+                now, self.mode, prices, outdoor, self.baseload_72h, nxt,
+                min(self.limiters.effective_phase_limits_a().values()),
+                specs, self.arrival_time, self.departure_time, caps_hi, self.priority_profile,
+                ev_delay_penalty=self.control.ev_delay_penalty_nok,
+            )
+        )
+        known = [p for p in prices if p is not None]
+        self.step_advice = {**evaluate_step(
+            pe.active_tariff_kw, nxt, pe.step_fee_nok(pe.active_tariff_kw, now.date()), pe.step_fee_nok(nxt, now.date()),
+            plan_cost(plans_now, prices, dt), plan_cost(plans_hi, prices, dt),
+            dict(self.plan_slots.unmet), dict(self.advice_planner.last_result.unmet),
+            sum(known) / len(known) if known else 1.0, len(prices) * dt, days_left, self._step_advice_history,
+        ), "ts": now.isoformat()}
+        _LOGGER.info("Step advice: %s", self.step_advice)
+        self.schedule_save()
+
+    async def async_step_advice_action(self, action: str, step_kw: float | None = None) -> dict[str, Any] | None:
+        """From the panel / notification: ``check`` now, or ``accept`` the advised step."""
+        if action == "check":
+            self._step_advice_force = True
+            await self.async_run_planner()
+        elif action == "accept":
+            kw = float(step_kw or (self.step_advice or {}).get("next_kw") or 0)
+            if not self.price_engine.accept_step(kw):
+                raise ValueError("That step is not higher than the one in use")
+            _LOGGER.info("Capacity step %.0f kW accepted from the step advice", kw)
+            if self.step_advice:
+                self.step_advice["accepted_kw"] = kw
+            await self.async_settings_changed()
+        else:
+            raise ValueError(f"Unknown action {action!r}")
+        return self.step_advice
 
     def _apply_plan_result(self, raw: PlanResult, plans: dict[str, list[float | None]]) -> None:
         """Keep the 15-minute plan for real-time control and an hourly view for the UI/history."""
@@ -3663,6 +3776,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         price_now: dict[str, Any] = {}
         prices_72h: list[float | None] = []
         spot_72h: list[float | None] = []
+        spot_fc_72h: list[bool | None] = []
         energy_72h: list[float | None] = []
         periods_72h: list[str | None] = []
         if ps is not None and ps.timestamps:
@@ -3674,6 +3788,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             prices_72h = aligned(ps.total_price_72h)
             vat = 1 + pe.vat_percent / 100.0
             spot_72h = [None if v is None else round(v * vat, 4) for v in aligned(ps.raw_spot_72h)]
+            spot_fc_72h = aligned(ps.spot_is_forecast_72h)
             energy_72h = [None if v is None else round((v + pe.supplier_markup_nok) * vat, 4) for v in aligned(ps.spot_after_support_72h)]
             periods_72h = aligned(ps.grid_period_72h) if ps.grid_period_72h else []
             i = plan_index(ps.timestamps[0], now)
@@ -3802,6 +3917,8 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "baseload_72h": self.baseload_72h,
                 "price_72h": prices_72h,
                 "spot_72h": spot_72h,
+                "spot_forecast_72h": spot_fc_72h,
+                "forecast_accuracy": pe.forecast_accuracy(),
                 "energy_72h": energy_72h,
                 "grid_period_72h": periods_72h,
                 "hour_cap_72h": pe.hourly_cap_series_72h(start),
@@ -3849,6 +3966,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             },
             "notifications": self.notifications_payload(),
             "presence": self.presence_payload(),
+            "step_advice": self.step_advice,
             "price_lists": self.price_lists_payload(),
             "supplier_lists": self.price_lists_payload("supplier"),
             "phases": {

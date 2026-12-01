@@ -114,16 +114,24 @@ def test_spot_with_stromstotte_and_plain_spot():
     assert r3.spot_after_support_72h[0] == pytest.approx(1.77)
 
 
-def test_spot_forecast_uses_same_weekday_last_week_scaled():
+def test_spot_forecast_keeps_the_daily_shape_and_reverts_the_level():
+    """2.19.0: shape from recent days, level from the latest known day reverting to the 2-week level."""
     engine = EnergyPriceEngine(price_model=PriceModel.SPOT)
-    start = datetime(2026, 11, 25, 0, 0, tzinfo=timezone.utc)
-    profile = [0.5 + 0.02 * h for h in range(24)]
-    for back in range(1, 8):
+    start = datetime(2026, 11, 25, 0, 0, tzinfo=timezone.utc)     # Wednesday
+    profile = [0.5 + 0.02 * h for h in range(24)]                  # mean 0.73
+    for back in range(1, 15):
         engine.update_spot_history((start - timedelta(days=back)).date(), profile)
-    known = [2 * x for x in profile] * 2  # today + tomorrow are twice as expensive
+    known = [2 * x for x in profile] * 2                           # today + tomorrow twice as expensive
     prices, flags = engine.forecast_missing_spot_prices(start, known, 72)
     assert flags[:48] == [False] * 48 and all(flags[48:])
-    assert prices[48 + 10] == pytest.approx(profile[10] * 2.0, rel=1e-3)
+    day3 = prices[48:72]
+    ratio = day3[10] / profile[10]
+    assert 1.0 < ratio < 2.0                                       # between the old level and today's
+    assert day3[10] / day3[2] == pytest.approx(profile[10] / profile[2], rel=1e-3)   # same shape
+    assert "2026-11-27" in engine.spot_forecasts                   # remembered for the accuracy check
+    engine.update_spot_history(date(2026, 11, 27), [2 * x for x in profile])
+    acc = engine.forecast_accuracy()
+    assert acc["days"] == 1 and acc["mae_nok"] > 0
 
 
 def test_cost_neutral_hourly_allowance():

@@ -22,6 +22,7 @@ from datetime import date, datetime, timedelta
 from functools import lru_cache
 import statistics
 
+from . import spot_forecast
 from .price_lists import PriceList, PriceListSchedule
 from .const import PLANNING_HORIZON_HOURS, TARIFF_BUFFER_KWH, PriceModel
 from .grid_tariff import GridTariffSchedule, TariffVersion
@@ -172,6 +173,12 @@ class EnergyPriceEngine:
         self.monthly_cost_nok: float = 0.0
         # Hourly spot history keyed by ISO date -> 24 hourly prices (NOK/kWh ex. VAT)
         self.spot_history: dict[str, list[float]] = {}
+        # 2.19.0 forecast inputs and accuracy (see spot_forecast.py)
+        self.outdoor_history: dict[str, float] = {}           # ISO date -> daily mean outdoor °C
+        self.outdoor_forecast_72h: list[float] | None = None  # set by the coordinator
+        self.external_forecast: dict[int, float] = {}         # hour key -> NOK/kWh (optional entity)
+        self.spot_forecasts: dict[str, list[float]] = {}      # ISO date -> latest 24 h forecast for it
+        self.forecast_errors: dict[str, float] = {}           # ISO date -> mean absolute error
 
     # ------------------------------------------------------------------
     # Energy price lists (2.16.0)
@@ -230,6 +237,25 @@ class EnergyPriceEngine:
         """The higher step the month's top-3 points to, waiting for the user's approval (0 = none)."""
         locked = self.locked_tier_kw()
         return locked if locked > self.active_tariff_kw else 0.0
+
+    def next_step_kw(self, day: date | None = None) -> float | None:
+        """The capacity step above the one in use (None at the top)."""
+        ups = [u for u in self.capacity_uppers(day) if u > self.active_tariff_kw + 1e-6]
+        return min(ups) if ups else None
+
+    def step_fee_nok(self, step_kw: float, day: date | None = None) -> float:
+        """Monthly capacity charge incl. VAT for staying inside the step with upper bound ``step_kw``."""
+        version = self.tariff_version(day)
+        probe = step_kw - 0.01 if version.threshold_in_next_step else step_kw
+        return round(version.monthly_capacity_ex_vat(max(0.0, probe), self.vat_percent) * (1 + self.vat_percent / 100.0), 2)
+
+    def accept_step(self, step_kw: float) -> bool:
+        """2.19.0: the user accepts a higher step for the rest of the month (step advice)."""
+        if step_kw <= self.active_tariff_kw + 1e-6:
+            return False
+        self.approved_tariff_kw = max(self.approved_tariff_kw, float(step_kw))
+        self._apply_active_step()
+        return True
 
     def accept_pending_step(self) -> bool:
         """The user confirmed the higher step (e.g. checked in the grid operator's app). It applies
@@ -349,16 +375,17 @@ class EnergyPriceEngine:
         third_other = others[2] if len(others) >= 3 else 0.0
         return round(max(base, today_peak, third_other), 3)
 
-    def hourly_cap_series_72h(self, start_time: datetime, horizon: int = PLANNING_HORIZON_HOURS) -> list[float]:
+    def hourly_cap_series_72h(self, start_time: datetime, horizon: int = PLANNING_HORIZON_HOURS,
+                              step_kw: float | None = None) -> list[float]:
         """Per-hour kWh allowance for the planner (today uses today's peak, other days the step).
 
         2.15.0: the step in use (incl. an accepted higher step) only lasts until the month ends –
         hours in the next month use the *selected* step, as the counters reset at midnight."""
         caps: list[float] = []
         today = start_time.date()
-        base = max(0.2, self.active_tariff_kw - TARIFF_BUFFER_KWH)
+        base = max(0.2, (step_kw or self.active_tariff_kw) - TARIFF_BUFFER_KWH)
         next_month = max(0.2, self.selected_tariff_kw - TARIFF_BUFFER_KWH)
-        today_cap = self.hourly_energy_allowance_kwh(today)
+        today_cap = max(base, self.hourly_energy_allowance_kwh(today))
         for idx in range(horizon):
             d = (start_time + timedelta(hours=idx)).date()
             if (d.year, d.month) != (today.year, today.month):
@@ -380,14 +407,33 @@ class EnergyPriceEngine:
         return [float(statistics.mean(prices[i : i + 4])) for i in range(0, len(prices), 4) if prices[i : i + 4]]
 
     def update_spot_history(self, day_start: datetime | date, hourly_prices_24h: list[float]) -> None:
-        """Cache a full day of hourly prices (keeps ~15 days)."""
+        """Cache a full day of hourly prices (keeps HISTORY_DAYS). When the day was forecast
+        before, the forecast's error is recorded (2.19.0)."""
         if len(hourly_prices_24h) < 24:
             return
         d = day_start.date() if isinstance(day_start, datetime) else day_start
-        self.spot_history[d.isoformat()] = [float(x) for x in hourly_prices_24h[:24]]
-        if len(self.spot_history) > 15:
-            for key in sorted(self.spot_history)[:-15]:
-                self.spot_history.pop(key, None)
+        key = d.isoformat()
+        actual = [float(x) for x in hourly_prices_24h[:24]]
+        if key not in self.spot_history and key in self.spot_forecasts:
+            err = spot_forecast.forecast_error(self.spot_forecasts.pop(key), actual)
+            if err is not None:
+                self.forecast_errors[key] = err
+                for old in sorted(self.forecast_errors)[:-spot_forecast.HISTORY_DAYS]:
+                    self.forecast_errors.pop(old, None)
+        self.spot_history[key] = actual
+        for old in sorted(self.spot_history)[:-spot_forecast.HISTORY_DAYS]:
+            self.spot_history.pop(old, None)
+
+    def record_outdoor_mean(self, day: date, mean_c: float) -> None:
+        self.outdoor_history[day.isoformat()] = round(float(mean_c), 2)
+        for old in sorted(self.outdoor_history)[:-spot_forecast.HISTORY_DAYS]:
+            self.outdoor_history.pop(old, None)
+
+    def forecast_accuracy(self, days: int = 14) -> dict:
+        """Mean absolute error of the day-ahead forecast over the last ``days`` days."""
+        errs = [self.forecast_errors[k] for k in sorted(self.forecast_errors)[-days:]]
+        return {"days": len(errs), "mae_nok": round(sum(errs) / len(errs), 4) if errs else None,
+                "per_day": {k: self.forecast_errors[k] for k in sorted(self.forecast_errors)[-days:]}}
 
     def _history_price(self, ts: datetime) -> float | None:
         """Price at the same hour on the same weekday one (or two) week(s) earlier."""
@@ -403,41 +449,23 @@ class EnergyPriceEngine:
         known_hourly_spots: list[float],
         horizon: int = PLANNING_HORIZON_HOURS,
     ) -> tuple[list[float], list[bool]]:
-        """Extend known prices to the horizon.
-
-        Rule (v1 spec): use the same weekday last week, scaled by how today's known prices
-        compare with the *same hours* last week. Returns (prices, is_forecast flags).
-        """
-        known = [float(x) for x in known_hourly_spots[:horizon]]
-        if len(known) >= horizon:
-            return known, [False] * horizon
-
-        pairs: list[tuple[float, float]] = []
-        for idx, val in enumerate(known):
-            hist = self._history_price(start_time + timedelta(hours=idx))
-            if hist is not None:
-                pairs.append((val, hist))
-        scale = 1.0
-        if len(pairs) >= 6:
-            hist_mean = statistics.mean(h for _, h in pairs)
-            curr_mean = statistics.mean(v for v, _ in pairs)
-            if hist_mean > 0.01:
-                scale = max(0.3, min(3.0, curr_mean / hist_mean))
-
-        fallback = statistics.mean(known[-24:]) if known else 1.0
-        result = list(known)
-        flags = [False] * len(known)
-        for idx in range(len(known), horizon):
+        """Extend known prices to the horizon with the local forecast model (2.19.0, see
+        spot_forecast.py). Returns (prices, is_forecast flags). Whole days that are forecast are
+        remembered so the forecast can be checked when Nord Pool's prices arrive."""
+        prices, flags = spot_forecast.forecast(
+            start_time, known_hourly_spots, horizon, self.spot_history,
+            lambda d: not is_norwegian_workday(d), self.outdoor_history, self.outdoor_forecast_72h,
+            self.external_forecast)
+        by_day: dict[date, list[tuple[int, float, bool]]] = {}
+        for idx, (p, f) in enumerate(zip(prices, flags)):
             ts = start_time + timedelta(hours=idx)
-            hist = self._history_price(ts)
-            if hist is not None:
-                result.append(round(hist * scale, 5))
-            elif len(result) >= 24:
-                result.append(result[idx - 24])  # repeat yesterday's profile
-            else:
-                result.append(fallback)
-            flags.append(True)
-        return result, flags
+            by_day.setdefault(ts.date(), []).append((ts.hour, p, f))
+        for d, rows in by_day.items():
+            if len(rows) == 24 and all(f for _, _, f in rows) and d.isoformat() not in self.spot_history:
+                self.spot_forecasts[d.isoformat()] = [p for _, p, _ in sorted(rows)]
+        for old in sorted(self.spot_forecasts)[:-5]:
+            self.spot_forecasts.pop(old, None)
+        return prices, flags
 
     # ------------------------------------------------------------------
     # Baseload & price series
