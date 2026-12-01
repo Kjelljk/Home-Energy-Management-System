@@ -22,6 +22,7 @@ from datetime import date, datetime, timedelta
 from functools import lru_cache
 import statistics
 
+from .price_lists import PriceList, PriceListSchedule
 from .const import PLANNING_HORIZON_HOURS, TARIFF_BUFFER_KWH, PriceModel
 from .grid_tariff import GridTariffSchedule, TariffVersion
 
@@ -144,11 +145,12 @@ class EnergyPriceEngine:
     ) -> None:
         # Energy price regime (Norgespris / spot + strømstøtte / spot). Values excl. VAT.
         self.price_model = PriceModel(price_model)
-        self.norgespris_nok = norgespris_nok
-        self.norgespris_volume_kwh = norgespris_volume_kwh
-        self.support_threshold_nok = support_threshold_nok
-        self.support_rate = support_rate
-        self.support_volume_kwh = support_volume_kwh
+        # 2.16.0: Norgespris / strømstøtte values come from price lists with a valid-from date;
+        # the attributes below read and write the list in effect today (number entities)
+        self.price_lists = PriceListSchedule([PriceList(
+            "base", "Prices", "2000-01-01", norgespris_nok=norgespris_nok, norgespris_volume_kwh=norgespris_volume_kwh,
+            support_threshold_nok=support_threshold_nok, support_rate=support_rate,
+            support_volume_kwh=support_volume_kwh)])
         self.supplier_markup_nok = supplier_markup_nok
         self.vat_percent = vat_percent
         self.baseload_24h_kw = baseload_24h_kw
@@ -167,6 +169,23 @@ class EnergyPriceEngine:
         self.monthly_cost_nok: float = 0.0
         # Hourly spot history keyed by ISO date -> 24 hourly prices (NOK/kWh ex. VAT)
         self.spot_history: dict[str, list[float]] = {}
+
+    # ------------------------------------------------------------------
+    # Energy price lists (2.16.0)
+    # ------------------------------------------------------------------
+    def price_list(self, day: date | None = None) -> PriceList:
+        return self.price_lists.version_for(day or date.today())
+
+    def _pl_get(name):  # noqa: N805 – property factory
+        return property(lambda self: getattr(self.price_list(), name),
+                        lambda self, v: setattr(self.price_list(), name, float(v)))
+
+    norgespris_nok = _pl_get("norgespris_nok")
+    norgespris_volume_kwh = _pl_get("norgespris_volume_kwh")
+    support_threshold_nok = _pl_get("support_threshold_nok")
+    support_rate = _pl_get("support_rate")
+    support_volume_kwh = _pl_get("support_volume_kwh")
+    del _pl_get
 
     # ------------------------------------------------------------------
     # Kapasitetsledd
@@ -235,7 +254,7 @@ class EnergyPriceEngine:
         (linear projection from the average daily use so far this month)."""
         import calendar
 
-        volume = float(self.norgespris_volume_kwh)
+        volume = float(self.price_list(now.date()).norgespris_volume_kwh)
         used = max(0.0, float(self.monthly_energy_kwh) + max(0.0, float(energy_this_hour_kwh)))
         remaining = max(0.0, volume - used)
         days_in_month = calendar.monthrange(now.year, now.month)[1]
@@ -446,13 +465,15 @@ class EnergyPriceEngine:
         price, name = version.energy_price(ts, is_holiday, self.vat_percent)
         return price, version.energy_fee_ex_vat(self.vat_percent), name
 
-    def energy_price_after_support(self, raw_spot: float, kwh_used_this_month: float) -> float:
-        """Energy price (ex. VAT, excl. mark-up) after Norgespris / strømstøtte."""
+    def energy_price_after_support(self, raw_spot: float, kwh_used_this_month: float, day: date | None = None) -> float:
+        """Energy price (ex. VAT, excl. mark-up) after Norgespris / strømstøtte, with the price list
+        valid on ``day`` (today when not given)."""
         model = self.price_model
-        if model == PriceModel.NORGESPRIS and kwh_used_this_month < self.norgespris_volume_kwh:
-            return self.norgespris_nok
-        if model == PriceModel.SPOT_SUPPORT and kwh_used_this_month < self.support_volume_kwh:
-            support = self.support_rate * max(0.0, raw_spot - self.support_threshold_nok)
+        pl = self.price_list(day)
+        if model == PriceModel.NORGESPRIS and kwh_used_this_month < pl.norgespris_volume_kwh:
+            return pl.norgespris_nok
+        if model == PriceModel.SPOT_SUPPORT and kwh_used_this_month < pl.support_volume_kwh:
+            support = pl.support_rate * max(0.0, raw_spot - pl.support_threshold_nok)
             return raw_spot - support
         return raw_spot
 
@@ -490,7 +511,7 @@ class EnergyPriceEngine:
                 running_kwh = 0.0
             timestamps.append(ts)
 
-            energy = self.energy_price_after_support(float(spots[idx]), running_kwh)
+            energy = self.energy_price_after_support(float(spots[idx]), running_kwh, ts.date())
             running_kwh += max(0.0, float(loads[idx]))
             workday = workday_mask_72h[idx] if idx < len(workday_mask_72h) else is_norwegian_workday(ts.date())
             grid, fee, period_name = self.grid_price_at(ts, workday)
@@ -505,7 +526,8 @@ class EnergyPriceEngine:
                 sq = float(spot_quarters[qi]) if spot_quarters and qi < len(spot_quarters) and spot_quarters[qi] is not None \
                     else float(spots[idx])
                 q_spots.append(round(sq, 5))
-                e_q = self.energy_price_after_support(sq, running_kwh - max(0.0, float(loads[idx])) + 0.25 * q * max(0.0, float(loads[idx])))
+                e_q = self.energy_price_after_support(sq, running_kwh - max(0.0, float(loads[idx])) + 0.25 * q * max(0.0, float(loads[idx])),
+                                                     ts.date())
                 b_q = e_q + self.supplier_markup_nok + grid + fee
                 q_tot.append(round(e_q + self.supplier_markup_nok + grid + fee + b_q * vat_mult, 5))
                 q_en.append(round(e_q + self.supplier_markup_nok, 5))

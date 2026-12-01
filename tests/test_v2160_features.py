@@ -1,0 +1,53 @@
+"""2.16.0: energy price lists with a valid-from date, target temperature in the plan."""
+from datetime import date, datetime, timedelta, timezone
+
+import pytest
+
+from custom_components.power_controller.const import DeviceType, GridMode, PhasePair, PriceModel
+from custom_components.power_controller.planner import EnergyPlanner
+from custom_components.power_controller.price_engine import EnergyPriceEngine, build_workday_mask
+from custom_components.power_controller.price_lists import PriceListSchedule
+
+
+def test_price_lists_pick_the_list_valid_on_the_day():
+    pls = PriceListSchedule()
+    new = pls.add("2027-01-01", "Prices 2027")
+    assert pls.update(new.id, {"norgespris_nok": 0.45, "norgespris_volume_kwh": 4000, "support_rate": 0.8}) == []
+    assert pls.version_for(date(2026, 12, 31)).norgespris_nok == pytest.approx(0.40)
+    assert pls.version_for(date(2027, 1, 1)).norgespris_nok == pytest.approx(0.45)
+    assert pls.update(new.id, {"support_rate": 1.5}) and pls.get(new.id).support_rate == pytest.approx(0.8)
+    with pytest.raises(ValueError):
+        pls.add("2027-01-01")
+    again = PriceListSchedule.from_list(pls.to_list())
+    assert again.to_list() == pls.to_list()
+    pls.remove(new.id)
+    with pytest.raises(ValueError):
+        pls.remove(pls.lists[0].id)
+
+
+def test_price_series_uses_next_years_norgespris_after_new_year():
+    e = EnergyPriceEngine(price_model=PriceModel.NORGESPRIS)
+    e.grid_tariff.versions[0].periods = []
+    new = e.price_lists.add("2027-01-01")
+    e.price_lists.update(new.id, {"norgespris_nok": 0.60})
+    start = datetime(2026, 12, 31, 12, tzinfo=timezone.utc)
+    ps = e.build_72h_price_series(start, [1.0] * 72, build_workday_mask(start, 72), 100.0)
+    assert ps.spot_after_support_72h[0] == pytest.approx(0.40)        # 31 Dec
+    assert ps.spot_after_support_72h[20] == pytest.approx(0.60)       # 1 Jan 08:00
+    # the number entities edit the list in effect today
+    e.norgespris_nok = 0.41
+    assert e.price_list().norgespris_nok == pytest.approx(0.41)
+
+
+def test_planner_returns_the_target_temperature_per_device():
+    now = datetime(2026, 12, 1, 6, tzinfo=timezone.utc)
+    tg = ([21.0] * 8 + [18.0] * 16) * 3
+    dev = {"entry_id": "h", "device_type": DeviceType.CLIMATE_HEATING, "zone_id": "z", "phase_pair": PhasePair.L1_L2,
+           "nominal_power_kw": 2.0, "plan_priority": 1, "committed": True, "alpha": 1.4, "beta": 0.08,
+           "current_temp": 20.0, "target_temps_72h": tg, "oot_temp": 12.0}
+    p = EnergyPlanner()
+    p.optimize_72h(now, GridMode.HOME, [1.0] * 72, [0.0] * 72, [0.3] * 72, 10.0, 63.0, [dev])
+    assert p.last_result.targets["h"][:9] == [21.0] * 8 + [18.0]
+    p.optimize_72h(now, GridMode.AWAY, [1.0] * 72, [0.0] * 72, [0.3] * 72, 10.0, 63.0, [dev],
+                   arrival_time=now + timedelta(hours=30))
+    assert p.last_result.targets["h"][0] == 12.0

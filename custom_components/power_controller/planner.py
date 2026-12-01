@@ -91,6 +91,8 @@ class PlanResult:
     plans: dict[str, list[float | None]] = field(default_factory=dict)
     setpoints: dict[str, list[float]] = field(default_factory=dict)
     predicted_temps: dict[str, list[float]] = field(default_factory=dict)
+    # 2.16.0: the device's target temperature per slot (comfort / eco / out-of-town), for the cards
+    targets: dict[str, list[float]] = field(default_factory=dict)
     legionella_hours: dict[str, list[int]] = field(default_factory=dict)
     legionella_slots: dict[str, list[int]] = field(default_factory=dict)
     solver: str = ""
@@ -492,6 +494,9 @@ class EnergyPlanner:
                     req.append(max(float(d.get("oot_temp", 10.0)) for d in zdevs))
                 else:
                     req.append(max(tg[t] for tg in tgts))
+            for d, tg in zip(zdevs, tgts):
+                oot = float(d.get("oot_temp", 10.0))
+                result.targets[d["entry_id"]] = [round(oot if away[t] else float(tg[t]), 2) for t in range(H)]
             # requirement at the end of slot t covers the target of slot t and t+1 (pre-heating):
             # the comfort temperature is reached when the comfort period STARTS. Living rooms with
             # a young thermal model look further ahead (comfort_lead_min) as a safety margin.
@@ -887,4 +892,5 @@ class EnergyPlanner:
                     plan[t] = min(p_nom, need, rem_h[t // spp] / dt)
                     rem_h[t // spp] -= plan[t] * dt
                 result.setpoints[eid] = [round(r * 2) / 2 for r in req]
+                result.targets[eid] = [round(r, 2) for r in req]
             result.plans[eid] = [round(v, 3) for v in plan]

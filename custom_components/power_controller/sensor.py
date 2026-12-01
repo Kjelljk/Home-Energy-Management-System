@@ -22,7 +22,7 @@ from .const import (
     ENTRY_TYPE_HUB,
     power_kw_to_it_phase_amps,
 )
-from .status_text import summarize
+from .status_text import ALL_NORMAL, summarize
 from .coordinator import PowerControllerCoordinator, get_hub_coordinator
 
 
@@ -418,9 +418,9 @@ class HubNorgesprisRemainingSensor(CoordinatorEntity[PowerControllerCoordinator]
 
 
 class HubStatusTextSensor(CoordinatorEntity[PowerControllerCoordinator], SensorEntity):
-    """What is going on in the house, in plain words, for an everyday dashboard (2.14.0):
-    e.g. 'Elbil is charging at 7.2 kW, done in 2 h 10 min (at 06:40). Washing machine is running
-    (Cotton 40 °C) – done in 1 h 5 min (at 14:25).' Only what the household notices; the full
+    """What is going on in the house, in plain words, for an everyday dashboard (2.14.0; Nynorsk
+    since 2.16.0): e.g. 'Elbil ladar med 7,2 kW, ferdig om 2 t 10 min (kl. 06:40). Vaskemaskin går
+    (Bomull 40 °C) – ferdig om 1 t 5 min (kl. 14:25).' Only what the household notices; the full
     text and one entry per line are attributes (the state is limited to 255 characters)."""
 
     _attr_icon = "mdi:home-lightning-bolt-outline"
@@ -444,6 +444,6 @@ class HubStatusTextSensor(CoordinatorEntity[PowerControllerCoordinator], SensorE
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
         lines = self._lines()
-        return {"text": " ".join(x["text"] for x in lines) or "All normal.",
+        return {"text": " ".join(x["text"] for x in lines) or ALL_NORMAL,
                 "lines": [x["text"] for x in lines], "items": lines,
                 "alarm": any(x["level"] == "alarm" for x in lines)}
