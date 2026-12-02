@@ -12,7 +12,7 @@
  * Styling: only Home Assistant theme variables – follows the active (custom) theme.
  * No external dependencies.
  */
-const PC_CARD_VERSION = "2.21.1";
+const PC_CARD_VERSION = "2.22.0";
 
 const PC_STATUS = {
   running: { label: "Running", color: "var(--success-color, #43a047)", pulse: true },
@@ -239,7 +239,8 @@ class PowerControllerObjectCard extends HTMLElement {
     const cur = pcNum(ctrl?.attributes?.current_temperature) ?? pcNum(a.current_temp);
     const tgt = pcNum(ctrl?.attributes?.temperature);
     const mode = ctrl ? fmt(ctrl) : "–";
-    return `${mode}${cur !== null ? ` · ${cur.toFixed(1)} °C` : ""}${tgt !== null && ctrl?.state !== "off" ? ` → ${tgt.toFixed(1)} °C` : ""}`;
+    const air = pcNum(a.air_temp);              // 2.22.0: floor heating – the room air next to the floor reading
+    return `${mode}${cur !== null ? ` · ${a.floor_sensor_mode ? "floor " : ""}${cur.toFixed(1)} °C` : ""}${tgt !== null && ctrl?.state !== "off" ? ` → ${tgt.toFixed(1)} °C` : ""}${air !== null ? ` · air ${air.toFixed(1)} °C` : ""}`;
   }
 
   _distDetail(a) {

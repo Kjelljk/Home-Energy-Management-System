@@ -62,6 +62,16 @@ def seed_thermal_parameters(
     return (round(alpha, 4), round(beta, 4))
 
 
+def seed_floor_parameters(area_m2: float) -> tuple[float, float]:
+    """2.22.0: start values for a heated floor measured by its floor sensor: the floor slab stores
+    ~0.025 kWh/°C per m² and gives ~10 W/°C per m² to the room air (time constant ~2.5 h)."""
+    area = max(4.0, float(area_m2))
+    capacitance_kwh_per_c = 0.025 * area
+    ua_kw = 0.010 * area
+    alpha = 1.0 / capacitance_kwh_per_c
+    return (round(min(10.0, alpha), 4), round(min(0.5, ua_kw / capacitance_kwh_per_c), 4))
+
+
 @dataclass
 class ThermalZoneModel:
     """1R1C zone thermal dynamics: dT = (alpha * P_heat - beta * (T_room - T_out)) * dt."""

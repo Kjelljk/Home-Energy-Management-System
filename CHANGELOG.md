@@ -1,5 +1,45 @@
 # Changelog
 
+## 2.22.0
+
+### Floor heating with its own floor sensor
+A floor-heating thermostat regulates on its **floor** sensor, so comfort and eco are floor temperatures.
+Planned as a room, such a floor looked like a room at 28–29 °C losing heat to the outdoors – the plan
+ran the heater at full power in every hour.
+- New heating device option **Floor heating: the room temperature sensor is the thermostat's floor
+  sensor**, and an optional **Room air temperature sensor**.
+- The zone's model is then the **floor**: it is warmed by the cable and gives its heat to the **room
+  air** (the air sensor; 20 °C without one) – not to the outdoors. Start values for a floor:
+  0.025 kWh/°C and 10 W/°C per m² (10 m²: 0.25 kWh/°C, 100 W/°C, ~2.5 h). Switching a zone to or from
+  floor mode starts its model again with the right start values.
+- **Plan:** the hours the thermostat only holds the floor get the learned holding power – part of each
+  hour (e.g. floor 28 °C, air 21 °C: ≈ 0.7 kWh per hour), not full hours. Pre-heating a floor is
+  limited to 1.5 °C above its target.
+- **Learning:** only from steps where the floor temperature really changes (≥ 0.1 °C per step); steps
+  where the thermostat just holds the floor teach nothing and are skipped.
+- *Settings → Learned models* shows *Floor now* with the air temperature and *Floor 7 °C above air*;
+  the object card shows "floor … °C · air … °C".
+
+### All rooms: heat averaged over each learning step
+- The heat a zone got in a 15-minute learning step is now the **average** of the power read every
+  minute. Before, the power was read once at the end of the step – for an on/off heater that is full
+  power or nothing by chance, which made the models noisy.
+
+### Panel: click a value for its history
+- Tiles on *Overview* and *Price* (grid power, this hour, capacity step, price now, month to date,
+  Norgespris, capacity charge, grid part), the legends of the live power, phases and history charts,
+  the phase currents and the devices' live power open Home Assistant's **history dialog** for the
+  entity behind the value.
+
+### Grid power: sensor status dot
+- A dot in the upper right corner of the *Grid power* tile: **green** = the grid sensor reported within
+  the last 10 seconds, **yellow** = 10–60 seconds, **red** = older or unavailable. Hover for the age.
+
+### Reports: five years of history
+- The consumption ledger now keeps **five years** (was 800 days), and the meter's daily totals are
+  read from Home Assistant's long-term statistics as far back as they go, up to five years (was 400
+  days). Runs once after the update; days already in the report are not changed.
+
 ## 2.21.1
 
 ### Room models: guards against learning something impossible

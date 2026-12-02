@@ -148,6 +148,8 @@ L1-L3 on a 230 V IT grid) and its **nominal power / current**.
 | Room Temperature Sensor | the room's own temperature |
 | Thermodynamic Zone | the room |
 | Heater type | *Stepless* (modulates, e.g. heat pump) or *On/off* (full power or nothing, e.g. panel heater, cable) |
+| Floor heating: the room temperature sensor is the floor sensor | tick this for floor heating whose thermostat regulates on its **floor** sensor. Then the Room Temperature Sensor is that floor sensor, and comfort / eco are **floor** temperatures (e.g. 28 / 24 °C). See below |
+| Room air temperature sensor (optional) | floor heating only: the bathroom's air temperature. The floor gives its heat to this air; without it 20 °C is assumed |
 | Room type | *Living room* (warm when the comfort period starts) or *Bedroom* (kept at eco while someone sleeps; gets its own Sleeping / Awake select) |
 | Comfort / Eco / Out of Town Temperature Entity | the `input_number` helpers with your temperatures |
 | Comfort temperature during | when this room needs comfort: *Home and awake*, *Home office hours*, *Night (sleeping)* |
@@ -156,6 +158,13 @@ L1-L3 on a 230 V IT grid) and its **nominal power / current**.
 | Heater mode / Fan speed while controlled | the mode and fan the heater is kept in while controlled (default *heat* / *auto*; empty = never changed), see section 5.11 |
 | Home Assistant Schedule Helper (optional) | a schedule helper the room follows instead of the house schedule |
 | Live Active Power Sensor (optional) | the heater's power; without it, an on/off heater's power is taken from its `hvac_action` |
+
+**Floor heating with a floor sensor.** Don't use an air sensor as the room temperature for a floor
+thermostat: the air never reaches the floor's set temperature, so the plan would heat all the time.
+Use the floor sensor, tick *Floor heating*, and give the air sensor in its own field. The model is then
+the floor (warmed by the cable, giving its heat to the air), the plan gives it part of each hour, and
+pre-heating stays within 1.5 °C. The model learns when the floor temperature actually changes (e.g. at
+the switch between eco and comfort) – a power sensor or *heating / idle* from the thermostat is needed.
 
 #### Hot water (water heater)
 
@@ -366,6 +375,10 @@ KPIs (grid power, hour allowance, energy this hour, projection, capacity step, p
 per device, phases (currents and voltages), the last three days and the plan ahead. Banners show safe
 mode and a capacity step that needs your approval.
 
+**Click a value** – a tile's number, a chart legend, a phase current or a device's live power – to open
+Home Assistant's history for the entity behind it. The **dot** in the corner of *Grid power* shows the
+grid sensor: green = a value within 10 s, yellow = 10–60 s, red = older or unavailable.
+
 ### Price
 - **All-in price · 72 h** – energy and grid parts per hour (15-minute prices when Nord Pool publishes
   them) and the spot price. The hint shows from when the prices are **forecast**, and the average
@@ -389,7 +402,8 @@ All object cards, grouped by type.
 - **Consumption** per day, week, month or year: kWh by category (Heating, Hot water, EV charging,
   Appliances, Switches, *Other (not configured)*). Tap a bar for that period's tiles (used, cost,
   highest hour, share not configured) and the **per device** table (kWh, NOK, share). Days before the
-  report started show the meter's total only (grey).
+  report started show the meter's total only (grey), read once from Home Assistant's long-term
+  statistics – as far back as they go, up to five years. The report keeps five years.
 - **Benchmark** – this month compared with a *reference run* of the same house and comfort, planned
   without prices and without the capacity step (the least energy, EV charged at once): NOK saved in
   total and in %, from cheaper hours and from lower peaks, the extra energy used by pre-heating, kWh
