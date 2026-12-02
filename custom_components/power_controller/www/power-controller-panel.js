@@ -14,7 +14,7 @@
  * Data: websocket "power_controller/overview" every 10 s; recorder history/statistics every 60 s.
  * Styling: Home Assistant theme variables only. No external dependencies.
  */
-const PCP_VERSION = "2.21.0";
+const PCP_VERSION = "2.21.1";
 const PCP_IMG = "/power_controller_frontend/img";
 const PCP_COLORS = ["#f97316", "#8b5cf6", "#06b6d4", "#22c55e", "#ec4899", "#eab308", "#3b82f6", "#14b8a6", "#ef4444", "#a855f7"];
 const PCP_STATUS = {
@@ -97,7 +97,7 @@ const PCP_THERMAL_HELP = {
   cool: "How much the room cools in 2 hours without heating, starting at 21 °C with 0 °C outside.",
   warm: "How much earlier than the model's estimate the warm-up starts. Learned at the start of each comfort period: if the room was below the comfort temperature, the margin grows by 15 min per 0.5 °C (up to 2 h); if it was warm in time, it shrinks by 5 min.",
   err: "How far the model's prediction was from the measured temperature, smoothed. Falling values mean the model is learning; below ~0.1 °C is good.",
-  samples: "Number of 15-minute steps the model has learned from. Steps are skipped when the window is open or nothing changes (no heating and little indoor–outdoor difference). Learning: < 30 steps, settling: < 200 or error > 0.3 °C, then stable.",
+  samples: "Number of 15-minute steps the model has learned from. Steps are skipped when the window is open or nothing changes (no heating and little indoor–outdoor difference). Learning: < 30 steps, settling: < 200 or error > 0.3 °C, then stable. Unreliable: a value is stuck at its limit – the plan uses the start values.",
 };
 const PCP_HW_HELP = {
   loss: "Heat the tank loses per °C it is warmer than the room (W/°C). Learned from quiet periods (element off, no tapping). Lower = better insulated tank.",
@@ -2028,7 +2028,7 @@ class PowerControllerPanel extends HTMLElement {
   _renderThermal(d, box) {
     const zones = d.thermal_zones || [];
     if (!zones.length) { box.innerHTML = `<div class="card"><div class="hint">No thermal zones yet.</div></div>`; return; }
-    const ST = { learning: ["Learning", "info"], settling: ["Settling", "warn"], stable: ["Stable", "ok"], manual: ["Manual values", "mut"] };
+    const ST = { learning: ["Learning", "info"], settling: ["Settling", "warn"], stable: ["Stable", "ok"], manual: ["Manual values", "mut"], unreliable: ["Unreliable", "warn"] };
     const H = PCP_THERMAL_HELP;
     const fact = (lbl, help, val, sub = "") => `<div class="tf"><span>${lbl}${this._help(help)}</span><b>${val}</b>${sub ? `<small>${sub}</small>` : ""}</div>`;
     box.innerHTML = zones.map((z, zi) => {
@@ -2040,6 +2040,7 @@ class PowerControllerPanel extends HTMLElement {
         <div class="hd"><div><h2>${pE(z.name)}</h2><div class="hint">${pE(z.zone_id)} · ${pF(z.area_m2, 0)} m² · ${pE(z.insulation)}${(z.window_sensors || []).length ? ` · ${z.window_sensors.length} window/door sensor${z.window_sensors.length > 1 ? "s" : ""}: ${z.window_open ? `<b>${pE((z.windows_open || []).join(", "))} open – learning paused</b>` : "all closed"}` : " · no window sensor"}</div></div>
           <span class="chip c-${st[1]}">${st[0]}</span></div>
         <div class="hint" style="margin-bottom:10px">Heating: ${devs}</div>
+        ${z.status === "unreliable" ? `<div class="hint" role="alert" style="margin-bottom:10px;color:var(--warning-color,#b45309)"><b>Not trusted:</b> a learned value is stuck at its limit – the room temperature does not follow the heating as the model expects. The plan uses the start values meanwhile. Check that the room sensor measures the air (not a floor sensor held by the thermostat) and that the heater's power is known (power sensor, or heating/idle from the device); then reset.</div>` : ""}
         <div class="tfs">
           ${fact("Room now", H.room, z.room_temp === null ? "–" : `${pF(z.room_temp, 1)} °C`)}
           ${fact("Heat loss", H.loss, `${pF(z.heat_loss_w_per_c, 0)} W/°C`, chg(z.heat_loss_w_per_c, seed.heat_loss_w_per_c))}

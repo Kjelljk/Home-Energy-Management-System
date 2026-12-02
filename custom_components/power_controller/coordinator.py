@@ -350,6 +350,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._ev_last_action: dict[str, str] = {}
         self._last_switch_ts: dict[str, datetime] = {}
         self._last_zone_sample: dict[str, tuple[datetime, float]] = {}
+        self.zone_sensors: dict[str, list[str]] = {}     # 2.21.1: room thermometers the zone model learned from
         self._legionella_high_minutes: dict[str, float] = {}
         self._day_energy_kwh: dict[str, float] = {}
         self._day_runtime_h: dict[str, float] = {}
@@ -785,6 +786,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._step_advice_history = [float(x) for x in rt.get("step_advice_history", [])][-7:]
         self._step_advice_day = str((self.step_advice or {}).get("ts", ""))[:10]
         self.warmup_margin.update({k: int(v) for k, v in rt.get("warmup_margin", {}).items() if str(v).isdigit()})
+        self.zone_sensors.update({k: [str(x) for x in v] for k, v in rt.get("zone_sensors", {}).items() if isinstance(v, list)})
         for k, v in rt.get("temp_offset", {}).items():
             try:
                 self.temp_offset[k] = max(-TEMP_OFFSET_MAX, min(TEMP_OFFSET_MAX, float(v)))
@@ -844,6 +846,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "step_advice": self.step_advice,
             "step_advice_history": list(self._step_advice_history),
             "warmup_margin": dict(self.warmup_margin),
+            "zone_sensors": dict(self.zone_sensors),
             "temp_offset": dict(self.temp_offset),
             "ev_deadline_enabled": dict(self.ev_deadline_enabled),
             "ev_min_soc_enabled": dict(self.ev_min_soc_enabled),
@@ -2187,7 +2190,8 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 sleep_72h=sleep_72h,
                 comfort_lead_min=max(comfort_lead_minutes(zone.status) if self.room_type(eid) == ROOM_LIVING else 0,
                                      self.warmup_margin.get(zid, 0)),
-                zone_id=zid, alpha=zone.alpha, beta=zone.beta,
+                # 2.21.1: an unreliable model (stuck at a bound) plans with its start values
+                zone_id=zid, alpha=zone.plan_params[0], beta=zone.plan_params[1],
                 heating_coefficient=float(d.get(CONF_HEATING_COEFFICIENT, 1.0)),
                 current_temp=self._read_float(d.get(CONF_ROOM_TEMP_SENSOR)) or 20.0,
                 oot_temp=self._read_float(d.get(CONF_OOT_TEMP_ENTITY)) or 10.0,
@@ -3685,6 +3689,17 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if not temps:
                 continue
             t_curr = sum(temps) / len(temps)
+            # 2.21.1: another room thermometer -> the old model describes another reading; start again
+            sensors = sorted(str(self.device_cfg(e).get(CONF_ROOM_TEMP_SENSOR)) for e in zone_devs
+                             if self.device_cfg(e).get(CONF_ROOM_TEMP_SENSOR))
+            known = self.zone_sensors.get(zid)
+            if known is not None and known != sensors and not zone.manual:
+                _LOGGER.info("Zone %s: room temperature sensor changed (%s -> %s) – thermal model reset",
+                             zid, known, sensors)
+                zone.reset()
+                self.warmup_margin.pop(zid, None)
+                self._last_zone_sample.pop(zid, None)
+            self.zone_sensors[zid] = sensors
             # 2.18.0: a heater in another mode / fan delivers other heat than the model assumes -> no learning
             window_open = bool(self.open_windows(self.zone_windows.get(zid))) or self.zone_modes_off_normal(zid)
             prev = self._last_zone_sample.get(zid)
@@ -3695,10 +3710,15 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 continue
             dt_h = (now - prev[0]).total_seconds() / 3600.0
             if dt_h >= 0.24:
-                heat_kw = sum(
-                    self.get_device_live_power_kw(e) * float(self.device_cfg(e).get(CONF_HEATING_COEFFICIENT, 1.0))
-                    for e in zone_devs
-                )
+                powers = [self.device_power(e) for e in zone_devs]
+                # 2.21.1: "assumed" power (no power sensor, no heating/idle from the device) is what the
+                # plan allows, not what the heater did – learning from it confirms the plan's own guess
+                if any(src == "assumed" for _kw, src in powers):
+                    zone.skipped += 1
+                    self._last_zone_sample[zid] = (now, t_curr)
+                    continue
+                heat_kw = sum(kw * float(self.device_cfg(e).get(CONF_HEATING_COEFFICIENT, 1.0))
+                              for e, (kw, _src) in zip(zone_devs, powers))
                 zone.update_rls(prev[1], t_curr, t_out, heat_kw, dt_h, window_open=False, now=now)
                 self._last_zone_sample[zid] = (now, t_curr)
 

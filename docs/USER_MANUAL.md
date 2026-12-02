@@ -303,7 +303,11 @@ command after you change Mode, Occupancy or a bedroom state. All values are on *
 ### 5.10 Learning
 
 - **Rooms:** how fast each zone heats up and cools down. Paused while a window is open, and while a
-  heater in the room is in another mode or fan speed than normal.
+  heater in the room is in another mode or fan speed than normal. A room learns only when its heaters'
+  power is known: a power sensor, or *heating / idle* from the climate entity. The room temperature
+  sensor must measure the **air** – not a floor sensor that the floor thermostat holds constant.
+  Changing a zone's room sensor starts its model again. If a learned value gets stuck at its limit,
+  the zone shows **Unreliable** and the plan uses the start values until you fix the cause and reset.
 - **Warm-up margin:** if a living room was not warm in time, it starts earlier next time.
 - **Hot water:** standby loss and when you use hot water.
 - **Appliances:** energy and duration per program.
@@ -649,6 +653,11 @@ panel footer must show the new version.
 **"Device does not follow its setpoint" keeps coming.** Something else sets the heater: its own app,
 an automation, or its own schedule. Turn that off while the heater is committed. If the message says
 the device *rejected* the value, check the heater's allowed range and step.
+
+**A heater runs at full power in nearly every hour of the plan.** Look at the zone on *Settings →
+Learned models*. *Unreliable*, or a heat capacity / time constant far above the start value, means the
+model could not learn the room – usually a floor sensor used as room sensor, or a heater whose power is
+unknown. Fix that, then *Reset*.
 
 **The room was cold this morning.** Check *Settings → Learned models*: the room's warm-up margin grows
 by itself after a cold start. Check that the house schedule's wake-up time is right, and that the

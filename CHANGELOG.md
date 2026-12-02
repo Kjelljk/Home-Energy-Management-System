@@ -1,5 +1,21 @@
 # Changelog
 
+## 2.21.1
+
+### Room models: guards against learning something impossible
+Seen in operation: a bathroom's *room temperature* was the floor sensor of its floor-heating thermostat.
+The thermostat keeps that reading nearly constant, so the model learned that the room reacts to nothing –
+heat capacity and time constant ran to their limits (20 kWh/°C, 500 h), the status still said *Stable*,
+and the plan ran the 0.95 kW heater at full power in nearly every hour.
+- **Unreliable models are not used:** a learned value stuck at its limit gives the status **Unreliable**
+  (with an explanation on *Settings → Learned models*). The plan then uses the zone's start values (from
+  area and insulation) and, for a living room, starts the comfort period earlier as while learning.
+- **A new room sensor resets the model:** when a zone's room temperature sensor is changed, its learned
+  model and warm-up margin start again from the start values (not for manual values).
+- **No learning from assumed power:** a heater without a power sensor and without *heating / idle* from
+  its climate entity (`hvac_action`) only has the power the plan allows – not what it really used. Steps
+  with such a heater are skipped instead of confirming the plan's own guess.
+
 ## 2.21.0
 
 ### Hot water: the tank is used as a store

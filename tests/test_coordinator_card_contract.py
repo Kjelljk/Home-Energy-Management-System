@@ -1595,3 +1595,38 @@ def test_v2210_device_dead_notification(coordinator):
     assert [d[0] for d in dead] == ["the room thermometer"] and not dead[0][2]
     msg = c._notification_conditions(NOW)["device_dead:HX"]["message"]
     assert "no new reading" in msg and "4.0 h" in msg and "last value" in msg
+
+
+def test_v2211_zone_learning_guards(coordinator):
+    import asyncio
+    from custom_components.power_controller.const import DeviceType, PhasePair
+    c = coordinator
+    st = {}
+    old_get = c.hass.states.get
+    c.hass.states = type("S", (), {"get": staticmethod(lambda e: st.get(e) or old_get(e))})()
+    c.register_subentry(_Entry("BX", "Bad", {
+        "entry_type": "device", "device_type": DeviceType.CLIMATE_HEATING, "phase_pair": PhasePair.L1_L2,
+        "nominal_power_kw": 0.95, "zone_id": "zb", "target_entity": "climate.bad", "room_temp_sensor": "sensor.floor"}))
+    from custom_components.power_controller.thermodynamics import ThermalZoneModel
+    zid = "zb"
+    zone = c.zones[zid] = ThermalZoneModel(zone_id=zid, alpha=2.0, beta=0.08)
+    st["climate.bad"] = _State("heat", {"temperature": 22})          # no hvac_action, no power sensor
+    st["sensor.floor"] = _State(29.0, {"unit_of_measurement": "°C"})
+    st["sensor.air"] = _State(21.0, {"unit_of_measurement": "°C"})
+    from custom_components.power_controller.const import DeviceAllocation, DistStatus
+    c.allocations["BX"] = DeviceAllocation("BX", 0.95, 0.95, DistStatus.HOLD, reason="planned")
+    assert c.device_power("BX")[1] == "assumed"
+    c._async_watch_climate_modes = lambda now: asyncio.sleep(0)
+    c.schedule_save = lambda: None
+    c.async_run_planner = lambda *a, **k: asyncio.sleep(0)
+    zone.samples, skipped = 0, zone.skipped
+    asyncio.run(c._async_run_slow_loop(NOW))
+    asyncio.run(c._async_run_slow_loop(NOW + timedelta(minutes=16)))
+    assert zone.samples == 0 and zone.skipped > skipped              # assumed power teaches nothing
+    assert c.zone_sensors[zid] == ["sensor.floor"]
+    # another room sensor -> model reset
+    zone.samples, zone.alpha = 250, 0.05
+    c.device_entries["BX"].data["room_temp_sensor"] = "sensor.air"
+    asyncio.run(c._async_run_slow_loop(NOW + timedelta(minutes=32)))
+    assert zone.samples == 0 and zone.alpha == zone.seed_alpha
+    assert c.zone_sensors[zid] == ["sensor.air"]

@@ -122,7 +122,7 @@ def comfort_lead_minutes(model_status: str | None) -> int:
     """Living rooms: start the comfort requirement this much earlier while the zone's thermal
     model is not yet reliable, so a model that underestimates the heat-up time still gives a
     warm room at the start of the comfort period."""
-    return {"learning": 60, "settling": 30}.get(model_status or "", 0)
+    return {"learning": 60, "settling": 30, "unreliable": 60}.get(model_status or "", 0)
 
 
 # ---------------------------------------------------------------- learned warm-up margin (2.15.0)
