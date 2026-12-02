@@ -166,6 +166,10 @@ def test_overview_payload_is_json_and_complete(coordinator):
     assert len(p["tariff"]["today"]) == 24 and p["tariff"]["capacity_steps"]
     assert set(p["phases"]) == {"L1", "L2", "L3"}
     assert p["kpi"]["price_now"]["total"] > 0
+    pn = p["kpi"]["price_now"]
+    assert abs(pn["energy"] + pn["grid"] - pn["total"]) < 1e-3
+    assert {"energy_with_support", "spot", "spot_vat", "spot_forecast"} <= set(pn)
+    assert pn["spot_vat"] >= pn["spot"]
 
 
 def test_thermal_zones_and_settings_payload(coordinator):

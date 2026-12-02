@@ -380,6 +380,10 @@ Home Assistant's history for the entity behind it. The **dot** in the corner of 
 grid sensor: green = a value within 10 s, yellow = 10–60 s, red = older or unavailable.
 
 ### Price
+- **Energy part** (tile) – the energy price now after your price model and the supplier's mark-up,
+  incl. VAT. Below it: what it would be **with electricity support (strømstøtte)** – spot + support +
+  mark-up incl. VAT, whatever price model you use – and the **raw spot price** (ex VAT, and incl. VAT).
+  *Energy part + Grid part = Price now.*
 - **All-in price · 72 h** – energy and grid parts per hour (15-minute prices when Nord Pool publishes
   them) and the spot price. The hint shows from when the prices are **forecast**, and the average
   error of past forecasts.
