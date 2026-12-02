@@ -12,7 +12,7 @@ except ImportError:
 
 DOMAIN = "power_controller"
 
-VERSION = "2.21.0"  # keep in sync with manifest.json (used for frontend cache busting)
+VERSION = "2.22.0"  # keep in sync with manifest.json (used for frontend cache busting)
 
 
 PLATFORMS: list[str] = [
@@ -189,6 +189,12 @@ LEND_MARGIN_FRACTION = 0.15
 CONF_HEATER_KIND = "heater_kind"     # how the device delivers power (information for PC)
 HEATER_STEPLESS = "stepless"         # modulates its power (heat pump, inverter)
 HEATER_ON_OFF = "on_off"             # full power or nothing (panel heater, cable, element)
+# 2.22.0: floor heating whose thermostat measures the FLOOR (comfort / eco are floor temperatures)
+CONF_FLOOR_SENSOR_MODE = "floor_sensor_mode"   # the room temperature sensor is the floor sensor
+CONF_AIR_TEMP_SENSOR = "air_temp_sensor"       # optional: the room's air temperature (the floor loses heat to it)
+FLOOR_DEFAULT_AIR_C = 20.0           # air temperature assumed without an air sensor
+FLOOR_MAX_PREHEAT_C = 1.5            # a warm floor stores heat, but more than this is uncomfortable
+FLOOR_LEARN_MIN_DELTA_C = 0.1        # the thermostat just holds the floor: such a step teaches nothing
 HOTWATER_SENSOR_WARN_S = 30 * 60     # switch / tank sensor silent this long -> warning
 DEVICE_DEAD_S = 30 * 60              # 2.21.0: a device's control / power / status entity unavailable this long -> warning
 ROOM_TEMP_SILENT_S = 3 * 3600        # 2.21.0: a room thermometer with no reading this long -> warning

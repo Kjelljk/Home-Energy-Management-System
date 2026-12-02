@@ -20,3 +20,12 @@ and copy the log lines (*Settings → System → Logs*, filter `power_controller
 - [ ] Back again: the warning disappears at the next update.
 - [ ] No false warnings for a quiet power sensor, a dishwasher that is switched off, or the EV's SoC
       while the car is away.
+
+## 2.21.1
+- [ ] The panel footer says 2.21.1.
+- [ ] Settings → Learned models: a zone whose heat capacity or time constant is at its limit (20 kWh/°C /
+      500 h) shows **Unreliable** with the explanation; its heaters' plan looks like the start model.
+- [ ] Change a zone's room temperature sensor: the zone shows *Learning* with 0 steps (log: "room
+      temperature sensor changed … thermal model reset").
+- [ ] A heater without a power sensor and without heating/idle: its zone's *skipped* count grows and
+      the model does not move.

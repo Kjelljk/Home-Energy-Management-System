@@ -55,3 +55,27 @@ def test_tank_ceiling_after_legionella_is_feasible():
     assert r.solver != "fallback"
     assert r.legionella_slots["vvb"]
     assert max(r.predicted_temps["vvb"]) > 65.0            # the cycle goes above nominal
+
+
+# ---------------------------------------------------------------- 2.21.1: thermal model guards
+def test_zone_model_stuck_at_limit_is_unreliable_and_plans_with_start_values():
+    from custom_components.power_controller.thermodynamics import ThermalZoneModel
+    z = ThermalZoneModel("bad", alpha=2.857, beta=0.08)
+    # a reading held constant (floor sensor under thermostat control) while the heater cycles
+    for i in range(300):
+        z.update_rls(29.0, 29.0, 3.0, 0.95 if i % 2 else 0.0, 0.25)
+    assert z.at_limit and z.status == "unreliable"
+    assert z.plan_params == (z.seed_alpha, z.seed_beta)
+    assert z.summary()["at_limit"] is True
+    # a real room: warms with heat, cools towards outside -> learns, trusted
+    ok = ThermalZoneModel("ok", alpha=2.857, beta=0.08)
+    t = 20.0
+    for i in range(300):
+        p = 0.95 if (i // 8) % 2 else 0.0
+        nxt = t + (2.0 * p - 0.06 * (t - 3.0)) * 0.25
+        ok.update_rls(t, nxt, 3.0, p, 0.25)
+        t = nxt
+    assert not ok.at_limit and ok.status == "stable"
+    assert ok.plan_params == (ok.alpha, ok.beta)
+    z.reset()
+    assert not z.at_limit and z.status == "learning"

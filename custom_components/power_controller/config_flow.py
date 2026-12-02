@@ -49,6 +49,8 @@ from .const import (
     CONF_NOTIFY_QUIET_END,
     CONF_NOTIFY_QUIET_START,
     CONF_HEATER_KIND,
+    CONF_FLOOR_SENSOR_MODE,
+    CONF_AIR_TEMP_SENSOR,
     CONF_ROOM_TYPE,
     CONF_HEATING_COEFFICIENT,
     HEATER_ON_OFF,
@@ -339,6 +341,9 @@ def _device_schema(
                         {"value": HEATER_ON_OFF, "label": "On/off – full power or nothing (panel heater, cable)"},
                     ], mode="list")
                 ),
+                # 2.22.0: floor heating whose thermostat measures the floor
+                vol.Optional(CONF_FLOOR_SENSOR_MODE, default=bool(d.get(CONF_FLOOR_SENSOR_MODE, False))): bool,
+                _opt(CONF_AIR_TEMP_SENSOR, d): selector.EntitySelector(selector.EntitySelectorConfig(domain="sensor")),
                 vol.Optional(CONF_HEATING_COEFFICIENT, default=d.get(CONF_HEATING_COEFFICIENT, 1.0)): float,
                 # 2.18.0: normal mode / fan while controlled (empty = never changed by Power Controller)
                 vol.Optional(CONF_CONTROL_HVAC_MODE, description={"suggested_value": d.get(CONF_CONTROL_HVAC_MODE, "heat")}): str,

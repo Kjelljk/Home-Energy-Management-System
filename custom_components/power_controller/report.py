@@ -17,7 +17,7 @@ from __future__ import annotations
 from datetime import date, datetime, timedelta
 from typing import Any
 
-KEEP_DAYS = 800                    # a bit over two years
+KEEP_DAYS = 1830                   # five years (2.22.0; was 800 days)
 PERIODS = {"day": 31, "week": 26, "month": 13, "year": 5}
 CATEGORY_BY_TYPE = {
     "climate_heating": "Heating", "climate_hotwater": "Hot water", "ev_charger": "EV charging",

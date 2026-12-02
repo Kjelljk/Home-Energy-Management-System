@@ -43,6 +43,10 @@ from .const import (
     COMMIT_GRACE_COMMANDS,
     COMMIT_GRACE_S,
     HOTWATER_SENSOR_WARN_S,
+    CONF_AIR_TEMP_SENSOR,
+    CONF_FLOOR_SENSOR_MODE,
+    FLOOR_DEFAULT_AIR_C,
+    FLOOR_LEARN_MIN_DELTA_C,
     DEVICE_DEAD_S,
     ROOM_TEMP_SILENT_S,
     CONF_EV_AVAILABILITY_SWITCH,
@@ -202,7 +206,7 @@ from .shadow import ShadowEvaluator
 from .status_text import build_status, nn_name
 from .schedules import ERRORS as SCHEDULE_ERRORS, ScheduleStore
 from .storage import PowerControllerStore
-from .thermodynamics import ThermalZoneModel, seed_thermal_parameters
+from .thermodynamics import ThermalZoneModel, seed_floor_parameters, seed_thermal_parameters
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -235,7 +239,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.shadow_plan_start: datetime | None = None
         # 2.20.0: consumption report and benchmark (reference run that ignores prices)
         self.consumption = ConsumptionLedger()
-        self._consumption_backfilled = False
+        self._consumption_backfill_days = 0
         self.reference = ShadowEvaluator()
         self.reference.same_capacity = False
         self.reference_planner = EnergyPlanner()
@@ -350,6 +354,8 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._ev_last_action: dict[str, str] = {}
         self._last_switch_ts: dict[str, datetime] = {}
         self._last_zone_sample: dict[str, tuple[datetime, float]] = {}
+        self.zone_sensors: dict[str, list[str]] = {}     # 2.21.1: room thermometers the zone model learned from
+        self._zone_power_acc: dict[str, list] = {}       # 2.22.0: zone -> [sum kW, readings, any assumed]
         self._legionella_high_minutes: dict[str, float] = {}
         self._day_energy_kwh: dict[str, float] = {}
         self._day_runtime_h: dict[str, float] = {}
@@ -417,7 +423,10 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.reference = ShadowEvaluator.from_dict(saved.get("reference"))
         self.reference.same_capacity = False
         self.consumption = ConsumptionLedger.from_dict(saved.get("consumption"))
-        self._consumption_backfilled = bool(saved.get("consumption_backfilled"))
+        # 2.22.0: how many days back the meter statistics were read (400 before 2.22.0) – read again
+        # further back once; days already in the ledger are never touched
+        self._consumption_backfill_days = int(saved.get("consumption_backfill_days")
+                                              or (400 if saved.get("consumption_backfilled") else 0))
         self.plan_history = list(saved.get("plan_history", []))[-168:]
         for aid, adata in saved.get("appliance_models", {}).items():
             try:
@@ -785,6 +794,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._step_advice_history = [float(x) for x in rt.get("step_advice_history", [])][-7:]
         self._step_advice_day = str((self.step_advice or {}).get("ts", ""))[:10]
         self.warmup_margin.update({k: int(v) for k, v in rt.get("warmup_margin", {}).items() if str(v).isdigit()})
+        self.zone_sensors.update({k: [str(x) for x in v] for k, v in rt.get("zone_sensors", {}).items() if isinstance(v, list)})
         for k, v in rt.get("temp_offset", {}).items():
             try:
                 self.temp_offset[k] = max(-TEMP_OFFSET_MAX, min(TEMP_OFFSET_MAX, float(v)))
@@ -844,6 +854,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "step_advice": self.step_advice,
             "step_advice_history": list(self._step_advice_history),
             "warmup_margin": dict(self.warmup_margin),
+            "zone_sensors": dict(self.zone_sensors),
             "temp_offset": dict(self.temp_offset),
             "ev_deadline_enabled": dict(self.ev_deadline_enabled),
             "ev_min_soc_enabled": dict(self.ev_min_soc_enabled),
@@ -859,7 +870,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         d["shadow"] = self.shadow.to_dict()
         d["reference"] = self.reference.to_dict()
         d["consumption"] = self.consumption.to_dict()
-        d["consumption_backfilled"] = self._consumption_backfilled
+        d["consumption_backfill_days"] = self._consumption_backfill_days
         d["plan_history"] = self.plan_history[-168:]
         d["day_counters"] = {"day": self._day_key, "energy": self._day_energy_kwh, "runtime": self._day_runtime_h}
         return d
@@ -1078,7 +1089,8 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     # what a device needs to work, per type: (config key, label, also stale when no new value)
     WATCHED_ENTITIES = {
         DeviceType.CLIMATE_HEATING: [(CONF_TARGET_ENTITY, "the heater", False), (CONF_POWER_SENSOR, "the power sensor", False),
-                                     (CONF_ROOM_TEMP_SENSOR, "the room thermometer", True)],
+                                     (CONF_ROOM_TEMP_SENSOR, "the room thermometer", True),
+                                     (CONF_AIR_TEMP_SENSOR, "the air thermometer", True)],
         DeviceType.EV_CHARGER: [(CONF_TARGET_ENTITY, "Charge Control", False), (CONF_EV_STATUS_SENSOR, "the connector status", False),
                                 (CONF_POWER_SENSOR, "the power sensor", False)],
         DeviceType.SWITCH: [(CONF_TARGET_ENTITY, "the switch", False), (CONF_POWER_SENSOR, "the power sensor", False)],
@@ -2187,13 +2199,17 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 sleep_72h=sleep_72h,
                 comfort_lead_min=max(comfort_lead_minutes(zone.status) if self.room_type(eid) == ROOM_LIVING else 0,
                                      self.warmup_margin.get(zid, 0)),
-                zone_id=zid, alpha=zone.alpha, beta=zone.beta,
+                # 2.21.1: an unreliable model (stuck at a bound) plans with its start values
+                zone_id=zid, alpha=zone.plan_params[0], beta=zone.plan_params[1],
                 heating_coefficient=float(d.get(CONF_HEATING_COEFFICIENT, 1.0)),
                 current_temp=self._read_float(d.get(CONF_ROOM_TEMP_SENSOR)) or 20.0,
                 oot_temp=self._read_float(d.get(CONF_OOT_TEMP_ENTITY)) or 10.0,
                 target_temps_72h=[comfort if m else eco for m in mask],
                 eco_temp=eco,
                 heater_kind=d.get(CONF_HEATER_KIND, HEATER_ON_OFF),
+                # 2.22.0: a floor sensor zone loses heat to the room air
+                floor=self.zone_is_floor(zid),
+                ref_temp_c=self.zone_ref_temp(zid, 0.0) if self.zone_is_floor(zid) else None,
                 # used when NOT committed: the device's own setpoint decides its consumption
                 hold_setpoint=self._climate_setpoint(d.get(CONF_TARGET_ENTITY)),
             )
@@ -2312,11 +2328,13 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             _LOGGER.exception("Consumption ledger failed")
 
     async def _async_backfill_consumption(self) -> None:
-        """Once: daily totals for the last 400 days from the grid meter's statistics."""
-        if self._consumption_backfilled:
+        """Once: daily totals for up to five years back from the grid meter's long-term statistics
+        (Home Assistant keeps them without a time limit). Only days not in the ledger are added."""
+        from .report import KEEP_DAYS
+        if self._consumption_backfill_days >= KEEP_DAYS:
             return
         now = dt_util.now()
-        start = (now - timedelta(days=400)).replace(hour=0, minute=0, second=0, microsecond=0)
+        start = (now - timedelta(days=KEEP_DAYS)).replace(hour=0, minute=0, second=0, microsecond=0)
         today = now.replace(hour=0, minute=0, second=0, microsecond=0)
         hours = await self._async_meter_hour_stats(start, today)
         if hours is None:
@@ -2325,7 +2343,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         for ts, kwh in hours:
             days[ts.date()] = days.get(ts.date(), 0.0) + kwh
         added = sum(1 for d, k in days.items() if self.consumption.backfill_day(d, k))
-        self._consumption_backfilled = True
+        self._consumption_backfill_days = KEEP_DAYS
         _LOGGER.info("Consumption report: %d earlier days filled from the meter's statistics", added)
         self.schedule_save()
 
@@ -2858,7 +2876,38 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         cfg = self.zone_cfg.get(zid)
         if not cfg:
             return None
+        if self.zone_is_floor(zid):             # 2.22.0: the zone's temperature is a heated floor's
+            return seed_floor_parameters(cfg.get("area", 30.0))
         return seed_thermal_parameters(cfg.get("area", 30.0), cfg.get("insulation", InsulationClass.STANDARD))
+
+    # ------------------------------------------------------------------ floor heating (2.22.0)
+    def is_floor(self, eid: str) -> bool:
+        d = self.device_cfg(eid)
+        return d.get(CONF_DEVICE_TYPE) == DeviceType.CLIMATE_HEATING and bool(d.get(CONF_FLOOR_SENSOR_MODE))
+
+    def zone_devices(self, zid: str) -> list[str]:
+        return [eid for eid in self.device_entries
+                if self.device_cfg(eid).get(CONF_DEVICE_TYPE) == DeviceType.CLIMATE_HEATING
+                and (self.device_cfg(eid).get(CONF_ZONE_ID) or "default_zone") == zid]
+
+    def zone_is_floor(self, zid: str) -> bool:
+        devs = self.zone_devices(zid)
+        return bool(devs) and any(self.is_floor(e) for e in devs)
+
+    def air_temp_c(self, eid: str) -> float | None:
+        """The room air around a heated floor (its own air sensor), None when missing / silent 3 h."""
+        ent = self.device_cfg(eid).get(CONF_AIR_TEMP_SENSOR)
+        if not ent or self._silent_s(ent, dt_util.now()) > ROOM_TEMP_SILENT_S:
+            return None
+        return self._read_float(ent)
+
+    def zone_ref_temp(self, zid: str, t_out: float) -> float:
+        """What the zone loses heat to: the air for a floor zone (assumed 20 °C without a sensor),
+        else the outdoor temperature."""
+        if not self.zone_is_floor(zid):
+            return t_out
+        airs = [a for a in (self.air_temp_c(e) for e in self.zone_devices(zid)) if a is not None]
+        return sum(airs) / len(airs) if airs else FLOOR_DEFAULT_AIR_C
 
     async def async_thermal_model(self, zone_id: str, action: str, heat_capacity_kwh_per_c: float | None = None,
                                   heat_loss_w_per_c: float | None = None, freeze: bool | None = None) -> None:
@@ -2913,6 +2962,9 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                              "heating_coefficient": float(self.device_cfg(e).get(CONF_HEATING_COEFFICIENT, 1.0)),
                              "heater_kind": self.device_cfg(e).get(CONF_HEATER_KIND, HEATER_ON_OFF)} for e in devs],
                 "room_temp": round(sum(temps) / len(temps), 2) if temps else None,
+                "floor": self.zone_is_floor(zid),                        # 2.22.0
+                "air_temp": (lambda a: round(a, 2) if a is not None else None)(
+                    next((self.air_temp_c(e) for e in self.zone_devices(zid) if self.air_temp_c(e) is not None), None)),
                 "window_sensor": wins[0] if wins else None, "window_sensors": wins,
                 "window_open": bool(open_wins), "windows_open": open_wins,
                 "predicted_24h": pred,
@@ -3685,22 +3737,57 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if not temps:
                 continue
             t_curr = sum(temps) / len(temps)
+            # 2.21.1: another room thermometer -> the old model describes another reading; start again.
+            # 2.22.0: so does switching to / from floor-sensor mode (another kind of model, other start values)
+            floor = self.zone_is_floor(zid)
+            sensors = sorted(str(self.device_cfg(e).get(CONF_ROOM_TEMP_SENSOR)) for e in zone_devs
+                             if self.device_cfg(e).get(CONF_ROOM_TEMP_SENSOR)) + (["floor"] if floor else [])
+            known = self.zone_sensors.get(zid)
+            seed = self.zone_seed(zid)
+            fresh_floor = (known is None or "floor" not in known) and floor
+            if not zone.manual and ((known is not None and known != sensors) or (fresh_floor and seed
+                                                                              and (zone.seed_alpha, zone.seed_beta) != seed)):
+                _LOGGER.info("Zone %s: room temperature sensor / floor mode changed (%s -> %s) – thermal model reset",
+                             zid, known, sensors)
+                if seed:
+                    zone.seed_alpha, zone.seed_beta = seed
+                zone.reset()
+                self.warmup_margin.pop(zid, None)
+                self._last_zone_sample.pop(zid, None)
+                self._zone_power_acc.pop(zid, None)
+            self.zone_sensors[zid] = sensors
             # 2.18.0: a heater in another mode / fan delivers other heat than the model assumes -> no learning
             window_open = bool(self.open_windows(self.zone_windows.get(zid))) or self.zone_modes_off_normal(zid)
             prev = self._last_zone_sample.get(zid)
+            # 2.22.0: the heat over the step is the AVERAGE of the power read every minute – an on/off
+            # heater read once per step is 0 or full power by chance, which teaches the model nonsense
+            powers = [self.device_power(e) for e in zone_devs]
+            acc = self._zone_power_acc.setdefault(zid, [0.0, 0, False])
+            acc[0] += sum(kw * float(self.device_cfg(e).get(CONF_HEATING_COEFFICIENT, 1.0))
+                          for e, (kw, _src) in zip(zone_devs, powers))
+            acc[1] += 1
+            # 2.21.1: "assumed" power (no power sensor, no heating/idle from the device) is what the
+            # plan allows, not what the heater did – learning from it confirms the plan's own guess
+            acc[2] = acc[2] or any(src == "assumed" for _kw, src in powers)
             if prev is None or window_open:
                 if window_open:
                     zone.skipped += 1
                 self._last_zone_sample[zid] = (now, t_curr)
+                self._zone_power_acc.pop(zid, None)
                 continue
             dt_h = (now - prev[0]).total_seconds() / 3600.0
             if dt_h >= 0.24:
-                heat_kw = sum(
-                    self.get_device_live_power_kw(e) * float(self.device_cfg(e).get(CONF_HEATING_COEFFICIENT, 1.0))
-                    for e in zone_devs
-                )
-                zone.update_rls(prev[1], t_curr, t_out, heat_kw, dt_h, window_open=False, now=now)
+                heat_kw = acc[0] / max(1, acc[1])
+                assumed = acc[2]
+                self._zone_power_acc.pop(zid, None)
                 self._last_zone_sample[zid] = (now, t_curr)
+                # a floor held at its setpoint by the thermostat: the reading barely moves -> nothing to learn
+                holding = floor and abs(t_curr - prev[1]) < FLOOR_LEARN_MIN_DELTA_C
+                if assumed or holding:
+                    zone.skipped += 1
+                    continue
+                zone.update_rls(prev[1], t_curr, self.zone_ref_temp(zid, t_out), heat_kw, dt_h,
+                                window_open=False, now=now)
 
         for eid in self.device_entries:
             d = self.device_cfg(eid)
@@ -3793,7 +3880,8 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                      "current_temp": cfg_value(CONF_ROOM_TEMP_SENSOR), "comfort_temp": cfg_value(CONF_COMFORT_TEMP_ENTITY),
                      "eco_temp": cfg_value(CONF_ECO_TEMP_ENTITY), "comfort_during": d.get(CONF_COMFORT_DURING),
                      "temp_offset": self.temp_offset.get(eid, 0.0),
-                     "heater_kind": d.get(CONF_HEATER_KIND, HEATER_ON_OFF)}
+                     "heater_kind": d.get(CONF_HEATER_KIND, HEATER_ON_OFF),
+                     "floor_sensor_mode": self.is_floor(eid), "air_temp": self.air_temp_c(eid) if self.is_floor(eid) else None}
         elif dtype == DeviceType.CLIMATE_HOTWATER:
             extra = {"current_temp": cfg_value(CONF_WATER_TEMP_SENSOR), "nominal_temp": cfg_value(CONF_NOMINAL_TEMP_ENTITY),
                      "min_temp": cfg_value(CONF_MIN_TEMP_ENTITY),
@@ -4081,6 +4169,14 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "voltages": {lbl: cfg.get(k) for lbl, k in (("L1-L2", CONF_VOLTAGE_L12_SENSOR), ("L2-L3", CONF_VOLTAGE_L23_SENSOR), ("L3-L1", CONF_VOLTAGE_L31_SENSOR))},
             "devices": {eid: self.own_entity_id("sensor", f"{eid}_power") for eid in self.device_entries},
         }
+        # 2.22.0: the entity behind each tile on the panel – a click opens Home Assistant's history dialog
+        hub_id = self.hub_entry.entry_id
+        tile_entities = {key: self.own_entity_id("sensor", f"{hub_id}_{key}") for key in (
+            "energy_this_hour", "monthly_max", "energy_price", "monthly_cost", "capacity_charge", "grid_tariff",
+            "norgespris_remaining", "shadow_benefit", "monthly_energy")}
+        grid_st = self.hass.states.get(cfg.get(CONF_ACTIVE_POWER_SENSOR) or "")
+        grid_age = None if grid_st is None or grid_st.state in ("unknown", "unavailable") \
+            else round(max(0.0, (dt_util.utcnow() - self._last_seen(grid_st)).total_seconds()), 1)
         devices = []
         for eid in self.device_entries:
             a = self.device_attributes(eid)
@@ -4112,6 +4208,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "norgespris": pe.norgespris_status(now, self.energy_this_hour_kwh),
             "flow": flow,
             "history_entities": history_entities,
+            "tile_entities": tile_entities,
             "plan_history": self.plan_history[-168:],
             "price_model": PRICE_MODEL_LABELS.get(pe.price_model, str(pe.price_model)),
             "plan": {
@@ -4145,6 +4242,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "schedules": self.schedules_payload(),
             "kpi": {
                 "grid_power_kw": round(self.grid_power_kw, 3),
+                "grid_seen_age_s": grid_age,                 # 2.22.0: seconds since the grid sensor last reported
                 "limit_now_kw": self.limit_now_kw,
                 "energy_this_hour_kwh": round(self.energy_this_hour_kwh, 3),
                 "energy_projected_kwh": self.energy_projected_kwh,

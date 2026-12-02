@@ -1595,3 +1595,94 @@ def test_v2210_device_dead_notification(coordinator):
     assert [d[0] for d in dead] == ["the room thermometer"] and not dead[0][2]
     msg = c._notification_conditions(NOW)["device_dead:HX"]["message"]
     assert "no new reading" in msg and "4.0 h" in msg and "last value" in msg
+
+
+def test_v2211_zone_learning_guards(coordinator):
+    import asyncio
+    from custom_components.power_controller.const import DeviceType, PhasePair
+    c = coordinator
+    st = {}
+    old_get = c.hass.states.get
+    c.hass.states = type("S", (), {"get": staticmethod(lambda e: st.get(e) or old_get(e))})()
+    c.register_subentry(_Entry("BX", "Bad", {
+        "entry_type": "device", "device_type": DeviceType.CLIMATE_HEATING, "phase_pair": PhasePair.L1_L2,
+        "nominal_power_kw": 0.95, "zone_id": "zb", "target_entity": "climate.bad", "room_temp_sensor": "sensor.floor"}))
+    from custom_components.power_controller.thermodynamics import ThermalZoneModel
+    zid = "zb"
+    zone = c.zones[zid] = ThermalZoneModel(zone_id=zid, alpha=2.0, beta=0.08)
+    st["climate.bad"] = _State("heat", {"temperature": 22})          # no hvac_action, no power sensor
+    st["sensor.floor"] = _State(29.0, {"unit_of_measurement": "°C"})
+    st["sensor.air"] = _State(21.0, {"unit_of_measurement": "°C"})
+    from custom_components.power_controller.const import DeviceAllocation, DistStatus
+    c.allocations["BX"] = DeviceAllocation("BX", 0.95, 0.95, DistStatus.HOLD, reason="planned")
+    assert c.device_power("BX")[1] == "assumed"
+    c._async_watch_climate_modes = lambda now: asyncio.sleep(0)
+    c.schedule_save = lambda: None
+    c.async_run_planner = lambda *a, **k: asyncio.sleep(0)
+    zone.samples, skipped = 0, zone.skipped
+    asyncio.run(c._async_run_slow_loop(NOW))
+    asyncio.run(c._async_run_slow_loop(NOW + timedelta(minutes=16)))
+    assert zone.samples == 0 and zone.skipped > skipped              # assumed power teaches nothing
+    assert c.zone_sensors[zid] == ["sensor.floor"]
+    # another room sensor -> model reset
+    zone.samples, zone.alpha = 250, 0.05
+    c.device_entries["BX"].data["room_temp_sensor"] = "sensor.air"
+    asyncio.run(c._async_run_slow_loop(NOW + timedelta(minutes=32)))
+    assert zone.samples == 0 and zone.alpha == zone.seed_alpha
+    assert c.zone_sensors[zid] == ["sensor.air"]
+
+
+def test_v2220_floor_zone_learning(coordinator):
+    import asyncio
+    from custom_components.power_controller.const import DeviceType, PhasePair
+    from custom_components.power_controller.thermodynamics import ThermalZoneModel, seed_floor_parameters
+    c = coordinator
+    st = {}
+    old_get = c.hass.states.get
+    c.hass.states = type("S", (), {"get": staticmethod(lambda e: st.get(e) or old_get(e))})()
+    c.zone_cfg["zf"] = {"name": "Bad", "area": 10.0, "insulation": "standard", "window": []}
+    zone = c.zones["zf"] = ThermalZoneModel(zone_id="zf", alpha=2.857, beta=0.08)   # a room's seed
+    c.register_subentry(_Entry("FX", "Bad", {
+        "entry_type": "device", "device_type": DeviceType.CLIMATE_HEATING, "phase_pair": PhasePair.L1_L2,
+        "nominal_power_kw": 0.95, "zone_id": "zf", "target_entity": "climate.bad",
+        "room_temp_sensor": "sensor.floor", "floor_sensor_mode": True, "air_temp_sensor": "sensor.air"}))
+    st["climate.bad"] = _State("heat", {"temperature": 28, "hvac_action": "heating"})
+    st["sensor.floor"] = _State(27.0, {"unit_of_measurement": "°C"})
+    st["sensor.air"] = _State(21.5, {"unit_of_measurement": "°C"})
+    c._async_watch_climate_modes = lambda now: asyncio.sleep(0)
+    c.schedule_save = lambda: None
+    assert c.zone_is_floor("zf") and c.zone_ref_temp("zf", -5.0) == 21.5
+    # the zone switches to the floor model's start values
+    asyncio.run(c._async_run_slow_loop(NOW))
+    assert (zone.seed_alpha, zone.seed_beta) == seed_floor_parameters(10.0) and zone.alpha == zone.seed_alpha
+    assert c.zone_sensors["zf"] == ["sensor.floor", "floor"]
+    # heating: the floor rises 0.3 °C in a step -> learned, against the AIR (not outdoors)
+    import custom_components.power_controller.coordinator as cm
+    seen = {}
+    orig = zone.update_rls
+    zone.update_rls = lambda *a, **k: seen.setdefault("args", a)
+    for i in range(1, 16):
+        st["sensor.floor"].state = str(27.0 + 0.02 * i)
+        st["sensor.floor"].last_updated = NOW
+        asyncio.run(c._async_run_slow_loop(NOW + cm.timedelta(minutes=i)))
+    assert seen["args"][2] == 21.5 and abs(seen["args"][3] - 0.95) < 1e-6
+    # thermostat holding the floor: no step learned
+    zone.update_rls = orig
+    seen.clear()
+    zone.update_rls = lambda *a, **k: seen.setdefault("args", a)
+    sk = zone.skipped
+    for i in range(16, 32):
+        st["climate.bad"].attributes["hvac_action"] = "heating" if i % 2 else "idle"
+        asyncio.run(c._async_run_slow_loop(NOW + cm.timedelta(minutes=i)))
+    assert "args" not in seen and zone.skipped > sk
+    # the plan spec carries the floor flag and the air temperature
+    a = c.device_attributes("FX")
+    assert a["floor_sensor_mode"] is True and a["air_temp"] == 21.5
+    tz = next(z for z in c.thermal_zones_payload() if z["zone_id"] == "zf")
+    assert tz["floor"] is True and tz["air_temp"] == 21.5
+
+
+def test_v2220_overview_tiles_and_grid_age(coordinator):
+    p = coordinator.overview_payload()
+    assert set(p["tile_entities"]) >= {"energy_this_hour", "monthly_max", "energy_price", "monthly_cost"}
+    assert "grid_seen_age_s" in p["kpi"]

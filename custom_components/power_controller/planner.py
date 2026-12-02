@@ -37,6 +37,7 @@ from .const import (
     HOTWATER_LEGIONELLA_C,
     HOTWATER_LEGIONELLA_HOURS,
     MAX_PREHEAT_C,
+    FLOOR_MAX_PREHEAT_C,
     NOMINAL_VOLTAGE_IT,
     PLANNER_TIME_LIMIT_S,
     PLANNING_HORIZON_HOURS,
@@ -289,9 +290,10 @@ class EnergyPlanner:
             beta = float(dev.get("beta", 0.05))
             hold = dev.get("hold_setpoint")
             tgt = self._hourly_series(dev.get("target_temps_72h"), H, spp, 20.0)
+            t_ref = self._ref_series([dev], t_out, H)
             for t in range(H):
                 sp = float(dev.get("oot_temp", 10.0)) if away[t] else (float(hold) if hold is not None else tgt[t])
-                out[t] = min(p_nom, max(0.0, beta * (sp - t_out[t]) / alpha))
+                out[t] = min(p_nom, max(0.0, beta * (sp - t_ref[t]) / alpha))
         elif dtype == DeviceType.CLIMATE_HOTWATER:
             per_h = float(dev.get("daily_quota_hours", 3.0)) * p_nom / 24.0
             out = [per_h * (0.2 if away[t] else 1.0) for t in range(H)]
@@ -426,6 +428,12 @@ class EnergyPlanner:
         return last is None or (now - last) >= timedelta(days=7)
 
     @staticmethod
+    def _ref_series(devs: list[dict], t_out: list[float], H: int) -> list[float]:
+        """The temperature a zone loses heat to: the room air for a floor sensor zone (2.22.0), else outdoors."""
+        refs = [float(d["ref_temp_c"]) for d in devs if d.get("ref_temp_c") is not None]
+        return [sum(refs) / len(refs)] * H if refs else list(t_out[:H])
+
+    @staticmethod
     def _simulate(temp0: float, decay: float, gain: float, cout: float, heat_kw: list[float], t_out: list[float]) -> list[float]:
         temps, temp = [], float(temp0)
         for t in range(len(t_out)):
@@ -483,6 +491,9 @@ class EnergyPlanner:
         zone_meta: dict[str, dict] = {}
         for zid, zdevs in zones.items():
             ref = zdevs[0]
+            # 2.22.0: a floor measured by its floor sensor loses heat to the room air, not outdoors
+            t_ref = self._ref_series(zdevs, t_out, H)
+            preheat = FLOOR_MAX_PREHEAT_C if any(d.get("floor") for d in zdevs) else MAX_PREHEAT_C
             alpha = float(ref.get("alpha", 1.5))
             beta = float(ref.get("beta", 0.05))
             decay, gain, cout = thermal_coeffs(alpha, beta, dt)
@@ -526,7 +537,7 @@ class EnergyPlanner:
             ref = []
             prev = temp0
             for t in range(H):
-                prev = max(req_end[t], decay * prev + cout * float(t_out[t]))
+                prev = max(req_end[t], decay * prev + cout * float(t_ref[t]))
                 ref.append(prev)
             for t in range(H):
                 eq = {T + t: 1.0}
@@ -534,15 +545,15 @@ class EnergyPlanner:
                     eq[T + t - 1] = -decay
                 for d in zdevs:
                     eq[p_idx[d["entry_id"]] + t] = -gain * float(d.get("heating_coefficient", 1.0))
-                E.add(eq, cout * t_out[t] + (decay * temp0 if t == 0 else 0.0))
+                E.add(eq, cout * t_ref[t] + (decay * temp0 if t == 0 else 0.0))
                 R.add({T + t: -1.0, s_lo + t: -1.0}, -req_end[t])
                 if sleep[t] and not away[t]:
                     # a firm limit: dearer than missing comfort, so the warm-up waits for the wake-up
                     R.add({T + t: 1.0, s_hi + t: -1.0, s_sleep + t: -1.0}, max(req[t], ref[t]))
                     R.add({s_hi + t: 1.0}, 0.0)
                 else:
-                    R.add({T + t: 1.0, s_hi + t: -1.0}, max(req_end[t] + MAX_PREHEAT_C, ref[t]))
-            zone_meta[zid] = dict(decay=decay, gain=gain, cout=cout, temp0=temp0, req=req, s_lo=s_lo)
+                    R.add({T + t: 1.0, s_hi + t: -1.0}, max(req_end[t] + preheat, ref[t]))
+            zone_meta[zid] = dict(decay=decay, gain=gain, cout=cout, temp0=temp0, req=req, s_lo=s_lo, t_ref=t_ref)
 
         # --- device specific constraints
         ev_info: dict[str, dict] = {}
@@ -645,7 +656,7 @@ class EnergyPlanner:
             zdevs = zones[zid]
             heat = [sum(result.plans[d["entry_id"]][t] * float(d.get("heating_coefficient", 1.0)) for d in zdevs)
                     for t in range(H)]
-            temps = self._simulate(meta["temp0"], meta["decay"], meta["gain"], meta["cout"], heat, t_out)
+            temps = self._simulate(meta["temp0"], meta["decay"], meta["gain"], meta["cout"], heat, meta["t_ref"])
             for d in zdevs:
                 eid = d["entry_id"]
                 result.predicted_temps[eid] = [round(v, 2) for v in temps]
@@ -899,10 +910,11 @@ class EnergyPlanner:
                 alpha = float(dev.get("alpha", 1.5)) * float(dev.get("heating_coefficient", 1.0))
                 beta = float(dev.get("beta", 0.05))
                 tgt = self._hourly_series(dev.get("target_temps_72h"), H, spp, 20.0)
+                t_ref = self._ref_series([dev], t_out, H)
                 req = []
                 for t in range(H):
                     req.append(float(dev.get("oot_temp", 10.0)) if away[t] else tgt[t])
-                    need = max(0.0, beta * (req[t] - t_out[t]) / max(alpha, 1e-3))
+                    need = max(0.0, beta * (req[t] - t_ref[t]) / max(alpha, 1e-3))
                     plan[t] = min(p_nom, need, rem_h[t // spp] / dt)
                     rem_h[t // spp] -= plan[t] * dt
                 result.setpoints[eid] = [round(r * 2) / 2 for r in req]
