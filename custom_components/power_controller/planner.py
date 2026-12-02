@@ -717,6 +717,14 @@ class EnergyPlanner:
         T = V.add(H, lb=-np.inf)
         s_lo = V.add(H, cost=w * dt)
         top = HOTWATER_LEGIONELLA_C + 5.0
+        # 2.21.0: the tank is a store. The floor is the minimum temperature (the water must never be
+        # colder when it is drawn); the ceiling is the nominal temperature – the most the heater's own
+        # thermostat gives when the switch is on. Between them the planner heats in cheap hours and
+        # lets the draws use the stored heat through the dear ones. A legionella cycle may go above
+        # nominal; afterwards the ceiling follows the tank cooling down from it (never infeasible).
+        nominal = float(dev.get("nominal_temp", 65.0))
+        leg_slots = set(info["legionella"])
+        passive = float(temp0)
         for t in range(H):
             eq = {T + t: 1.0, base_i + t: -gain}
             if t > 0:
@@ -724,7 +732,13 @@ class EnergyPlanner:
             E.add(eq, -gain * draw_kw[t] + cout * HOTWATER_AMBIENT_C + (decay * float(temp0) if t == 0 else 0.0))
             req = float(dev.get("oot_temp", 15.0)) if away[t] else mins[t]
             R.add({T + t: -1.0, s_lo + t: -1.0}, -req)
-            R.add({T + t: 1.0}, max(top, float(temp0)))
+            if t in leg_slots:
+                passive = max(top, passive)
+                ceiling = passive
+            else:
+                passive = decay * passive - gain * draw_kw[t] + cout * HOTWATER_AMBIENT_C
+                ceiling = max(nominal, passive)
+            R.add({T + t: 1.0}, ceiling)
         info["model"] = dict(decay=decay, gain=gain, cout=cout, temp0=float(temp0), draw_kw=draw_kw)
         return info
 

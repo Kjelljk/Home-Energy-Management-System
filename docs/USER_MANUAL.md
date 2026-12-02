@@ -163,8 +163,13 @@ L1-L3 on a 230 V IT grid) and its **nominal power / current**.
 |---|---|
 | Entity to Control | the switch or water-heater/climate entity |
 | Water Temperature Sensor (recommended) | the tank temperature – lets Power Controller learn standby loss and your use, and check legionella |
-| Nominal / Minimum Operating Temperature Entity | the normal and the lowest allowed tank temperature |
+| Nominal / Minimum Operating Temperature Entity | nominal: the most the heater's own thermostat gives when switched on; minimum: the lowest temperature you accept at the tap |
 | Daily Runtime Quota Fallback | hours per day used while nothing is learned (or without a sensor) |
+
+The tank is used as a **store**: the plan heats it towards the nominal temperature in cheap hours
+and lets the use draw it down towards the minimum through the dear hours. It only heats in a dear hour
+when the stored heat cannot last until the next cheap hours. So the tank is often well below nominal in
+the afternoon – that is intended. A legionella cycle goes above nominal once a week.
 
 If the tank sensor has been silent for 30 minutes you get a warning. After 2 hours without a
 temperature the heater goes into **hot-water safe mode** and heats, so you are never without hot water.
@@ -554,6 +559,7 @@ per hour (once a day for decisions), and each message has an *Ignore today* butt
 | **Heater set back to its normal mode / fan** | The room got too cold with a manual fan or mode. Set it again if you need it quiet. |
 | **Tomorrow's prices are missing** | Check the Nord Pool integration (the plan uses the forecast meanwhile). |
 | **Water heater sensor not reporting / safe mode** | Check the tank sensor; the heater heats to be safe. |
+| **Device not reporting** | A heater, charger, switch or sensor has been unavailable for 30 min (a room thermometer: no reading for 3 h). Check the device, its integration and the network. If the control entity is dead, Power Controller cannot control the device. |
 | **This hour will exceed the capacity step** | Something not controlled uses a lot of power; turn something off if you can. |
 | **Higher capacity step – your approval is needed** | Check the grid operator's app; **Accept** or keep the step. |
 | **A higher capacity step would pay off** | **Accept** for this month, or ignore. |
