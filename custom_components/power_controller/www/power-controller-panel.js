@@ -14,7 +14,7 @@
  * Data: websocket "power_controller/overview" every 10 s; recorder history/statistics every 60 s.
  * Styling: Home Assistant theme variables only. No external dependencies.
  */
-const PCP_VERSION = "2.22.0";
+const PCP_VERSION = "2.22.1";
 const PCP_IMG = "/power_controller_frontend/img";
 const PCP_COLORS = ["#f97316", "#8b5cf6", "#06b6d4", "#22c55e", "#ec4899", "#eab308", "#3b82f6", "#14b8a6", "#ef4444", "#a855f7"];
 const PCP_STATUS = {
@@ -977,7 +977,9 @@ class PowerControllerPanel extends HTMLElement {
     const r = this.shadowRoot, k = d.kpi, pn = k.price_now || {}, np = d.norgespris || {}, te = d.tile_entities || {};
     r.getElementById("kpis-pr").innerHTML = this._kpiHtml([
       ["Price now", pF(pn.total), "NOK/kWh", `incl. VAT · ${pE(d.price_model)}`, null, null, "", te.energy_price],
-      ["Energy part", pF(pn.energy), "NOK/kWh", "after price model + mark-up", null, null, "", te.energy_price],
+      ["Energy part", pF(pn.energy), "NOK/kWh", `after price model + mark-up${pn.spot === undefined || pn.spot === null ? "" : `
+        <div class="k-x"><span title="Spot + electricity support (strømstøtte), whatever price model you use">With electricity support</span><b class="num">${pF(pn.energy_with_support)}</b></div>
+        <div class="k-x"><span>Spot${pn.spot_forecast ? " (forecast)" : ""}</span><b class="num">${pF(pn.spot)} <small>ex VAT · ${pF(pn.spot_vat)} incl.</small></b></div>`}`, null, null, "", te.energy_price],
       ["Grid part", pF(pn.grid), "NOK/kWh", `energy charge + fees${pn.period ? ` · ${pE(pn.period)}` : ""}`, null, null, "", te.grid_tariff],
       ["Capacity charge", pNok(k.capacity_charge_nok), "NOK", `this month · top-3 ${pF(k.top3_mean_kw)} kWh/h`, null, null, "", te.capacity_charge],
       ["Month to date", pNok(k.month_cost_nok), "NOK", `${pNok(k.month_energy_kwh)} kWh`, null, null, "", te.monthly_cost],
@@ -2513,6 +2515,9 @@ class PowerControllerPanel extends HTMLElement {
     .sdot{position:absolute;top:12px;right:12px;width:10px;height:10px;border-radius:50%;background:var(--disabled-text-color,#999);box-shadow:0 0 0 3px color-mix(in srgb, currentColor 0%, transparent)}
     .k-v small{font-size:13px;color:var(--secondary-text-color);font-weight:500;margin-left:3px}
     .k-s{font-size:12px;color:var(--secondary-text-color);margin-top:4px}
+    .k-x{display:flex;justify-content:space-between;gap:8px;margin-top:3px}
+    .k-x b{color:var(--primary-text-color);font-weight:600}
+    .k-x small{font-weight:400;color:var(--secondary-text-color)}
     .bar{height:6px;border-radius:6px;background:var(--pc-soft);margin-top:10px;overflow:hidden}.bar i{display:block;height:100%;border-radius:6px}
     .pos{color:var(--success-color)}.neg{color:var(--error-color)}
     .row{display:grid;grid-template-columns:minmax(0,2.2fr) minmax(0,1fr);gap:14px;margin-bottom:14px}

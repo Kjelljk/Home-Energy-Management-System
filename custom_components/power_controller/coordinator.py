@@ -4087,11 +4087,22 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             periods_72h = aligned(ps.grid_period_72h) if ps.grid_period_72h else []
             i = plan_index(ps.timestamps[0], now)
             if i < len(ps.total_price_72h):
+                # 2.22.1: the energy part includes the supplier's mark-up (as its subtitle and the
+                # chart's energy bars say); the grid part is what is left. Also shown: the energy
+                # price with strømstøtte (whatever the price model) and the raw spot price.
+                markup = pe.supplier_list(now.date()).supplier_markup_nok
+                raw = float(ps.raw_spot_72h[i])
+                month_kwh = pe.monthly_energy_kwh + self.energy_this_hour_kwh
+                energy_now = round((ps.spot_after_support_72h[i] + markup) * vat, 4)
                 price_now = {
                     "total": ps.total_price_72h[i],
-                    "energy": round(ps.spot_after_support_72h[i] * vat, 4),
-                    "grid": round((ps.total_price_72h[i] - ps.spot_after_support_72h[i] * vat), 4),
+                    "energy": energy_now,
+                    "grid": round(ps.total_price_72h[i] - energy_now, 4),
                     "period": ps.grid_period_72h[i] if ps.grid_period_72h else None,
+                    "energy_with_support": round((pe.spot_with_support(raw, month_kwh, now.date()) + markup) * vat, 4),
+                    "spot": round(raw, 4),
+                    "spot_vat": round(raw * vat, 4),
+                    "spot_forecast": bool(ps.spot_is_forecast_72h[i]) if i < len(ps.spot_is_forecast_72h or []) else False,
                 }
 
         version = pe.tariff_version(now.date())

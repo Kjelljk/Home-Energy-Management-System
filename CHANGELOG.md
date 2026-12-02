@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.22.1
+
+### Price page: energy price with strømstøtte and the raw spot price
+- The **Energy part** tile also shows what the energy price would be **with electricity support
+  (strømstøtte)** – whatever price model you use (with Norgespris: what spot + support would have
+  cost now) – and the **raw spot price** now, ex VAT and incl. VAT (marked when it is a forecast).
+- Fix: the energy part now includes the supplier's mark-up, as its subtitle and the chart's energy
+  bars already said; before, the mark-up was counted in the grid part. Price now is unchanged.
+
 ## 2.22.0
 
 ### Floor heating with its own floor sensor
