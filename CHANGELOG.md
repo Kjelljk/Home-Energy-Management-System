@@ -1,5 +1,30 @@
 # Changelog
 
+## 2.21.0
+
+### Hot water: the tank is used as a store
+- **Before:** the plan kept the tank at its *nominal* temperature in every hour you were home and awake,
+  so it reheated after every draw – often in dear hours.
+- **Now:** the *minimum* temperature is the floor in every hour and the *nominal* temperature is the
+  ceiling (the most the heater's own thermostat gives when it is switched on). The heat between them
+  is used as storage: the tank is filled in cheap hours and the draws use the stored heat through the
+  dear ones. Heating in a dear hour is only planned when the stored heat cannot cover the use until
+  the next cheap hours.
+- The plan never counts on the tank going above nominal, except during a legionella cycle (and while
+  it cools down afterwards).
+- In a test with a 200 l tank, 50–65 °C and night prices of 0.30 vs. 2.00 NOK/kWh by day, the plan's
+  cost over 72 h went from 39.7 to 19.0 NOK (less standby loss too: 17.5 vs. 22.3 kWh).
+- Set the *Minimum Operating Temperature* to the lowest temperature you accept at the tap.
+
+### Notification: device not reporting
+- New warning **Device not reporting** for heaters, EV chargers, switches and appliances: the control
+  entity (climate / Charge Control / switch), the power sensor, the connector status or a simple
+  appliance's state entity has been *unavailable* (or *unknown* / missing) for 30 minutes, or a room
+  thermometer has sent no reading for 3 hours. Also shown on the device's card.
+- Power and switch entities that only report on change are not counted as dead when they are quiet.
+  Household appliances are watched by their power sensor only (their own entities are often
+  unavailable while switched off). Water heaters keep their own sensor watch.
+
 ## 2.20.1
 
 ### Arrival and departure time

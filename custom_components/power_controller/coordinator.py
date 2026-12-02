@@ -43,6 +43,8 @@ from .const import (
     COMMIT_GRACE_COMMANDS,
     COMMIT_GRACE_S,
     HOTWATER_SENSOR_WARN_S,
+    DEVICE_DEAD_S,
+    ROOM_TEMP_SILENT_S,
     CONF_EV_AVAILABILITY_SWITCH,
     CONF_EV_BATTERY_KWH,
     CONF_EV_CHARGE_SWITCH,
@@ -1073,6 +1075,55 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             out.append(f"Switch unavailable for {h['switch_silent_s'] / 60:.0f} min – cannot be controlled.")
         return out
 
+    # what a device needs to work, per type: (config key, label, also stale when no new value)
+    WATCHED_ENTITIES = {
+        DeviceType.CLIMATE_HEATING: [(CONF_TARGET_ENTITY, "the heater", False), (CONF_POWER_SENSOR, "the power sensor", False),
+                                     (CONF_ROOM_TEMP_SENSOR, "the room thermometer", True)],
+        DeviceType.EV_CHARGER: [(CONF_TARGET_ENTITY, "Charge Control", False), (CONF_EV_STATUS_SENSOR, "the connector status", False),
+                                (CONF_POWER_SENSOR, "the power sensor", False)],
+        DeviceType.SWITCH: [(CONF_TARGET_ENTITY, "the switch", False), (CONF_POWER_SENSOR, "the power sensor", False)],
+        # an appliance's own entities (e.g. Home Connect) are often unavailable while it is switched off
+        DeviceType.APPLIANCE: [(CONF_POWER_SENSOR, "the power sensor", False)],
+        DeviceType.SIMPLE_APPLIANCE: [(CONF_SA_STATE_ENTITY, "the state entity", False), (CONF_POWER_SENSOR, "the power sensor", False)],
+    }
+
+    def device_dead(self, eid: str, now: datetime | None = None) -> list[tuple[str, float, bool]]:
+        """2.21.0: entities of a device that are dead – (label, seconds, unavailable?) each.
+
+        Unavailable / unknown / missing for DEVICE_DEAD_S counts for every watched entity. A room
+        thermometer also counts when it has not reported for ROOM_TEMP_SILENT_S (HA's last_reported
+        moves on every report, also an unchanged value). Power and switch entities often report only
+        on change, so silence alone is normal for them. Water heaters have their own watch."""
+        now = now or dt_util.now()
+        d = self.device_cfg(eid)
+        try:
+            dtype = DeviceType(d.get(CONF_DEVICE_TYPE))
+        except ValueError:
+            return []
+        out = []
+        seen: set[str] = set()
+        for key, label, value_counts in self.WATCHED_ENTITIES.get(dtype, []):
+            ent = d.get(key)
+            if not ent or ent in seen:
+                continue
+            seen.add(ent)
+            st = self.hass.states.get(ent)
+            unavailable = st is None or st.state in ("unknown", "unavailable", "none", "")
+            secs = self._silent_s(ent, now, value_counts=value_counts and not unavailable)
+            if (unavailable and secs > DEVICE_DEAD_S) or (not unavailable and value_counts and secs > ROOM_TEMP_SILENT_S):
+                out.append((label, secs, unavailable))
+        return out
+
+    @staticmethod
+    def _dead_text(dead: list[tuple[str, float, bool]]) -> list[str]:
+        def dur(s: float) -> str:
+            return f"{s / 3600:.1f} h" if s >= 5400 else f"{s / 60:.0f} min"
+        return [f"{label[0].upper()}{label[1:]} ({'unavailable' if unav else 'no new reading'}) for {dur(secs)}."
+                for label, secs, unav in dead]
+
+    def device_dead_warnings(self, eid: str) -> list[str]:
+        return self._dead_text(self.device_dead(eid))
+
     def hotwater_safe_mode(self, eid: str, now: datetime | None = None) -> bool:
         return bool(self.hotwater_health(eid, now).get("safe_mode"))
 
@@ -1569,6 +1620,12 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     tail = (" Safe mode (heating regardless) starts after 2 h without a temperature."
                             if h["temp_dead"] else " Power Controller cannot switch the heater.")
                     c[f"hw_sensor_dead:{eid}"] = {"message": f"{name(eid)}: {what} has not reported for {mins:.0f} min.{tail}"}
+            dead = self.device_dead(eid, now) if dtype != DeviceType.CLIMATE_HOTWATER else []
+            if dead:
+                ctl = any(label in ("the heater", "Charge Control", "the switch") for label, _s, _u in dead)
+                tail = (" Power Controller cannot control it – check the device, its integration or the network."
+                        if ctl else " Power Controller plans and measures with the last value it got – check the sensor.")
+                c[f"device_dead:{eid}"] = {"message": f"{name(eid)}: " + " ".join(self._dead_text(dead)) + tail}
             if not self.committed.get(eid):
                 continue
             if dtype in (DeviceType.CLIMATE_HEATING, DeviceType.CLIMATE_HOTWATER):
@@ -2147,7 +2204,9 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             spec.update(
                 # None -> quota model; a reading older than 2 h is not the tank's temperature any more
                 current_temp=self.water_temp_c(d, HOTWATER_SAFE_MODE_S),
-                min_temps_72h=[nom_t if m else min_t for m in mask],
+                # 2.21.0: the minimum is the floor in every hour – the tank's heat between minimum and
+                # nominal is used as storage (was: nominal in every comfort hour)
+                min_temps_72h=[min_t] * len(mask),
                 nominal_temp=nom_t, min_temp=min_t,
                 oot_temp=self._read_float(d.get(CONF_OOT_TEMP_ENTITY)) or 15.0,
                 tank_volume_l=float(d.get(CONF_TANK_VOLUME_L, 200.0)),
@@ -3809,6 +3868,10 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             extra = {"runtime_required_h": self.runtime_hours.get(eid, 2.0),
                      "runtime_today_h": round(self._day_runtime_h.get(eid, 0.0), 2)}
 
+        if dtype != DeviceType.CLIMATE_HOTWATER:       # 2.21.0: dead control / power / temperature entities
+            dw = self.device_dead_warnings(eid)
+            if dw:
+                extra["device_warnings"] = list(extra.get("device_warnings") or []) + dw
         return {
             "entry_id": eid,
             "name": self.device_entries[eid].title,

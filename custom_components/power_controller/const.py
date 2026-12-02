@@ -12,7 +12,7 @@ except ImportError:
 
 DOMAIN = "power_controller"
 
-VERSION = "2.20.1"  # keep in sync with manifest.json (used for frontend cache busting)
+VERSION = "2.21.0"  # keep in sync with manifest.json (used for frontend cache busting)
 
 
 PLATFORMS: list[str] = [
@@ -190,6 +190,8 @@ CONF_HEATER_KIND = "heater_kind"     # how the device delivers power (informatio
 HEATER_STEPLESS = "stepless"         # modulates its power (heat pump, inverter)
 HEATER_ON_OFF = "on_off"             # full power or nothing (panel heater, cable, element)
 HOTWATER_SENSOR_WARN_S = 30 * 60     # switch / tank sensor silent this long -> warning
+DEVICE_DEAD_S = 30 * 60              # 2.21.0: a device's control / power / status entity unavailable this long -> warning
+ROOM_TEMP_SILENT_S = 3 * 3600        # 2.21.0: a room thermometer with no reading this long -> warning
 HOTWATER_SAFE_MODE_S = 2 * 3600      # tank temperature silent this long -> hot-water safe mode (heat)
 HVAC_ACTION_MAX_AGE_S = 300
 COMMIT_GRACE_S = 30 * 60             # after commit / start-up: regulated heaters may be adjusted sooner ...

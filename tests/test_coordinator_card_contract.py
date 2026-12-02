@@ -1561,3 +1561,37 @@ def test_v2201_arrival_departure_can_be_cleared_and_departure_comes_first(coordi
     house = next(g for g in c._settings_entities() if g["title"] == "House")
     keys = [e["key"] for e in house["entities"]]
     assert keys.index("departure_time") < keys.index("arrival_time")
+
+
+def test_v2210_device_dead_notification(coordinator):
+    from custom_components.power_controller.const import DeviceType, PhasePair
+    c = coordinator
+    st = {}
+    old_get = c.hass.states.get
+    c.hass.states = type("S", (), {"get": staticmethod(lambda e: st.get(e) or old_get(e))})()
+    c.register_subentry(_Entry("HX", "Stue", {
+        "entry_type": "device", "device_type": DeviceType.CLIMATE_HEATING, "phase_pair": PhasePair.L1_L2,
+        "nominal_power_kw": 1.0, "target_entity": "climate.stue", "room_temp_sensor": "sensor.stue_temp"}))
+    c._started_at = NOW - timedelta(days=1)
+    st["climate.stue"] = _State("heat", {"temperature": 21})
+    st["sensor.stue_temp"] = _State(21.0, {"unit_of_measurement": "°C"})
+    assert c.device_dead("HX", NOW) == []
+    assert "device_dead:HX" not in c._notification_conditions(NOW)
+    # a heater that only reports on change is fine however long it is quiet
+    st["climate.stue"].last_updated = NOW - timedelta(hours=10)
+    assert c.device_dead("HX", NOW) == []
+    # unavailable for 10 min: not yet; for 40 min: warning (also for an uncommitted device)
+    st["climate.stue"] = _State("unavailable")
+    st["climate.stue"].last_updated = NOW - timedelta(minutes=10)
+    assert c.device_dead("HX", NOW) == []
+    st["climate.stue"].last_updated = NOW - timedelta(minutes=40)
+    cond = c._notification_conditions(NOW)
+    assert "device_dead:HX" in cond and "cannot control it" in cond["device_dead:HX"]["message"]
+    assert "40 min" in cond["device_dead:HX"]["message"]
+    # a room thermometer that has not reported for 4 h
+    st["climate.stue"] = _State("heat", {"temperature": 21})
+    st["sensor.stue_temp"].last_updated = NOW - timedelta(hours=4)
+    dead = c.device_dead("HX", NOW)
+    assert [d[0] for d in dead] == ["the room thermometer"] and not dead[0][2]
+    msg = c._notification_conditions(NOW)["device_dead:HX"]["message"]
+    assert "no new reading" in msg and "4.0 h" in msg and "last value" in msg
