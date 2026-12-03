@@ -54,15 +54,17 @@ def test_floor_without_floor_flag_would_use_outdoor():
     assert sum(r.plans["bad"]) / spp / 72 > 0.9
 
 
-def test_v2221_spot_with_support_any_model():
+def test_v2222_energy_price_for_each_model():
     from custom_components.power_controller.const import PriceModel
     from custom_components.power_controller.price_engine import EnergyPriceEngine as PriceEngine
     pe = PriceEngine()
     pe.price_model = PriceModel.NORGESPRIS
     pl = pe.price_list()
     raw = pl.support_threshold_nok + 1.0
-    # the chosen model gives Norgespris, the comparison still gives spot with support
     assert pe.energy_price_after_support(raw, 0.0) == pl.norgespris_nok
-    assert abs(pe.spot_with_support(raw, 0.0) - (raw - pl.support_rate * 1.0)) < 1e-9
-    assert pe.spot_with_support(raw, pl.support_volume_kwh + 1) == raw   # volume used up
-    assert pe.spot_with_support(0.5, 0.0) == 0.5                         # below the threshold
+    # the other models are priced whatever model is chosen
+    assert abs(pe.energy_price_for_model(PriceModel.SPOT_SUPPORT, raw, 0.0) - (raw - pl.support_rate * 1.0)) < 1e-9
+    assert pe.energy_price_for_model(PriceModel.SPOT, raw, 0.0) == raw
+    assert pe.energy_price_for_model(PriceModel.SPOT_SUPPORT, raw, pl.support_volume_kwh + 1) == raw   # volume used up
+    assert pe.energy_price_for_model(PriceModel.NORGESPRIS, raw, pl.norgespris_volume_kwh + 1) == raw
+    assert pe.energy_price_for_model(PriceModel.SPOT_SUPPORT, 0.5, 0.0) == 0.5                         # below the threshold

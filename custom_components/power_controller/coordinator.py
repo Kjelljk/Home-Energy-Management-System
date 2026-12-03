@@ -122,12 +122,15 @@ from .const import (
     GridMode,
     HOTWATER_LEGIONELLA_C,
     InsulationClass,
-    MIN_CLIMATE_SWITCH_SECONDS,
     MIN_EV_PAUSE_SECONDS,
     EV_START_MAX_TRIES,
     EV_START_RETRY_S,
     MIN_OCPP_COMMAND_INTERVAL_S,
+    MIN_HOTWATER_RELAY_SECONDS,
     MIN_RELAY_SWITCH_SECONDS,
+    RELAY_BACKOFF_S,
+    RELAY_FOREIGN_MAX,
+    RELAY_FOREIGN_WINDOW_S,
     PLANNING_HORIZON_HOURS,
     PhasePair,
     PriceModel,
@@ -397,6 +400,10 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # EV start sequence (2.14.2): Charge Control on -> wait for the session -> then the current
         self._ev_start: dict[str, dict[str, Any]] = {}      # eid -> {"since", "last_try", "tries"}
         self._ev_start_failed: dict[str, datetime] = {}
+        # relay guard (2.22.2): what Power Controller last set, changes made by others, back-off
+        self._relay_cmd: dict[str, tuple[str, datetime]] = {}
+        self._relay_foreign: dict[str, list[datetime]] = {}
+        self._relay_backoff: dict[str, datetime] = {}
         self._plan_failed = False
 
     # ------------------------------------------------------------------
@@ -1608,6 +1615,15 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 c[f"ocpp_rejected:{eid}"] = {"message": f"{name(eid)}: the charger did not accept the charging current "
                                              "(ocpp.set_charge_rate) during charging. Charging may not follow the plan – "
                                              "check the OCPP integration/log."}
+        for eid, until in list(self._relay_backoff.items()):
+            if now < until:
+                ent = self.device_cfg(eid).get(CONF_TARGET_ENTITY) if eid in self.device_entries else eid
+                c[f"relay_conflict:{eid}"] = {"message": (
+                    f"{name(eid)}: {ent} was switched back {len(self._relay_foreign.get(eid, []))} times within an hour by "
+                    "something other than Power Controller – an automation, a thermostat helper (e.g. Generic "
+                    "Thermostat) or the device itself. Two controllers on one relay wear it out, so Power Controller "
+                    f"leaves it alone until {dt_util.as_local(until):%H:%M}. Remove the other control, or set the "
+                    "device to Uncommitted.")}
         for eid, ts in list(self._ev_start_failed.items()):
             if (now - ts).total_seconds() < 1800:
                 c[f"ev_start_failed:{eid}"] = {"message": f"{name(eid)}: Charge Control was switched on {EV_START_MAX_TRIES} times, "
@@ -3298,8 +3314,9 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     async def _actuate_hotwater(self, now, eid, d, entity, allowed: bool, setback: bool, safe: bool = False) -> None:
         if entity.startswith("switch."):
-            await self._actuate_switch(now, eid, entity, allowed, min_interval_s=MIN_CLIMATE_SWITCH_SECONDS,
-                                       force=(setback and self.warning_active) or safe)
+            # safe mode (no tank temperature) only switches ON – never faster than the relay guard
+            await self._actuate_switch(now, eid, entity, allowed, min_interval_s=MIN_HOTWATER_RELAY_SECONDS,
+                                       force=setback and self.warning_active and not allowed)
             return
         min_t = self._read_float(d.get(CONF_MIN_TEMP_ENTITY)) or 50.0
         desired = self._planned_setpoint(eid) or min_t
@@ -3309,19 +3326,51 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             desired = min_t
         await self._set_climate(now, eid, entity, desired, force=setback and self.warning_active)
 
+    def relay_foreign_change(self, eid: str, st: Any, now: datetime) -> None:
+        """2.22.2: notice when something else (an automation, a thermostat helper, the device
+        itself) switches a relay away from what Power Controller set. After RELAY_FOREIGN_MAX such
+        changes within RELAY_FOREIGN_WINDOW_S Power Controller stops switching it for
+        RELAY_BACKOFF_S – two controllers fighting over one relay wear it out."""
+        cmd = self._relay_cmd.get(eid)
+        changed = getattr(st, "last_changed", None)
+        if cmd is None or st.state not in ("on", "off") or st.state == cmd[0] or changed is None:
+            return
+        if (changed - cmd[1]).total_seconds() <= 2:
+            return
+        self._relay_cmd[eid] = (st.state, changed)          # count each change once
+        lst = [t for t in self._relay_foreign.get(eid, []) if (now - t).total_seconds() < RELAY_FOREIGN_WINDOW_S]
+        lst.append(changed)
+        self._relay_foreign[eid] = lst
+        if len(lst) >= RELAY_FOREIGN_MAX and not self.relay_backed_off(eid, now):
+            self._relay_backoff[eid] = now + timedelta(seconds=RELAY_BACKOFF_S)
+            _LOGGER.warning("%s: switched back %d times within an hour by something other than Power Controller – "
+                            "leaving it alone until %s", st.entity_id, len(lst), self._relay_backoff[eid])
+
+    def relay_backed_off(self, eid: str, now: datetime) -> bool:
+        until = self._relay_backoff.get(eid)
+        return until is not None and now < until
+
     async def _actuate_switch(self, now, eid, entity, allowed: bool, min_interval_s: int = MIN_RELAY_SWITCH_SECONDS, force: bool = False) -> None:
         st = self.hass.states.get(entity)
         if st is None or st.state in ("unknown", "unavailable"):
             return
-        if not force and not self._can_switch(eid, now, min_interval_s):
-            return
+        self.relay_foreign_change(eid, st, now)
+        if not force:
+            if self.relay_backed_off(eid, now) or not self._can_switch(eid, now, min_interval_s):
+                return
+            # the minimum time counts from the relay's last change, whoever made it
+            changed = getattr(st, "last_changed", None)
+            if changed is not None and (now - changed).total_seconds() < min_interval_s:
+                return
         domain = entity.split(".", 1)[0]
         if allowed and st.state == "off":
             if await self._safe_call(domain, "turn_on", {"entity_id": entity}):
                 self._last_switch_ts[eid] = now
+                self._relay_cmd[eid] = ("on", now)
         elif not allowed and st.state == "on":
             if await self._safe_call(domain, "turn_off", {"entity_id": entity}):
                 self._last_switch_ts[eid] = now
+                self._relay_cmd[eid] = ("off", now)
 
     async def _actuate_ev_charger(self, now, eid, d, phase_limits, budget_kw) -> None:
         alloc = self.allocations.get(eid)
@@ -4089,7 +4138,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if i < len(ps.total_price_72h):
                 # 2.22.1: the energy part includes the supplier's mark-up (as its subtitle and the
                 # chart's energy bars say); the grid part is what is left. Also shown: the energy
-                # price with strømstøtte (whatever the price model) and the raw spot price.
+                # price under each price model (2.22.2).
                 markup = pe.supplier_list(now.date()).supplier_markup_nok
                 raw = float(ps.raw_spot_72h[i])
                 month_kwh = pe.monthly_energy_kwh + self.energy_this_hour_kwh
@@ -4099,9 +4148,9 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     "energy": energy_now,
                     "grid": round(ps.total_price_72h[i] - energy_now, 4),
                     "period": ps.grid_period_72h[i] if ps.grid_period_72h else None,
-                    "energy_with_support": round((pe.spot_with_support(raw, month_kwh, now.date()) + markup) * vat, 4),
-                    "spot": round(raw, 4),
-                    "spot_vat": round(raw * vat, 4),
+                    # 2.22.2: the energy price (incl. mark-up and VAT) under each price model
+                    "energy_by_model": {m.value: round((pe.energy_price_for_model(m, raw, month_kwh, now.date()) + markup) * vat, 4)
+                                        for m in PriceModel},
                     "spot_forecast": bool(ps.spot_is_forecast_72h[i]) if i < len(ps.spot_is_forecast_72h or []) else False,
                 }
 
@@ -4222,6 +4271,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "tile_entities": tile_entities,
             "plan_history": self.plan_history[-168:],
             "price_model": PRICE_MODEL_LABELS.get(pe.price_model, str(pe.price_model)),
+            "price_model_key": pe.price_model.value,
             "plan": {
                 "start": start.isoformat(),
                 "index_now": pidx,

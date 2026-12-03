@@ -1,5 +1,22 @@
 # Changelog
 
+## 2.22.2
+
+### Relays are switched gently
+- A water heater's relay changes at most once per **15 minutes**, counted from its last change by
+  anyone (other switches: 2 minutes). Only an overload may switch it off sooner. Hot-water safe mode no
+  longer bypasses this.
+- **Two controllers on one relay** are detected: if something else (an automation, a thermostat helper
+  such as Generic Thermostat, the device) switches the relay back 3 times within an hour, Power
+  Controller leaves it alone for an hour and sends the warning *Relay switched by something else*.
+  Before, Power Controller switched it back every 5 minutes – a relay switched on and off all night.
+
+### Price page
+- **Energy part** tile: the main value is the price under your price model (named in the tile); the two
+  other models are shown small next to it – all with mark-up and VAT. No more ex-VAT spot.
+- **All-in price · 72 h**: forecast hours (not published by Nord Pool) are drawn in amber – energy bars
+  and the spot line.
+
 ## 2.22.1
 
 ### Price page: energy price with strømstøtte and the raw spot price

@@ -168,8 +168,8 @@ def test_overview_payload_is_json_and_complete(coordinator):
     assert p["kpi"]["price_now"]["total"] > 0
     pn = p["kpi"]["price_now"]
     assert abs(pn["energy"] + pn["grid"] - pn["total"]) < 1e-3
-    assert {"energy_with_support", "spot", "spot_vat", "spot_forecast"} <= set(pn)
-    assert pn["spot_vat"] >= pn["spot"]
+    assert set(pn["energy_by_model"]) == {"norgespris", "spot_support", "spot"} and "spot_forecast" in pn
+    assert abs(pn["energy_by_model"][p["price_model_key"]] - pn["energy"]) < 0.02
 
 
 def test_thermal_zones_and_settings_payload(coordinator):
@@ -1690,3 +1690,60 @@ def test_v2220_overview_tiles_and_grid_age(coordinator):
     p = coordinator.overview_payload()
     assert set(p["tile_entities"]) >= {"energy_this_hour", "monthly_max", "energy_price", "monthly_cost"}
     assert "grid_seen_age_s" in p["kpi"]
+
+
+def test_v2222_relay_guard(coordinator):
+    """Hot-water relay: 15 min between changes by anyone; a relay others keep switching back is
+    left alone for an hour with a notification; an overload may still switch it off."""
+    import asyncio
+    from custom_components.power_controller.const import DeviceType, PhasePair
+    c = coordinator
+    st = {}
+    old_get = c.hass.states.get
+    c.hass.states = type("S", (), {"get": staticmethod(lambda e: st.get(e) or old_get(e))})()
+    c.register_subentry(_Entry("HW", "Hot Water Tank", {
+        "entry_type": "device", "device_type": DeviceType.CLIMATE_HOTWATER, "phase_pair": PhasePair.L1_L2,
+        "nominal_power_kw": 2.0, "target_entity": "switch.relay"}))
+    calls = []
+
+    async def fake_call(domain, service, data, blocking=False):
+        calls.append(service)
+        st["switch.relay"] = _State("on" if service == "turn_on" else "off")
+        st["switch.relay"].entity_id = "switch.relay"
+        st["switch.relay"].last_changed = clock[0]
+        return True
+    c._safe_call = fake_call
+    clock = [NOW]
+
+    def relay(state, at):
+        st["switch.relay"] = _State(state)
+        st["switch.relay"].entity_id = "switch.relay"
+        st["switch.relay"].last_changed = at
+
+    def act(t, allowed):
+        clock[0] = t
+        asyncio.run(c._actuate_hotwater(t, "HW", c.device_cfg("HW"), "switch.relay", allowed, False))
+
+    relay("on", NOW - timedelta(hours=1))
+    act(NOW, False)
+    assert calls == ["turn_off"]
+    # something else switches it on 10 s later; Power Controller waits 15 min from that change
+    for k in range(3):
+        t_on = NOW + timedelta(minutes=16 * k, seconds=10)
+        relay("on", t_on)
+        act(t_on + timedelta(minutes=5), False)
+        assert len(calls) == 1 + k                       # too soon after the other's change
+        if k < 2:
+            act(t_on + timedelta(minutes=15, seconds=5), False)
+            assert len(calls) == 2 + k
+    # third time within the hour: left alone, notification
+    assert c.relay_backed_off("HW", clock[0])
+    act(clock[0] + timedelta(minutes=30), False)
+    assert len(calls) == 3
+    cond = c._notification_conditions(clock[0])
+    assert "relay_conflict:HW" in cond and "switch.relay" in cond["relay_conflict:HW"]["message"]
+    # an overload still switches it off
+    c.warning_active = True
+    clock[0] += timedelta(minutes=1)
+    asyncio.run(c._actuate_hotwater(clock[0], "HW", c.device_cfg("HW"), "switch.relay", False, True))
+    assert len(calls) == 4 and calls[-1] == "turn_off"

@@ -12,7 +12,7 @@ except ImportError:
 
 DOMAIN = "power_controller"
 
-VERSION = "2.22.1"  # keep in sync with manifest.json (used for frontend cache busting)
+VERSION = "2.22.2"  # keep in sync with manifest.json (used for frontend cache busting)
 
 
 PLATFORMS: list[str] = [
@@ -40,6 +40,12 @@ SAFE_MODE_LATCH_S = 120            # a real outage (grid reading missing this lo
 # Anti-cycling & OCPP guardrails
 MIN_CLIMATE_SWITCH_SECONDS = 300   # 5 minutes
 MIN_RELAY_SWITCH_SECONDS = 120     # 2 minutes
+# 2.22.2: a water heater's relay – at least 15 min between two changes, by anyone (not for an overload)
+MIN_HOTWATER_RELAY_SECONDS = 900
+# 2.22.2: a relay switched back by something else this often within the window -> leave it alone
+RELAY_FOREIGN_MAX = 3
+RELAY_FOREIGN_WINDOW_S = 3600
+RELAY_BACKOFF_S = 3600
 MIN_EV_PAUSE_SECONDS = 600         # 10 minutes
 EV_START_RETRY_S = 60              # Charge Control on: wait this long for the session before trying again
 EV_START_MAX_TRIES = 3             # ... then give up (notification) until the restart pause has passed

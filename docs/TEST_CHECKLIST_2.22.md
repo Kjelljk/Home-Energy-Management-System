@@ -28,3 +28,15 @@ and copy the log lines (*Settings → System → Logs*, filter `power_controller
 ## Reports
 - [ ] Log: "Consumption report: N earlier days filled …" (N > 0 if the meter has statistics older than
       ~400 days). Reports → Year shows the earlier years in grey.
+
+## 2.22.2 – relay guard
+- [ ] Hot water on a relay: the relay never changes twice within 15 min (logbook) – except an overload.
+- [ ] With another controller still on the relay (e.g. a Generic Thermostat): after 3 switch-backs within an
+      hour the notification *Relay switched by something else* names the relay; Power Controller then
+      leaves it alone for an hour (log line "switched back 3 times …").
+- [ ] Without the other controller: no notification, the relay follows the plan.
+
+## 2.22.2 – Price page
+- [ ] *Energy part* tile title names the price model; main value = that model; the two other models small
+      below, incl. VAT. Change the price model to Spot: Spot becomes the main value.
+- [ ] Price chart: forecast hours in amber (bars and spot line), legend *Forecast* shown only when there are any.
