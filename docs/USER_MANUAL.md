@@ -183,6 +183,13 @@ the afternoon – that is intended. A legionella cycle goes above nominal once a
 If the tank sensor has been silent for 30 minutes you get a warning. After 2 hours without a
 temperature the heater goes into **hot-water safe mode** and heats, so you are never without hot water.
 
+**A relay is switched gently.** Power Controller leaves at least 15 minutes between two changes of a
+water heater's relay (2 minutes for other switches) – counted from the relay's last change, whoever made
+it. Only an overload (fuse / capacity) may switch it off sooner. If something else – an automation, a
+thermostat helper such as *Generic Thermostat*, or the device itself – switches the relay back three
+times within an hour, Power Controller leaves it alone for an hour and notifies you (*Relay switched by
+something else*). Only one controller should switch a relay.
+
 #### EV charger (OCPP)
 
 | Field | Meaning |
@@ -380,12 +387,11 @@ Home Assistant's history for the entity behind it. The **dot** in the corner of 
 grid sensor: green = a value within 10 s, yellow = 10–60 s, red = older or unavailable.
 
 ### Price
-- **Energy part** (tile) – the energy price now after your price model and the supplier's mark-up,
-  incl. VAT. Below it: what it would be **with electricity support (strømstøtte)** – spot + support +
-  mark-up incl. VAT, whatever price model you use – and the **raw spot price** (ex VAT, and incl. VAT).
-  *Energy part + Grid part = Price now.*
+- **Energy part** (tile) – the energy price now under your price model (named in the tile), with the
+  supplier's mark-up and VAT. Below it, small: the same price under the two other models (Norgespris,
+  Spot + support, Spot), for comparison. *Energy part + Grid part = Price now.*
 - **All-in price · 72 h** – energy and grid parts per hour (15-minute prices when Nord Pool publishes
-  them) and the spot price. The hint shows from when the prices are **forecast**, and the average
+  them) and the spot price. Hours Nord Pool has not published yet (forecast) are shown in **amber**. The hint shows from when the prices are **forecast**, and the average
   error of past forecasts.
 - **Norgespris volume** – used and remaining volume this month and when it is projected to run out.
 - **Grid tariff** – today's periods and the capacity steps.
@@ -581,6 +587,7 @@ per hour (once a day for decisions), and each message has an *Ignore today* butt
 | **Heater set back to its normal mode / fan** | The room got too cold with a manual fan or mode. Set it again if you need it quiet. |
 | **Tomorrow's prices are missing** | Check the Nord Pool integration (the plan uses the forecast meanwhile). |
 | **Water heater sensor not reporting / safe mode** | Check the tank sensor; the heater heats to be safe. |
+| **Relay switched by something else** | Something other than Power Controller (an automation, a thermostat helper, the device) switched a device's relay back three times within an hour. Power Controller leaves the relay alone for an hour. Remove the other control, or set the device to Uncommitted. |
 | **Device not reporting** | A heater, charger, switch or sensor has been unavailable for 30 min (a room thermometer: no reading for 3 h). Check the device, its integration and the network. If the control entity is dead, Power Controller cannot control the device. |
 | **This hour will exceed the capacity step** | Something not controlled uses a lot of power; turn something off if you can. |
 | **Higher capacity step – your approval is needed** | Check the grid operator's app; **Accept** or keep the step. |

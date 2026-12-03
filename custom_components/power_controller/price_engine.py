@@ -511,19 +511,16 @@ class EnergyPriceEngine:
     def energy_price_after_support(self, raw_spot: float, kwh_used_this_month: float, day: date | None = None) -> float:
         """Energy price (ex. VAT, excl. mark-up) after Norgespris / strømstøtte, with the price list
         valid on ``day`` (today when not given)."""
-        model = self.price_model
+        return self.energy_price_for_model(self.price_model, raw_spot, kwh_used_this_month, day)
+
+    def energy_price_for_model(self, model: PriceModel | str, raw_spot: float, kwh_used_this_month: float,
+                               day: date | None = None) -> float:
+        """Energy price (ex. VAT, excl. mark-up) under ``model``, whatever model is chosen – the
+        Price page shows the other models next to the one in use (2.22.2)."""
         pl = self.price_list(day)
         if model == PriceModel.NORGESPRIS and kwh_used_this_month < pl.norgespris_volume_kwh:
             return pl.norgespris_nok
-        if model == PriceModel.SPOT_SUPPORT:
-            return self.spot_with_support(raw_spot, kwh_used_this_month, day)
-        return raw_spot
-
-    def spot_with_support(self, raw_spot: float, kwh_used_this_month: float, day: date | None = None) -> float:
-        """Energy price (ex. VAT, excl. mark-up) with strømstøtte, whatever the chosen price model
-        (2.22.1: shown next to the energy part for comparison)."""
-        pl = self.price_list(day)
-        if kwh_used_this_month < pl.support_volume_kwh:
+        if model == PriceModel.SPOT_SUPPORT and kwh_used_this_month < pl.support_volume_kwh:
             return raw_spot - pl.support_rate * max(0.0, raw_spot - pl.support_threshold_nok)
         return raw_spot
 

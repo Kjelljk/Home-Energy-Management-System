@@ -14,7 +14,7 @@
  * Data: websocket "power_controller/overview" every 10 s; recorder history/statistics every 60 s.
  * Styling: Home Assistant theme variables only. No external dependencies.
  */
-const PCP_VERSION = "2.22.1";
+const PCP_VERSION = "2.22.2";
 const PCP_IMG = "/power_controller_frontend/img";
 const PCP_COLORS = ["#f97316", "#8b5cf6", "#06b6d4", "#22c55e", "#ec4899", "#eab308", "#3b82f6", "#14b8a6", "#ef4444", "#a855f7"];
 const PCP_STATUS = {
@@ -774,6 +774,15 @@ class PowerControllerPanel extends HTMLElement {
   _kpiHtml(items) {
     return items.map(([l, v, u, s, b, c, cls, mi, corner]) => `<div class="card kpi">${corner || ""}<div class="k-l">${l}</div><div class="k-v num ${cls || ""}${mi ? " mi" : ""}" ${mi ? `data-mi="${pE(mi)}" role="button" tabindex="0" title="Show history"` : ""}>${v}<small>${u}</small></div><div class="k-s">${s}</div>${b === null || b === undefined ? "" : `<div class="bar"><i style="width:${b}%;background:${c}"></i></div>`}</div>`).join("");
   }
+  /* 2.22.2: the energy price now under the two price models not in use (incl. mark-up and VAT) */
+  _modelsHtml(d, pn) {
+    const all = pn.energy_by_model || {}, cur = d.price_model_key;
+    const names = { norgespris: "Norgespris", spot_support: "Spot + support", spot: "Spot" };
+    const rest = Object.keys(names).filter((m) => m !== cur && pN(all[m]) !== null)
+      .map((m) => `<span class="k-m">${names[m]} <b class="num">${pF(all[m])}</b></span>`).join("");
+    const fc = pn.spot_forecast ? `<span class="k-m" title="Nord Pool has not published this hour – the spot price is forecast">forecast</span>` : "";
+    return rest || fc ? `<div class="k-ms">${rest}${fc}</div>` : "incl. mark-up and VAT";
+  }
   _pct(a, b) { return Math.max(0, Math.min(100, (pN(a) ?? 0) / Math.max(0.01, pN(b) ?? 1) * 100)); }
 
   /* devices in stacking order: not controlled (forecast) first, then plan priority 1, 2, … */
@@ -977,9 +986,7 @@ class PowerControllerPanel extends HTMLElement {
     const r = this.shadowRoot, k = d.kpi, pn = k.price_now || {}, np = d.norgespris || {}, te = d.tile_entities || {};
     r.getElementById("kpis-pr").innerHTML = this._kpiHtml([
       ["Price now", pF(pn.total), "NOK/kWh", `incl. VAT · ${pE(d.price_model)}`, null, null, "", te.energy_price],
-      ["Energy part", pF(pn.energy), "NOK/kWh", `after price model + mark-up${pn.spot === undefined || pn.spot === null ? "" : `
-        <div class="k-x"><span title="Spot + electricity support (strømstøtte), whatever price model you use">With electricity support</span><b class="num">${pF(pn.energy_with_support)}</b></div>
-        <div class="k-x"><span>Spot${pn.spot_forecast ? " (forecast)" : ""}</span><b class="num">${pF(pn.spot)} <small>ex VAT · ${pF(pn.spot_vat)} incl.</small></b></div>`}`, null, null, "", te.energy_price],
+      [`Energy part · ${pE(d.price_model || "")}`, pF(pn.energy), "NOK/kWh", this._modelsHtml(d, pn), null, null, "", te.energy_price],
       ["Grid part", pF(pn.grid), "NOK/kWh", `energy charge + fees${pn.period ? ` · ${pE(pn.period)}` : ""}`, null, null, "", te.grid_tariff],
       ["Capacity charge", pNok(k.capacity_charge_nok), "NOK", `this month · top-3 ${pF(k.top3_mean_kw)} kWh/h`, null, null, "", te.capacity_charge],
       ["Month to date", pNok(k.month_cost_nok), "NOK", `${pNok(k.month_energy_kwh)} kWh`, null, null, "", te.monthly_cost],
@@ -993,12 +1000,17 @@ class PowerControllerPanel extends HTMLElement {
     const gridH = (h) => { const a = pN(d.plan.price_72h[h]), e = pN(d.plan.energy_72h[h]); return a === null || e === null ? null : Math.max(0, a - e); };
     const times = [...Array(n).keys()].map((t) => new Date(new Date(d.plan.start).getTime() + (idx + t) * 3600e3 / spp));
     const grid = times.map((_, t) => gridH(hr(t)));
+    const isFc = (t) => t < n && !!(d.plan.spot_forecast_72h || [])[hr(t)];
     const energy = times.map((_, t) => { const a = tot(t), g = grid[t]; return a === null || g === null ? null : Math.max(0, a - g); });
     const g = pcBarChart(r.getElementById("svg-pr"), this._w("cw-pr"), { view: this._zoom["svg-pr"], n, times, height: this._fsH("svg-pr", 250), yLabel: "NOK/kWh",
-      bars: [{ id: "e", name: "Energy", color: "#64748b", values: energy }, { id: "g", name: "Grid", color: "#a8a29e", values: grid }],
-      lines: [{ name: "spot", color: "var(--primary-text-color)", values: times.map((_, t) => spot(t)), dash: "4 3", width: 1.3 }] });
+      // 2.22.2: hours Nord Pool has not published (forecast) in their own colour – the grid part is always known
+      bars: [{ id: "e", name: "Energy", color: "#64748b", values: energy.map((v, t) => (isFc(t) ? null : v)) },
+        { id: "ef", name: "Energy · forecast", color: "#d4a24c", values: energy.map((v, t) => (isFc(t) ? v : null)) },
+        { id: "g", name: "Grid", color: "#a8a29e", values: grid }],
+      lines: [{ name: "spot", color: "var(--primary-text-color)", values: times.map((_, t) => (isFc(t) ? null : spot(t))), dash: "4 3", width: 1.3 },
+        { name: "spot · forecast", color: "#d4a24c", values: times.map((_, t) => (isFc(t) || isFc(t + 1) ? spot(t) : null)), dash: "4 3", width: 1.3 }] });
     this._geo.pr = { ...g, html: (t) => `<b>${pDay(times[t])} ${pHH(times[t])}${q ? "–" + pHH(new Date(times[t].getTime() + 900e3)) : ""}</b><div class="r"><span>All-in</span><b class="num">${pF(tot(t))}</b></div>
-      <div class="r"><span>Energy</span><span class="num">${pF(energy[t])}</span></div><div class="r"><span>Grid (${pE((d.plan.grid_period_72h || [])[hr(t)] || "")})</span><span class="num">${pF(grid[t])}</span></div>
+      <div class="r"><span>Energy${isFc(t) ? " · forecast" : ""}</span><span class="num">${pF(energy[t])}</span></div><div class="r"><span>Grid (${pE((d.plan.grid_period_72h || [])[hr(t)] || "")})</span><span class="num">${pF(grid[t])}</span></div>
       <div class="r"><span>Spot incl. VAT${(d.plan.spot_forecast_72h || [])[hr(t)] ? " · forecast" : ""}</span><span class="num">${pF(spot(t))}</span></div>` };
     // 2.19.0: which hours are forecast, and how good the forecast has been
     const fc = d.plan.spot_forecast_72h || [], fi = fc.findIndex((x) => x);
@@ -1006,7 +1018,7 @@ class PowerControllerPanel extends HTMLElement {
     const fcTxt = fi >= 0 ? ` · forecast from ${pDay(new Date(new Date(d.plan.start).getTime() + fi * 3600e3))} ${pHH(new Date(new Date(d.plan.start).getTime() + fi * 3600e3))}` : "";
     const accTxt = acc.days ? ` (average error ${pF(acc.mae_nok * (1 + ((d.price_lists || {}).vat_percent ?? 25) / 100) * 100, 1)} øre/kWh incl. VAT, last ${acc.days} days)` : (fi >= 0 ? " (accuracy shown after the first forecast day has passed)" : "");
     r.getElementById("prres").textContent = (q ? "15-minute prices (Nord Pool quarters)" : "hourly prices") + fcTxt + accTxt;
-    r.getElementById("lg-pr").innerHTML = `<span class="lg static"><span class="sw" style="background:#64748b"></span>Energy</span><span class="lg static"><span class="sw" style="background:#a8a29e"></span>Grid + fees</span><span class="lg static"><span class="sw ln" style="border-color:var(--primary-text-color)"></span>Spot (shadow)</span>`;
+    r.getElementById("lg-pr").innerHTML = `<span class="lg static"><span class="sw" style="background:#64748b"></span>Energy</span><span class="lg static"><span class="sw" style="background:#a8a29e"></span>Grid + fees</span><span class="lg static"><span class="sw ln" style="border-color:var(--primary-text-color)"></span>Spot (shadow)</span>${times.some((_, t) => isFc(t)) ? `<span class="lg static"><span class="sw" style="background:#d4a24c"></span>Forecast (energy / spot)</span>` : ""}`;
     // Norgespris volume
     r.getElementById("npm").textContent = np.active ? "price model: Norgespris" : "not active (price model is not Norgespris)";
     const used = this._pct(np.used_kwh, np.volume_kwh), proj = this._pct(np.projected_month_kwh, np.volume_kwh);
@@ -2515,9 +2527,8 @@ class PowerControllerPanel extends HTMLElement {
     .sdot{position:absolute;top:12px;right:12px;width:10px;height:10px;border-radius:50%;background:var(--disabled-text-color,#999);box-shadow:0 0 0 3px color-mix(in srgb, currentColor 0%, transparent)}
     .k-v small{font-size:13px;color:var(--secondary-text-color);font-weight:500;margin-left:3px}
     .k-s{font-size:12px;color:var(--secondary-text-color);margin-top:4px}
-    .k-x{display:flex;justify-content:space-between;gap:8px;margin-top:3px}
-    .k-x b{color:var(--primary-text-color);font-weight:600}
-    .k-x small{font-weight:400;color:var(--secondary-text-color)}
+    .k-ms{display:flex;flex-wrap:wrap;gap:2px 14px}
+    .k-m b{color:var(--primary-text-color);font-weight:600}
     .bar{height:6px;border-radius:6px;background:var(--pc-soft);margin-top:10px;overflow:hidden}.bar i{display:block;height:100%;border-radius:6px}
     .pos{color:var(--success-color)}.neg{color:var(--error-color)}
     .row{display:grid;grid-template-columns:minmax(0,2.2fr) minmax(0,1fr);gap:14px;margin-bottom:14px}
