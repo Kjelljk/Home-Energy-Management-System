@@ -42,6 +42,18 @@
   goes back to it. Finished days of the current month only; cleared when the month ends. Websocket
   `power_controller/peaks` (list / set / clear).
 
+### Thermal zones: outdoor openings, doors between zones, eco hold
+- A zone's window/door sensors are now its **outdoor** openings. **Doors between zones** are entered once
+  on *Settings → Learned models → Doors between zones* (sensor + the two zones). Open with the zones within
+  1 °C: learning goes on (before: always paused); with a larger difference: learning pauses in **both**
+  zones (before: only the zone that listed the sensor). The same check gates the warm-up learning and the
+  "room too cold" check of a heater's mode / fan. A sensor entered as an inner door is no longer an
+  outdoor opening, even if a zone still lists it. Websocket `power_controller/doors`.
+- **Eco hold:** an outdoor window/door open longer than *Window Open Eco Hold Delay* (new number, default
+  5 min, 0 = off) sets the zone's heaters to eco at once, and back to the plan at once when it closes (no
+  regulator correction meanwhile). Card: *Window open – held at eco*. The Learned models page shows per
+  zone why learning is paused.
+
 ### Notifications: back to normal
 - When **safe mode**, **water-heater safe mode**, a water-heater sensor, a dead device, the planner
   fallback or a phase overload is over, a *back to normal* message follows – to the same receivers, with

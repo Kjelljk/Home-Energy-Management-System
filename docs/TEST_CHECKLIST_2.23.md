@@ -46,6 +46,18 @@ and copy the log lines (*Settings → System → Logs*, filter `power_controller
       there. **Measured** goes back to the meter's value.
 - [ ] Today shows "today – not finished" and cannot be edited.
 
+## Doors and windows
+- [ ] Settings → Learned models → *Doors between zones*: *Add door*, pick a door sensor (the list suggests
+      door/window sensors) and two zones, *Save* → "Saved: 1 door". Each of the two zone cards says
+      "inner door to …".
+- [ ] Open that door with both rooms at about the same temperature: no "learning paused". With a
+      difference above 1 °C: "… open to … – learning paused" on **both** zone cards.
+- [ ] Open an outdoor window: "… open – learning paused" at once; after 5 min the zone's heaters go to eco
+      (card: *Window open – held at eco*, log "window open – held at eco"). Close it: back to the planned
+      setpoint at once (log "window closed – back to the plan").
+- [ ] *Window Open Eco Hold Delay* = 0: no eco hold (learning still pauses).
+- [ ] An inner door left open never sets eco.
+
 ## Back to normal
 - [ ] Disable the grid power sensor until safe mode is reported, enable it again: at the end of safe mode
       (end of the hour, or at once with an hourly energy sensor) the phone gets *Safe mode ended – back to

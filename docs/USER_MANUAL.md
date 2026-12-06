@@ -332,8 +332,20 @@ command after you change Mode, Occupancy or a bedroom state. All values are on *
 
 ### 5.10 Learning
 
-- **Rooms:** how fast each zone heats up and cools down. Paused while a window is open, and while a
-  heater in the room is in another mode or fan speed than normal. A room learns only when its heaters'
+**Doors and windows.** A zone's own sensors (zone settings) are its **outdoor** windows and doors.
+**Doors between zones** are entered on *Settings → Learned models → Doors between zones*: *Add door*,
+choose the sensor and the two zones it joins, *Save*. While such a door is open and the two zones are
+within 1 °C of each other, little heat flows and both keep learning; with a larger difference both
+pause. A sensor entered there counts as an inner door even if a zone still lists it as an outdoor opening.
+
+**Eco hold.** When an outdoor window or door has been open longer than *Window Open Eco Hold Delay*
+(*Settings → General → Heater mode & fan*, default 5 min, 0 = off), the zone's heaters are set to eco at
+once, and back to the plan at once when it is closed. The card shows *Window open – held at eco*. An
+inner door never holds the heaters at eco.
+
+- **Rooms:** how fast each zone heats up and cools down. Paused while an outdoor window or door is
+  open, while an inner door is open to a zone more than 1 °C warmer or colder (see *Doors and windows*
+  below), and while a heater in the room is in another mode or fan speed than normal. A room learns only when its heaters'
   power is known: a power sensor, or *heating / idle* from the climate entity. The room temperature
   sensor must measure the **air** – not a floor sensor that the floor thermostat holds constant.
   Changing a zone's room sensor starts its model again. If a learned value gets stuck at its limit,
