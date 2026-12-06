@@ -12,7 +12,7 @@
  * Styling: only Home Assistant theme variables – follows the active (custom) theme.
  * No external dependencies.
  */
-const PC_CARD_VERSION = "2.22.2";
+const PC_CARD_VERSION = "2.23.0";
 
 const PC_STATUS = {
   running: { label: "Running", color: "var(--success-color, #43a047)", pulse: true },
@@ -572,10 +572,34 @@ class PowerControllerObjectCard extends HTMLElement {
     const evTxt = t === "ev_charger" && a.last_action ? ` · ${a.last_action}` : "";
     const holdTxt = (hold > 0 ? `Next change allowed in ${Math.floor(hold / 60)}:${String(hold % 60).padStart(2, "0")}` : `Plan #${a.plan_priority ?? "–"}`) + lcTxt + evTxt;
     // 2.18.0: a manual mode / fan is allowed while the room keeps its temperature
-    const man = a.mode_manual ? `<div class="hint mman"><ha-icon icon="mdi:fan-alert"></ha-icon>Manual: ${pcEsc(a.mode_manual)} – kept while the room holds its temperature; set back if it gets too cold, and every night.</div>` : "";
+    const wh = a.window_hold ? `<div class="hint mman"><ha-icon icon="mdi:window-open-variant"></ha-icon>Window open – held at eco until it is closed.</div>` : "";
+    const man = (a.mode_manual ? `<div class="hint mman"><ha-icon icon="mdi:fan-alert"></ha-icon>Manual: ${pcEsc(a.mode_manual)} – kept while the room holds its temperature; set back if it gets too cold, and every night.</div>` : "") + wh;
     return `${this._stripHtml(a)}${man}${this._governorHtml(a)}${f ? `<div class="feat">${f}</div>` : ""}
       <div class="acts"><button type="button" class="pn" data-act="pnow" aria-pressed="${!!a.priority_now}" ${e.priority_now ? "" : "disabled"}>
       <ha-icon icon="mdi:lightning-bolt"></ha-icon>Priority now</button><span class="hint">${holdTxt}</span></div>`;
+  }
+
+  /* 2.23.0: manual charging control while uncommitted – start / pause / resume / stop and the current
+     offered. Pause and the current keep the session (0 A, TxDefaultProfile); stop ends it. */
+  _evManualHtml(a) {
+    const sw = !!a.charge_switch_on;
+    const cmd = pcNum(a.commanded_current_a);
+    const paused = sw && cmd === 0;
+    const amps = pcNum(this._val("man_a", cmd && cmd > 0 ? cmd : a.manual_current_a));
+    const b = (act, icon, label, enabled, pressed) => `<button type="button" class="chip2" data-act="evm" data-v="${act}" aria-pressed="${!!pressed}" ${enabled ? "" : "disabled"}><ha-icon icon="${icon}"></ha-icon>${label}</button>`;
+    return `<div class="chips" role="group" aria-label="Manual charging">
+        ${b("start", "mdi:play", "Start", !sw, false)}
+        ${b(paused ? "resume" : "pause", paused ? "mdi:play-pause" : "mdi:pause", paused ? "Resume" : "Pause", sw, paused)}
+        ${b("stop", "mdi:stop", "Stop", sw, false)}</div>
+      ${this._stepper("man_a", amps, "A", paused ? "Current offered · paused" : "Current offered", 0)}`;
+  }
+
+  _evManual(action, current) {
+    const a = this._attrs();
+    if (!a?.entry_id) return;
+    const data = { device_id: a.entry_id, action };
+    if (current !== undefined) data.current_a = current;
+    return this._call("power_controller", "ev_manual", data);
   }
 
   _manualBody(a, ctrl) {
@@ -585,7 +609,8 @@ class PowerControllerObjectCard extends HTMLElement {
     if (a.device_type === "ev_charger") return `${strip}<div class="feat">${this._evWarnHtml(a)}
       <details class="evd" ${this._detailsOpen() ? "open" : ""}><summary><span>Details</span><em>${pcEsc(this._evSummary(a))}</em></summary>
       <div class="feat">${this._evInfo(a)}${this._evSensors(a)}</div></details>
-      <div class="hint">The charger is not limited by Power Controller while uncommitted.</div></div>`;
+      ${this._evManualHtml(a)}
+      <div class="hint">The charger is not limited by Power Controller while uncommitted – also not in safe mode or at a phase overload.</div></div>`;
     if (!ctrl) return `<div class="feat"><div class="hint">Control entity not found.</div></div>`;
     const dom = ctrl.entity_id.split(".")[0];
     const at = ctrl.attributes || {};
@@ -688,6 +713,7 @@ class PowerControllerObjectCard extends HTMLElement {
         else if (act === "tog") this._toggle(e[el.dataset.key]);
         else if (act === "room" && e.room_state) this._call("select", "select_option", { entity_id: e.room_state, option: el.dataset.l });
         else if (act === "seg") this._onSegment(el.dataset.key, el.dataset.v, ctrl);
+        else if (act === "evm") this._evManual(el.dataset.v);
         else if (act === "step") this._onStep(el.dataset.key, Number(el.dataset.d), a, ctrl);
       });
     });
@@ -695,6 +721,7 @@ class PowerControllerObjectCard extends HTMLElement {
 
   _onStep(key, d, a, ctrl) {
     const e = this._ents();
+    if (key === "man_a") { const mn = pcNum(a.min_current_a) ?? 6, mx = pcNum(a.max_current_a) ?? 32; const cur = pcNum(a.commanded_current_a); this._step(key, cur && cur > 0 ? cur : a.manual_current_a, d, mn, mx, 1, (v) => this._evManual("set_current", v)); return; }
     if (key === "car_limit") { const l = this._numLimits(e.car_current_limit, 6, 32, 1); this._step(key, a.car_current_limit_a, d, l.min, l.max, Math.max(1, l.step), (v) => this._setNumber(e.car_current_limit, v)); return; }
     if (key === "offset") { this._step(key, a.temp_offset, d, -2.5, 2.5, 0.5, (v) => this._setNumber(e.temp_offset, v)); return; }
     if (key === "comfort") { const l = this._numLimits(e.comfort_temp, 10, 28, 0.5); this._step(key, a.comfort_temp, d, l.min, l.max, l.step, (v) => this._setNumber(e.comfort_temp, v)); }
@@ -831,6 +858,7 @@ class PowerControllerObjectCard extends HTMLElement {
       .sens span{min-width:0;color:var(--mut)}.sens small{display:block;font-size:10.5px;font-family:ui-monospace,Consolas,monospace;overflow-wrap:anywhere;opacity:.85}
       .sens b{font-weight:600;text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}.sens b.bad{color:var(--error-color, #db4437)}
       .chip2{display:inline-flex;align-items:center;gap:6px;font:inherit;font-size:12px;border-radius:999px;padding:6px 11px;cursor:pointer;border:1px solid var(--divider-color);background:transparent;color:var(--mut);--mdc-icon-size:15px}
+      .chip2:disabled{opacity:.45;cursor:default}
       .chip2[aria-pressed=true]{color:var(--c);border-color:color-mix(in srgb, var(--c) 50%, transparent);background:color-mix(in srgb, var(--c) 12%, transparent);font-weight:600}
       .sel.dim{opacity:.5}
       .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}

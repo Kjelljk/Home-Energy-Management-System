@@ -1,5 +1,87 @@
 # Changelog
 
+## 2.23.0
+
+### EV charger: a pause keeps the session
+- Charging currents are now sent as a **TxDefaultProfile** (one profile id, replaced each time) instead
+  of a TxProfile on the running transaction. A TxProfile at 0 A made the Wallbox Pulsar Plus **end the
+  OCPP transaction** (transaction id 0, the session energy restarted, and later currents were refused
+  because the transaction was gone). At 0 A the charger now pauses (SuspendedEVSE) with the session,
+  its transaction id and its energy counter kept; a higher current resumes the same session.
+- The current no longer needs a transaction id: it is also sent while the sensor shows 0, and **before**
+  Charge Control is switched on, so a session starts at the planned current. A charger that refuses a
+  current before the session is not reported as an error; the current is sent again once it runs.
+- Never `limit_amps` / the charger's *Maximum Current* (ChargePointMaxProfile) – unchanged.
+- When a charger is set to *Uncommitted* it is handed back at the manual current (full current unless
+  set on the card), so a stored 0 A never leaves it paused.
+
+### EV charger: Charge Control off when the charger does not pause
+- If the car still charges after 0 A – measured power above 1 kW (else measured current above 2 A, else
+  status *Charging*) – Power Controller switches **Charge Control off**: after **1 minute** in safe mode
+  or when the hour or a phase is at risk, after 5 minutes after a planned pause. If the charger refuses
+  0 A while it is urgent, Charge Control goes off at once. New notification *EV charger did not pause –
+  Charge Control switched off*. Safe mode now also skips the 10-minute restart pause for a pause.
+
+### EV charger: manual control while uncommitted
+- The object card of an uncommitted charger has **Start**, **Pause / Resume** and **Stop** buttons and a
+  **Current offered** stepper (minimum … maximum A). Pause and the current keep the session; Stop switches
+  Charge Control off. New service `power_controller.ev_manual` (`device_id`, `action`: start, stop, pause,
+  resume, set_current; `current_a`). Refused while the charger is committed.
+
+### Energy plan chart: baseload one hour off
+- Fix: for most of each hour the chart drew each hour's baseload from the **next** hour (the baseload
+  forecast is rebuilt at every hour change, the plan only at :59). An hour could then look above the
+  hour allowance although the plan kept it (e.g. 05:00 drawn with the awake baseload of 06:00). The
+  chart and the plan-vs-actual history now use the baseload the plan was made with. The expected load
+  used for the Norgespris volume in the price series no longer counts the baseload twice.
+
+### Grid operator's hourly values (e.g. the Elvia integration)
+- New optional hub setting *Grid operator's hourly values*: a long-term statistic with the operator's
+  metered hours (e.g. `elvia:…` from Home Assistant's Elvia integration – a dropdown lists statistics
+  imported by integrations, an id can also be typed). Up to the operator's last published hour the month's
+  energy and cost, daily peaks, top-3 and capacity step use the operator's values; the meter (with the
+  outage handling below) fills the hours after. A day where the meter differed (> 0.2 kWh and 10 % in an
+  hour) gives the warning *Meter corrected from the grid operator's values* (once per day, for the last
+  3 days). The Month to date tile shows up to when the operator's values are used. Manual peak
+  corrections still win.
+
+### Meter outage: no false daily peak after it
+- Fix: when the grid meter was offline, the first hour it reports again holds the energy of the whole
+  outage. That hour was only spread over the outage when it was more than the main fuse allows (~14 kWh);
+  a short outage at normal use (e.g. 2 h → 5.4 kWh in one hour) became a false daily peak – it raised the
+  top-3 and that day's hour allowance. Now every catch-up hour after a gap of up to 12 hours (hours
+  missing from the statistics, or hours without any change) is spread evenly over the gap; the month's
+  energy is unchanged. A meter added mid-month is not spread back to the 1st.
+
+### Correct the month's daily peaks (top-3)
+- *Settings → Prices → Grid prices → Daily peaks this month*: every day's highest hour, the top-3 days
+  marked. Type the grid operator's value for a day the meter got wrong (e.g. after an outage) – it is
+  kept through the hourly rebuild from the meter statistics, the measured value stays shown, *Measured*
+  goes back to it. Finished days of the current month only; cleared when the month ends. Websocket
+  `power_controller/peaks` (list / set / clear).
+
+### Thermal zones: outdoor openings, doors between zones, eco hold
+- A zone's window/door sensors are now its **outdoor** openings. **Doors between zones** are entered once
+  on *Settings → Learned models → Doors between zones* (sensor + the two zones). Open with the zones within
+  1 °C: learning goes on (before: always paused); with a larger difference: learning pauses in **both**
+  zones (before: only the zone that listed the sensor). The same check gates the warm-up learning and the
+  "room too cold" check of a heater's mode / fan. A sensor entered as an inner door is no longer an
+  outdoor opening, even if a zone still lists it. Websocket `power_controller/doors`.
+- **Eco hold:** an outdoor window/door open longer than *Window Open Eco Hold Delay* (new number, default
+  5 min, 0 = off) sets the zone's heaters to eco at once, and back to the plan at once when it closes (no
+  regulator correction meanwhile). Card: *Window open – held at eco*. The Learned models page shows per
+  zone why learning is paused.
+- **Per window:** *Settings → Learned models → Doors and windows → Outdoor windows and doors* – untick a
+  window left open for airing: it never triggers the eco hold (the room keeps its planned temperature),
+  learning still pauses while it is open. All windows are ticked by default. Settings key `eco_hold_off`.
+
+### Notifications: back to normal
+- When **safe mode**, **water-heater safe mode**, a water-heater sensor, a dead device, the planner
+  fallback or a phase overload is over, a *back to normal* message follows – to the same receivers, with
+  the same tag, so it replaces the alarm on the phone. Only after the alarm itself was sent (not when it
+  was ignored today); a cleared warning in the quiet hours gives no message. Shown in the panel's message
+  log as *Back to normal*.
+
 ## 2.22.2
 
 ### Relays are switched gently

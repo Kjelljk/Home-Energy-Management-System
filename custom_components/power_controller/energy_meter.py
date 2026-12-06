@@ -154,51 +154,88 @@ def max_hour_kwh_for_fuse(main_fuse_a: float, voltage: float = 230.0, margin: fl
     return round(math.sqrt(3) * voltage * max(1.0, float(main_fuse_a)) / 1000.0 * margin, 3)
 
 
+ZERO_HOUR_KWH = 0.02   # a whole hour with less than this: the meter did not report (no house uses ~0)
+MAX_CATCHUP_GAP_H = 12  # a plausible hour after a gap up to this long is a catch-up (spread)
+
+
+OPERATOR_DIFF_KWH = 0.2      # meter vs. grid operator: a difference above this (and 10 %) is reported
+OPERATOR_DIFF_REL = 0.10
+
+
 def clean_hours(hours: list[tuple[datetime, float]], month_start: datetime, current_hour: datetime,
                 max_hour_kwh: float | None = None,
-                trusted: dict[datetime, float] | None = None) -> tuple[list[tuple[datetime, float, bool]], dict]:
+                trusted: dict[datetime, float] | None = None,
+                operator: dict[datetime, float] | None = None) -> tuple[list[tuple[datetime, float, bool]], dict]:
     """Plausibility check of hourly statistics before they are used for the capacity charge.
 
     Returns ([(hour_start, kWh, count_peak)], report).
 
     * A **trusted** value (Power Controller's own integrated hour) replaces an implausible
       statistics value, and fills missing hours.
-    * A value above ``max_hour_kwh`` (more than the main fuse can deliver in one hour) right after
-      missing hours is the energy of the whole gap lumped into one hour (Home Assistant down,
-      meter offline): it is spread evenly over the gap. Spread hours count as estimated.
+    * **Catch-up after a gap** (2.23.0): when the meter was offline, its statistics have no hours (or
+      hours without change) and the first hour after the gap holds the whole gap's energy. That hour
+      is spread evenly over the gap – also when it looks plausible (before 2.23.0 only above the main
+      fuse limit, so a 2-hour outage at normal use became a false daily peak). Spread hours count as
+      estimated values. Gap hours with a trusted value keep it. Only after real data and for gaps up
+      to MAX_CATCHUP_GAP_H – a meter added mid-month starts with a real hour; longer gaps are spread
+      only when the hour is implausible (above the fuse limit), as before.
     * If it is still implausible (no gap to spread over), the energy is kept for the month total
       and cost, but the hour is excluded from daily peaks / top-3 / capacity step.
+    * **Grid operator** (2.23.0): the operator's own hourly values (e.g. the Elvia integration's
+      statistics) are what the bill is made from. Every hour up to the last one the operator has
+      published uses the operator's value as it is; the meter (cleaned as above) only fills the
+      hours after that. Hours where the meter differed are listed in ``operator_diffs``.
     """
     trusted = dict(trusted or {})
-    stats = {ts: max(0.0, float(k)) for ts, k in hours if month_start <= ts < current_hour}
+    op = {ts: max(0.0, float(k)) for ts, k in (operator or {}).items() if month_start <= ts < current_hour}
+    op_until = max(op) if op else None
+    meter_raw = {ts: max(0.0, float(k)) for ts, k in hours if month_start <= ts < current_hour}
+    stats = {ts: k for ts, k in meter_raw.items() if op_until is None or ts > op_until}
     for ts, k in trusted.items():
-        if month_start <= ts < current_hour and ts not in stats:
+        if month_start <= ts < current_hour and ts not in stats and (op_until is None or ts > op_until):
             stats[ts] = max(0.0, float(k))
-    report = {"replaced_by_measured": [], "spread_hours": 0, "spread_from": [], "excluded_from_peaks": []}
-    out: list[tuple[datetime, float, bool]] = []
-    prev = month_start - timedelta(hours=1)
+    report = {"replaced_by_measured": [], "spread_hours": 0, "spread_from": [], "excluded_from_peaks": [],
+              "operator_hours": len(op), "operator_until": op_until.isoformat() if op_until else None,
+              "operator_diffs": []}
+    out: list[tuple[datetime, float, bool]] = [(ts, k, True) for ts, k in sorted(op.items())]
+    for ts, k in sorted(op.items()):
+        m = meter_raw.get(ts, trusted.get(ts))
+        if m is None or abs(m - k) > max(OPERATOR_DIFF_KWH, OPERATOR_DIFF_REL * k):
+            report["operator_diffs"].append({"hour": ts.isoformat(), "meter_kwh": None if m is None else round(m, 3),
+                                             "operator_kwh": round(k, 3)})
+    limit = max_hour_kwh if max_hour_kwh else float("inf")
+    prev = op_until if op_until is not None else month_start - timedelta(hours=1)   # last hour with energy
+    zeros: list[datetime] = []                              # hours without change since then
     for ts in sorted(stats):
         kwh = stats[ts]
-        limit = max_hour_kwh if max_hour_kwh else float("inf")
+        if kwh < ZERO_HOUR_KWH and ts not in trusted:
+            zeros.append(ts)                                # decided when the next hour comes
+            continue
         if kwh > limit and ts in trusted and trusted[ts] <= limit:
             report["replaced_by_measured"].append(ts.isoformat())
             kwh = trusted[ts]
+        span = int(round((ts - prev).total_seconds() / 3600.0)) - 1
+        gap = [prev + timedelta(hours=g) for g in range(1, span + 1)
+               if (prev + timedelta(hours=g)) not in stats or (prev + timedelta(hours=g)) in zeros]
+        after_data = prev >= month_start
+        if gap and ts not in trusted and (kwh > limit or (after_data and len(gap) <= MAX_CATCHUP_GAP_H)):
+            share = kwh / (len(gap) + 1)
+            for g in gap:
+                out.append((g, share, share <= limit))
+            report["spread_hours"] += len(gap)
+            report["spread_from"].append(ts.isoformat())
+            kwh = share
+        else:
+            out.extend((z, 0.0, True) for z in zeros)
+        zeros = []
         if kwh > limit:
-            gap = int(round((ts - prev).total_seconds() / 3600.0)) - 1
-            if gap > 0:
-                share = kwh / (gap + 1)
-                for g in range(1, gap + 1):
-                    out.append((prev + timedelta(hours=g), share, share <= limit))
-                report["spread_hours"] += gap
-                report["spread_from"].append(ts.isoformat())
-                kwh = share
-            if kwh > limit:
-                report["excluded_from_peaks"].append(ts.isoformat())
-                out.append((ts, kwh, False))
-                prev = ts
-                continue
-        out.append((ts, kwh, True))
+            report["excluded_from_peaks"].append(ts.isoformat())
+            out.append((ts, kwh, False))
+        else:
+            out.append((ts, kwh, True))
         prev = ts
+    out.extend((z, 0.0, True) for z in zeros)               # the meter is silent right now
+    out.sort(key=lambda r: r[0])
     report["corrected_hours"] = (len(report["replaced_by_measured"]) + len(report["spread_from"])
                                  + len(report["excluded_from_peaks"]))
     return out, report
@@ -206,7 +243,8 @@ def clean_hours(hours: list[tuple[datetime, float]], month_start: datetime, curr
 
 def rebuild_month(engine, hours: list[tuple[datetime, float]], price_for_hour: Callable[[datetime, float], float],
                   now: datetime, max_hour_kwh: float | None = None,
-                  trusted: dict[datetime, float] | None = None) -> dict:
+                  trusted: dict[datetime, float] | None = None,
+                  operator: dict[datetime, float] | None = None) -> dict:
     """Re-create the month on ``engine`` from finished hours [(hour_start, kWh)] of this month.
 
     ``price_for_hour(ts, month_kwh_before)`` returns the all-in price incl. VAT for that hour.
@@ -215,12 +253,14 @@ def rebuild_month(engine, hours: list[tuple[datetime, float]], price_for_hour: C
     """
     month_start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
     current_hour = now.replace(minute=0, second=0, microsecond=0)
-    rows, report = clean_hours(hours, month_start, current_hour, max_hour_kwh, trusted)
+    rows, report = clean_hours(hours, month_start, current_hour, max_hour_kwh, trusted, operator)
     approved = float(getattr(engine, "approved_tariff_kw", 0.0))
     engine.reset_monthly_counters()
     for ts, kwh, count_peak in rows:
         price = price_for_hour(ts, engine.monthly_energy_kwh)
         engine.record_hourly_consumption(ts, kwh, price, count_peak=count_peak)
+    if hasattr(engine, "apply_peak_overrides"):            # 2.23.0: the user's corrections win
+        engine.apply_peak_overrides(month_start.strftime("%Y-%m"))
     if hasattr(engine, "_apply_active_step"):
         engine.approved_tariff_kw = approved
         engine._apply_active_step()

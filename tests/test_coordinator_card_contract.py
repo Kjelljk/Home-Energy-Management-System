@@ -209,7 +209,7 @@ def test_regulated_heater_gets_long_command_interval(coordinator):
 
 
 def test_ev_start_sequence_priority_now(coordinator):
-    """Priority now: limit first (limit_amps, no transaction yet), then the charge switch on;
+    """Priority now: the current first (TxDefaultProfile, 2.23.0), then the charge switch on;
     never a current below the minimum; live power 0 while the charge switch is off."""
     import asyncio
     from custom_components.power_controller.const import DeviceAllocation, DistStatus
@@ -246,14 +246,16 @@ def test_ev_start_sequence_priority_now(coordinator):
     coordinator.phase_currents = {"L1": 3.0, "L2": 3.0, "L3": 3.0}
     coordinator._last_ev_target_a["EV"] = 0
     asyncio.run(coordinator._actuate_ev_charger(NOW, "EV", coordinator.device_cfg("EV"), limits, 10.0))
-    assert calls == [("switch", "turn_on", {"entity_id": "switch.charge"})]    # only Charge Control (2.14.4)
-    # charging started, transaction appears -> TxProfile bound to it at once
+    assert [x[:2] for x in calls] == [("ocpp", "set_charge_rate"), ("switch", "turn_on")]
+    pre = __import__("json").loads(calls[0][2]["custom_profile"])
+    assert pre["chargingProfilePurpose"] == "TxDefaultProfile" and pre["chargingSchedule"]["chargingSchedulePeriod"][0]["limit"] >= 6
+    # charging started -> the current again at once, now on the running session
     calls.clear()
     st["switch.charge"] = _St("on")
     st["sensor.tx"] = _St("812")
     asyncio.run(coordinator._actuate_ev_charger(NOW, "EV", coordinator.device_cfg("EV"), limits, 10.0))
     prof = __import__("json").loads(calls[0][2]["custom_profile"])
-    assert prof["transactionId"] == 812 and prof["chargingSchedule"]["chargingSchedulePeriod"][0]["limit"] >= 6
+    assert "transactionId" not in prof and prof["chargingSchedule"]["chargingSchedulePeriod"][0]["limit"] >= 6
     assert coordinator.device_attributes("EV")["target_soc_source"] == "car"
 
 
@@ -845,7 +847,7 @@ def test_v2140_own_schedule_wins_and_is_saved(coordinator):
 
 def test_v2141_ev_start_charge_control_first_and_retries(coordinator):
     """Charger that rejects a current before a session (as the owner's): Charge Control is switched
-    on, PC waits for the session, then sends the TxProfile; no false 'not accepted' alarm; retries
+    on, PC waits for the session, then sends the current again; no false 'not accepted' alarm; retries
     and a clear notification when the charger does not start."""
     import asyncio
     from custom_components.power_controller.const import DeviceAllocation, DistStatus
@@ -858,7 +860,7 @@ def test_v2141_ev_start_charge_control_first_and_retries(coordinator):
 
         async def async_call(self, d, s, data, blocking=False, return_response=False):
             calls.append((d, s, data, blocking))
-            if s == "set_charge_rate" and "transactionId" not in data.get("custom_profile", "{}"):
+            if s == "set_charge_rate" and st["sensor.status"].state != "Charging":
                 raise RuntimeError("Rejected: no transaction")          # the charger's answer
 
     class _St:
@@ -879,9 +881,9 @@ def test_v2141_ev_start_charge_control_first_and_retries(coordinator):
     run = lambda t: asyncio.run(c._actuate_ev_charger(t, "EV", d, limits, 10.0))  # noqa: E731
 
     run(NOW)                                                    # start
-    # only Charge Control: no limit_amps (Maximum Current) and no TxDefaultProfile before the session
-    assert [x[1] for x in calls] == ["turn_on"]
-    assert calls[0][2] == {"entity_id": "switch.charge"} and calls[0][3] is True
+    # 2.23.0: the current (TxDefaultProfile) is tried first – refused here – then Charge Control
+    assert [x[1] for x in calls] == ["set_charge_rate", "turn_on"]
+    assert calls[1][2] == {"entity_id": "switch.charge"} and calls[1][3] is True
     assert "EV" not in c._ocpp_rejected                         # an expected rejection is no alarm
     calls.clear()
     run(NOW + timedelta(seconds=20))                            # still Preparing: just wait
@@ -892,7 +894,7 @@ def test_v2141_ev_start_charge_control_first_and_retries(coordinator):
     st["sensor.status"], st["sensor.tx"] = _St("Charging"), _St("812")   # the session started
     run(NOW + timedelta(seconds=90))
     assert len(calls) == 1 and "custom_profile" in calls[0][2]
-    assert __import__("json").loads(calls[0][2]["custom_profile"])["transactionId"] == 812
+    assert __import__("json").loads(calls[0][2]["custom_profile"])["chargingProfilePurpose"] == "TxDefaultProfile"
     assert "EV" not in c._ocpp_rejected and "EV" not in c._ev_start
 
     # a car that never starts: 3 tries, then a notification and the normal pause
@@ -903,7 +905,8 @@ def test_v2141_ev_start_charge_control_first_and_retries(coordinator):
     for k in range(4):
         run(t + timedelta(seconds=61 * k))
     assert [x[1] for x in calls].count("turn_on") == 3
-    assert [x[1] for x in calls].count("set_charge_rate") == 0     # never a current without a transaction
+    assert [x[1] for x in calls].count("set_charge_rate") == 1     # once, before the first try
+    assert "EV" not in c._ocpp_rejected
     assert "EV" in c._ev_start_failed and f"ev_start_failed:EV" in c._notification_conditions(t + timedelta(minutes=4))
     calls.clear()
     run(t + timedelta(minutes=5))                                    # restart pause (10 min) applies now
@@ -953,9 +956,10 @@ def test_v2143_stale_transaction_does_not_hide_charge_control_off(coordinator):
     assert c.ev_session_active(d) is True
 
 
-def test_v2144_only_tx_profiles_are_sent(coordinator):
-    """Owner's rule: never the charger's Maximum Current (limit_amps = ChargePointMaxProfile) and
-    nothing stored on the charger – only TxProfiles on the running transaction."""
+def test_v2144_only_tx_default_profiles_are_sent(coordinator):
+    """Owner's rule: never the charger's Maximum Current (limit_amps = ChargePointMaxProfile).
+    2.23.0: every current is a TxDefaultProfile with the same profile id (a TxProfile at 0 A ended
+    the session on the owner's Wallbox)."""
     import asyncio
     from custom_components.power_controller.const import DeviceAllocation, DistStatus
 
@@ -998,7 +1002,8 @@ def test_v2144_only_tx_profiles_are_sent(coordinator):
     rates = [x[2] for x in calls if x[1] == "set_charge_rate"]
     assert rates and all("limit_amps" not in r and "limit_watts" not in r for r in rates)
     profs = [__import__("json").loads(r["custom_profile"]) for r in rates]
-    assert all(p["chargingProfilePurpose"] == "TxProfile" and p["transactionId"] == 812 for p in profs)
+    assert all(p["chargingProfilePurpose"] == "TxDefaultProfile" and p["chargingProfileId"] == 1
+               and "transactionId" not in p for p in profs)
     assert profs[-1]["chargingSchedule"]["chargingSchedulePeriod"][0]["limit"] == 0      # stop: 0 A, then off
     assert calls[-1] == ("switch", "turn_off", {"entity_id": "switch.charge"})
     assert not any(x[0] == "number" for x in calls)                            # never a number entity
@@ -1194,12 +1199,9 @@ def test_v2150_transaction_id_remembered_while_the_session_runs(coordinator):
     c.phase_currents = {"L1": 3.0, "L2": 3.0, "L3": 3.0}
     c._last_ev_cmd_kind.pop("EV", None)                              # as after a restart
     asyncio.run(c._actuate_ev_charger(NOW, "EV", d, {"L1": 32.0, "L2": 32.0, "L3": 32.0}, 10.0))
-    assert json.loads(calls[-1][2]["custom_profile"])["transactionId"] == 812
-    assert "remembered" in c._ev_last_action["EV"]
-    # the charger does not know it any more -> forgotten, no false 'not accepted' alarm
-    reject["on"] = True
-    asyncio.run(c._send_ev_limit("EV", d, 10, NOW))
-    assert "EV" not in c.ev_tx_cache and "EV" not in c._ocpp_rejected
+    # 2.23.0: the current does not need the id any more – sent while the sensor shows 0
+    assert json.loads(calls[-1][2]["custom_profile"])["chargingProfilePurpose"] == "TxDefaultProfile"
+    assert c.ev_session_active(d)
     # a new session: new id; the session ends (Available) -> forgotten
     reject["on"] = False
     st["sensor.tx"] = _St("900")
@@ -1747,3 +1749,249 @@ def test_v2222_relay_guard(coordinator):
     clock[0] += timedelta(minutes=1)
     asyncio.run(c._actuate_hotwater(clock[0], "HW", c.device_cfg("HW"), "switch.relay", False, True))
     assert len(calls) == 4 and calls[-1] == "turn_off"
+
+
+def _ev_rig(c, states, fail=None):
+    """2.23.0 helpers: fake services (recording calls) and states for the EV tests."""
+    calls = []
+
+    class Services:
+        def has_service(self, d, s):
+            return True
+
+        async def async_call(self, d, s, data, blocking=False, return_response=False):
+            calls.append((d, s, data))
+            if fail and fail(d, s, data):
+                raise RuntimeError("Rejected")
+
+    old_get = c.hass.states.get
+    c.hass.states = type("S", (), {"get": staticmethod(lambda e: states.get(e) or old_get(e))})()
+    c.hass.services = Services()
+    c.hass.async_create_task = lambda co: co.close()
+    c.schedule_save = lambda: None
+    return calls
+
+
+class _EvSt:
+    def __init__(self, s, unit=None):
+        self.state, self.attributes = str(s), ({"unit_of_measurement": unit} if unit else {})
+        self.last_updated = NOW
+
+
+def _limit(call):
+    import json
+    p = json.loads(call[2]["custom_profile"])
+    return p["chargingProfilePurpose"], p["chargingSchedule"]["chargingSchedulePeriod"][0]["limit"]
+
+
+def test_v2230_pause_keeps_session_and_charge_control_on_when_followed(coordinator):
+    import asyncio
+    from custom_components.power_controller.const import DeviceAllocation, DistStatus
+    c = coordinator
+    st = {"switch.charge": _EvSt("on"), "sensor.tx": _EvSt("812"), "sensor.status": _EvSt("Charging"),
+          "sensor.evp": _EvSt(7.2, "kW")}
+    calls = _ev_rig(c, st)
+    c.device_entries["EV"].data.update(ev_charge_switch="switch.charge", ev_transaction_sensor="sensor.tx",
+                                       ev_status_sensor="sensor.status", power_sensor="sensor.evp",
+                                       ev_min_current_a=6, nominal_current_a=32)
+    d = c.device_cfg("EV")
+    c._last_ev_target_a["EV"] = 16
+    c.allocations["EV"] = DeviceAllocation("EV", 0.0, 0.0, DistStatus.HOLD)
+    run = lambda t: asyncio.run(c._actuate_ev_charger(t, "EV", d, {"L1": 32.0, "L2": 32.0, "L3": 32.0}, 10.0))  # noqa: E731
+    run(NOW)                                                     # EV plan charges later today -> pause
+    assert [_limit(x) for x in calls] == [("TxDefaultProfile", 0)]
+    assert "pause" in c._ev_last_action["EV"]
+    st["sensor.evp"], st["sensor.status"] = _EvSt(0.0, "kW"), _EvSt("SuspendedEVSE")   # the charger follows
+    calls.clear()
+    run(NOW + timedelta(minutes=10))
+    assert calls == [] and "EV" not in c._ev_pause_failed      # Charge Control stays on, session kept
+
+
+def test_v2230_safe_mode_pause_not_followed_switches_charge_control_off(coordinator):
+    """Owner's report: safe mode, 0 A sent, the car kept charging. Charge Control off after 60 s."""
+    import asyncio
+    from custom_components.power_controller.const import DeviceAllocation, DistStatus
+    c = coordinator
+    st = {"switch.charge": _EvSt("on"), "sensor.tx": _EvSt("812"), "sensor.status": _EvSt("Charging"),
+          "sensor.evp": _EvSt(7.2, "kW")}
+    calls = _ev_rig(c, st)
+    c.device_entries["EV"].data.update(ev_charge_switch="switch.charge", ev_transaction_sensor="sensor.tx",
+                                       ev_status_sensor="sensor.status", power_sensor="sensor.evp",
+                                       ev_min_current_a=6, nominal_current_a=32)
+    d = c.device_cfg("EV")
+    c._last_ev_target_a["EV"] = 16
+    c.safe_mode_active = True
+    c._last_switch_ts["EV"] = NOW - timedelta(minutes=2)     # restart pause does not hold back safe mode
+    c.allocations["EV"] = DeviceAllocation("EV", 0.0, 0.0, DistStatus.HOLD)
+    run = lambda t: asyncio.run(c._actuate_ev_charger(t, "EV", d, {"L1": 32.0, "L2": 32.0, "L3": 32.0}, 10.0))  # noqa: E731
+    run(NOW)
+    assert [_limit(x) for x in calls] == [("TxDefaultProfile", 0)]
+    calls.clear()
+    run(NOW + timedelta(seconds=30))                         # still charging, but give it a minute
+    assert calls == []
+    run(NOW + timedelta(seconds=65))
+    assert calls == [("switch", "turn_off", {"entity_id": "switch.charge"})]
+    assert "EV" in c._ev_pause_failed and "Charge Control off" in c._ev_last_action["EV"]
+    assert "ev_pause_failed:EV" in c._notification_conditions(NOW + timedelta(minutes=2))
+
+
+def test_v2230_urgent_pause_refused_switches_charge_control_off_at_once(coordinator):
+    import asyncio
+    from custom_components.power_controller.const import DeviceAllocation, DistStatus
+    c = coordinator
+    st = {"switch.charge": _EvSt("on"), "sensor.tx": _EvSt("0"), "sensor.status": _EvSt("Charging")}
+    calls = _ev_rig(c, st, fail=lambda d, s, data: s == "set_charge_rate")
+    c.device_entries["EV"].data.update(ev_charge_switch="switch.charge", ev_transaction_sensor="sensor.tx",
+                                       ev_status_sensor="sensor.status", ev_min_current_a=6, nominal_current_a=32)
+    d = c.device_cfg("EV")
+    c._last_ev_target_a["EV"] = 16
+    c.safe_mode_active = True
+    c.allocations["EV"] = DeviceAllocation("EV", 0.0, 0.0, DistStatus.HOLD)
+    asyncio.run(c._actuate_ev_charger(NOW, "EV", d, {"L1": 32.0, "L2": 32.0, "L3": 32.0}, 10.0))
+    assert [x[1] for x in calls] == ["set_charge_rate", "turn_off"]
+    assert c._ev_pause_failed["EV"][1] == "did not accept 0 A"
+
+
+def test_v2230_manual_control_while_uncommitted(coordinator):
+    import asyncio
+    import pytest
+    c = coordinator
+    st = {"switch.charge": _EvSt("off"), "switch.avail": _EvSt("off")}
+    calls = _ev_rig(c, st)
+
+    async def _noop():
+        return None
+    c.async_request_refresh = _noop
+    c.device_entries["EV"].data.update(ev_charge_switch="switch.charge", ev_availability_switch="switch.avail",
+                                       ev_min_current_a=6, nominal_current_a=32)
+    with pytest.raises(ValueError):                              # committed: Power Controller decides
+        asyncio.run(c.async_ev_manual("EV", "pause"))
+    c.committed["EV"] = False
+    asyncio.run(c.async_ev_manual("EV", "set_current", 3))       # below the minimum -> minimum
+    assert _limit(calls[-1]) == ("TxDefaultProfile", 6) and c.ev_manual_a["EV"] == 6
+    asyncio.run(c.async_ev_manual("EV", "set_current", 40))      # above the maximum -> maximum
+    assert _limit(calls[-1])[1] == 32
+    asyncio.run(c.async_ev_manual("EV", "set_current", 13))
+    calls.clear()
+    asyncio.run(c.async_ev_manual("EV", "start"))
+    assert [x[1] for x in calls] == ["turn_on", "set_charge_rate", "turn_on"]   # availability, current, Charge Control
+    assert _limit(calls[1])[1] == 13
+    calls.clear()
+    asyncio.run(c.async_ev_manual("EV", "pause"))
+    asyncio.run(c.async_ev_manual("EV", "resume"))
+    assert [_limit(x)[1] for x in calls] == [0, 13]              # pause = 0 A (session kept), resume = manual current
+    calls.clear()
+    asyncio.run(c.async_ev_manual("EV", "stop"))
+    assert calls == [("switch", "turn_off", {"entity_id": "switch.charge"})]
+    assert c.device_attributes("EV")["manual_current_a"] == 13
+    assert c._collect_store_data()["runtime"]["ev_manual_a"]["EV"] == 13
+    calls.clear()
+    asyncio.run(c.async_release_device("EV"))                   # handed back at the manual current, not paused
+    assert _limit(calls[-1]) == ("TxDefaultProfile", 13)
+
+
+def test_v2230_chart_baseload_follows_the_plan_not_the_hourly_rebuild(coordinator):
+    """Owner's chart: Mon 05:00 showed 5.05 kWh against a 4.85 kWh allowance. The plan used 0.41
+    (sleeping), the chart drew 0.60 – baseload_72h had been rebuilt from the next hour at the
+    rollover while the plan still started an hour earlier."""
+    c = coordinator
+    c.plan_baseload_72h = [0.41] + [0.6] * 71                  # what the plan was made with
+    c.baseload_72h = [0.6] * 72                                 # rebuilt one hour later
+    assert c.overview_payload()["plan"]["baseload_72h"][0] == 0.41
+
+
+def test_v2230_peak_correction_only_for_finished_days_this_month(coordinator):
+    import asyncio
+    import pytest
+    c = coordinator                                             # NOW = 2026-11-26 11:20
+    c.hass.async_create_task = lambda co: co.close()
+    c.schedule_save = lambda: None
+    c.price_engine.measured_peaks = {"2026-11-25": 4.77}
+    c.price_engine.daily_peaks = {"2026-11-25": 4.77, "2026-11-24": 4.0, "2026-11-23": 4.2}
+    for day in ("2026-11-26", "2026-10-30", "2026-11-27"):    # today, last month, future
+        with pytest.raises(ValueError):
+            asyncio.run(c.async_peak_override("set", day, 4.0))
+    with pytest.raises(ValueError):
+        asyncio.run(c.async_peak_override("set", "2026-11-25", 99.0))   # above what the fuse allows
+    tbl = asyncio.run(c.async_peak_override("set", "2026-11-25", 4.13))
+    assert tbl["top3_mean_kw"] == round((4.13 + 4.0 + 4.2) / 3, 3)
+    assert c._collect_store_data()["peak_overrides"] == {"2026-11-25": 4.13}
+    assert c.overview_payload()["daily_peaks"]["top3_mean_kw"] == tbl["top3_mean_kw"]
+
+
+def test_v2230_inner_door_and_window_eco_hold(coordinator):
+    import asyncio
+    from custom_components.power_controller.const import DeviceType, PhasePair
+    from custom_components.power_controller.thermodynamics import ThermalZoneModel
+    c = coordinator
+    c.schedule_save = lambda: None
+    c.hass.async_create_task = lambda co: co.close()
+
+    class _St:
+        def __init__(self, s, changed=NOW, attrs=None):
+            self.state, self.attributes, self.last_changed, self.last_updated = str(s), attrs or {}, changed, changed
+    st = {"binary_sensor.win": _St("off"), "binary_sensor.door": _St("off"), "sensor.hall": _St(20.5, attrs={"unit_of_measurement": "°C"})}
+    old_get = c.hass.states.get
+    c.hass.states = type("S", (), {"get": staticmethod(lambda e: st.get(e) or old_get(e))})()
+    # zone z1 (heat pump, room 20.6 °C) has a window and the hall door; zone z2 = hall
+    c.zone_windows["z1"] = ["binary_sensor.win", "binary_sensor.door"]
+    c.zones["z2"] = ThermalZoneModel(zone_id="z2", alpha=1.4, beta=0.08)
+    c.zone_cfg["z2"] = {"name": "Hall"}
+
+    class _E:
+        entry_id, title, options, version = "HALL", "Hall heater", {}, 1
+        data = {"entry_type": "device", "device_type": DeviceType.CLIMATE_HEATING, "phase_pair": PhasePair.L1_L2,
+                "nominal_power_kw": 1.0, "zone_id": "z2", "target_entity": "climate.hall", "room_temp_sensor": "sensor.hall"}
+    c.register_subentry(_E())
+    asyncio.run(c.async_set_inner_doors([{"sensor": "binary_sensor.door", "zones": ["z1", "z2"]}]))
+    assert c.zone_outer_sensors("z1") == ["binary_sensor.win"]
+    st["binary_sensor.door"] = _St("on")
+    assert c.zone_opening_block("z1") is None                        # 20.6 vs 20.5 °C: learning goes on
+    st["sensor.hall"] = _St(18.0, attrs={"unit_of_measurement": "°C"})
+    assert "Hall" in c.zone_opening_block("z1") and c.zone_opening_block("z2")   # both zones pause
+    assert c.zone_window_hold("z1", NOW) is False                    # an inner door never holds at eco
+    # outdoor window: open 2 min -> no hold yet; 6 min -> eco
+    st["binary_sensor.win"] = _St("on", changed=NOW - timedelta(minutes=2))
+    assert c.zone_window_hold("z1", NOW) is False
+    st["binary_sensor.win"] = _St("on", changed=NOW - timedelta(minutes=6))
+    assert c.zone_window_hold("z1", NOW) is True
+    sent = []
+
+    async def _set(now, eid, entity, temp, force):
+        sent.append(temp)
+    c._set_climate = _set
+    c.plan_result.setpoints["HP"] = [22.0] * 72                      # the plan wants 22 °C now
+    c._last_switch_ts["HP"] = NOW                                    # a command just went out – still sent at once
+    asyncio.run(c._actuate_climate_heating(NOW, "HP", c.device_cfg("HP"), "climate.heat_pump", False))
+    assert sent == [18.0] and "HP" not in c._last_switch_ts            # eco (input_number.eco)
+    assert c.device_attributes("HP")["window_hold"] is True
+    # 2.23.0: a window left open for airing – unticked: no eco, the plan's 22 °C; learning still pauses
+    asyncio.run(c.async_set_inner_doors(c.inner_doors, ["binary_sensor.win"]))
+    assert c.zone_window_hold("z1", NOW) is False and c.zone_opening_block("z1")
+    asyncio.run(c._actuate_climate_heating(NOW, "HP", c.device_cfg("HP"), "climate.heat_pump", False))
+    assert sent[-1] == 22.0
+    assert c._collect_store_data()["settings"]["eco_hold_off"] == ["binary_sensor.win"]
+    z = next(z for z in c.thermal_zones_payload() if z["zone_id"] == "z1")
+    assert z["outer"] == [{"sensor": "binary_sensor.win", "name": "binary_sensor.win", "eco_hold": False}]
+    asyncio.run(c.async_set_inner_doors(c.inner_doors, []))          # ticked again
+    asyncio.run(c._actuate_climate_heating(NOW, "HP", c.device_cfg("HP"), "climate.heat_pump", False))
+    assert sent[-1] == 18.0
+    st["binary_sensor.win"] = _St("off")
+    c._last_switch_ts["HP"] = NOW
+    asyncio.run(c._actuate_climate_heating(NOW, "HP", c.device_cfg("HP"), "climate.heat_pump", False))
+    assert sent[-1] == 22.0 and "HP" not in c._last_switch_ts        # closed: back to the plan at once
+    assert c._window_hold_dev["HP"] is False
+    assert c._collect_store_data()["settings"]["inner_doors"] == [{"sensor": "binary_sensor.door", "zones": ["z1", "z2"]}]
+    z1 = next(z for z in c.thermal_zones_payload() if z["zone_id"] == "z1")
+    assert z1["outer_sensors"] == ["binary_sensor.win"] and z1["inner_doors"][0]["neighbour_name"] == "Hall"
+
+
+def test_v2230_operator_diff_notification(coordinator):
+    c = coordinator                                                    # NOW = 2026-11-26 11:20
+    c.operator_diffs = [{"hour": "2026-11-25T22:00:00+00:00", "meter_kwh": 0.0, "operator_kwh": 2.4},
+                        {"hour": "2026-11-25T23:00:00+00:00", "meter_kwh": 5.4, "operator_kwh": 2.6},
+                        {"hour": "2026-11-10T08:00:00+00:00", "meter_kwh": 1.0, "operator_kwh": 2.0}]   # old: no message
+    cond = c._notification_conditions(NOW)
+    keys = [k for k in cond if k.startswith("operator_diff:")]
+    assert keys == ["operator_diff:2026-11-25"]
+    assert "22:00 meter 0.00 / operator 2.40 kWh" in cond[keys[0]]["message"]

@@ -29,6 +29,7 @@ from .const import (
     SERVICE_RESET_SHADOW,
     SERVICE_CLEAR_TIME,
     SERVICE_SET_HOME_OFFICE,
+    SERVICE_EV_MANUAL,
     SERVICE_THERMAL_MODEL,
     SERVICE_TEST_NOTIFICATION,
     SERVICE_HOTWATER_MODEL,
@@ -316,6 +317,50 @@ def _register_websocket(hass: HomeAssistant) -> None:
 
     websocket_api.async_register_command(hass, ws_step_advice)
 
+    @websocket_api.require_admin
+    @websocket_api.websocket_command({
+        vol.Required("type"): "power_controller/doors",
+        vol.Required("doors"): [dict],
+        vol.Optional("eco_hold_off"): [str],
+    })
+    @websocket_api.async_response
+    async def ws_doors(hass: HomeAssistant, connection, msg: dict) -> None:
+        """2.23.0: the doors between thermal zones (each: a door sensor and the two zones it joins)."""
+        coordinator = get_hub_coordinator(hass)
+        if coordinator is None:
+            connection.send_error(msg["id"], "not_loaded", "Power Controller hub is not loaded")
+            return
+        try:
+            result = await coordinator.async_set_inner_doors(msg["doors"], msg.get("eco_hold_off"))
+        except ValueError as err:
+            connection.send_error(msg["id"], "invalid", str(err))
+            return
+        connection.send_result(msg["id"], {"doors": result, "eco_hold_off": sorted(coordinator.eco_hold_off)})
+
+    websocket_api.async_register_command(hass, ws_doors)
+
+    @websocket_api.websocket_command({
+        vol.Required("type"): "power_controller/peaks",
+        vol.Required("action"): vol.In(["list", "set", "clear"]),
+        vol.Optional("day"): str,
+        vol.Optional("kwh"): vol.Coerce(float),
+    })
+    @websocket_api.async_response
+    async def ws_peaks(hass: HomeAssistant, connection, msg: dict) -> None:
+        """2.23.0: correct a finished day's peak this month (top-3), or go back to the measured value."""
+        coordinator = get_hub_coordinator(hass)
+        if coordinator is None:
+            connection.send_error(msg["id"], "not_loaded", "Power Controller hub is not loaded")
+            return
+        try:
+            result = await coordinator.async_peak_override(msg["action"], msg.get("day"), msg.get("kwh"))
+        except ValueError as err:
+            connection.send_error(msg["id"], "invalid", str(err))
+            return
+        connection.send_result(msg["id"], result)
+
+    websocket_api.async_register_command(hass, ws_peaks)
+
     @websocket_api.websocket_command({
         vol.Required("type"): "power_controller/report",
         vol.Optional("period", default="day"): vol.In(["day", "week", "month", "year"]),
@@ -537,6 +582,25 @@ def _register_services(hass: HomeAssistant) -> None:
             vol.Optional("name"): vol.Any(cv.string, None),
             vol.Optional("kwh"): vol.All(vol.Coerce(float), vol.Range(min=0, max=50)),
             vol.Optional("duration_h"): vol.All(vol.Coerce(float), vol.Range(min=0.05, max=24)),
+        }),
+    )
+
+    async def handle_ev_manual(call: ServiceCall) -> None:
+        """2.23.0: manual start / stop / pause / resume / current for an uncommitted EV charger."""
+        coordinator = get_hub_coordinator(hass)
+        if coordinator is None:
+            raise ServiceValidationError("Power Controller hub is not loaded")
+        try:
+            await coordinator.async_ev_manual(call.data["device_id"], call.data["action"], call.data.get("current_a"))
+        except ValueError as err:
+            raise ServiceValidationError(str(err)) from err
+
+    hass.services.async_register(
+        DOMAIN, SERVICE_EV_MANUAL, handle_ev_manual,
+        schema=vol.Schema({
+            vol.Required("device_id"): cv.string,
+            vol.Required("action"): vol.In(["start", "stop", "pause", "resume", "set_current"]),
+            vol.Optional("current_a"): vol.All(vol.Coerce(float), vol.Range(min=0, max=80)),
         }),
     )
 

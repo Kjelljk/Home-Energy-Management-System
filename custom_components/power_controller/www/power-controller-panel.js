@@ -14,7 +14,7 @@
  * Data: websocket "power_controller/overview" every 10 s; recorder history/statistics every 60 s.
  * Styling: Home Assistant theme variables only. No external dependencies.
  */
-const PCP_VERSION = "2.22.2";
+const PCP_VERSION = "2.23.0";
 const PCP_IMG = "/power_controller_frontend/img";
 const PCP_COLORS = ["#f97316", "#8b5cf6", "#06b6d4", "#22c55e", "#ec4899", "#eab308", "#3b82f6", "#14b8a6", "#ef4444", "#a855f7"];
 const PCP_STATUS = {
@@ -29,7 +29,7 @@ const PCP_TYPE = { climate_heating: "Heating", climate_hotwater: "Hot water", ev
 const PCP_TABS = [["ov", "Overview"], ["pr", "Price"], ["pl", "Plan"], ["di", "Distribution"], ["dv", "Devices"], ["rp", "Reports"], ["se", "Settings"]];
 // 2.15.0: Settings has its own menu; Schedules and Priorities moved in here
 const PCP_SUBS = [["gen", "General"], ["sch", "Schedules"], ["prs", "Presence"], ["pri", "Priorities"], ["tar", "Prices"], ["mod", "Learned models"], ["not", "Notifications"]];
-const PCP_CAT = { alarm: "Alarm", error: "Error", irregular: "Irregular", prewarning: "Early warning", decision: "Decision", info: "Info" };
+const PCP_CAT = { alarm: "Alarm", error: "Error", irregular: "Irregular", prewarning: "Early warning", decision: "Decision", info: "Info", resolved: "Back to normal" };
 /* ---- help texts for the Settings page (key = entity key) ---- */
 const PCP_HELP = {
   price_model: "Which energy price you pay. Decides the energy part of the hourly/15-minute price the planner optimises against. The grid tariff is added on top in all models.",
@@ -515,6 +515,7 @@ class PowerControllerPanel extends HTMLElement {
           <div class="psec"><div class="hd" style="margin:0 0 10px"><div><h2>Grid prices</h2><div class="hint">Price lists from your grid operator, each valid from a date: the price for other hours, the energy fee, the capacity steps and the periods (hours, days and months) with their own price. Enter next year's list in advance – it takes over on its date. Saving recalculates the plan at once.</div></div><span id="tfsel"></span></div>
           <div class="setg mb" id="tarset"></div>
           <div class="card mb" id="stepadv"></div>
+          <div class="card mb" id="peaks"></div>
           <div class="setg tzg" id="tfe"></div></div>
           <div class="psec"><div class="hd" style="margin:0 0 10px"><div><h2>Supplier mark-up</h2><div class="hint">Your electricity supplier's agreement: the mark-up per kWh (påslag), added to every hour on top of
             Norgespris, spot or spot with strømstøtte and the grid cost, and the fixed fee per month (fastbeløp), counted in the month's cost. Each agreement valid from a date; prices excl. VAT.</div></div></div>
@@ -522,6 +523,7 @@ class PowerControllerPanel extends HTMLElement {
           </div>
           <div data-subv="mod" hidden>
           <div class="hd" style="margin:0 0 10px"><div><h2>Thermal models</h2><div class="hint">What Power Controller has learned about each zone (room). The planner uses this to pre-heat at the right time. Values improve over days to weeks.</div></div></div>
+          <div class="card mb" id="doors"></div>
           <div class="setg tzg" id="thz"></div>
           <div class="hd" style="margin:18px 0 10px"><div><h2>Hot-water models</h2><div class="hint">Learned per water heater from the tank temperature and the element's power: standby loss and when hot water is used. The planner uses these instead of fixed defaults.</div></div></div>
           <div class="setg tzg" id="hwm"></div>
@@ -854,7 +856,7 @@ class PowerControllerPanel extends HTMLElement {
         (k.step_locked ? `<span class="warnt">⚠ selected ${selLower}–${pF(k.selected_step_kw, 0)} kW · in use ${lower}–${pF(k.active_step_kw, 0)} kW (accepted for this month)</span> · ` : `selected step · `)
         + `top-3 average ${pF(k.top3_mean_kw)} kWh/h · ${pNok(k.capacity_charge_nok)} NOK`, this._pct(k.top3_mean_kw, k.active_step_kw), k.step_locked ? "var(--error-color)" : "var(--warning-color)", k.step_locked ? "warnv" : "", te.monthly_max],
       ["Price now", pF(pn.total), "NOK/kWh", `energy ${pF(pn.energy)} + grid ${pF(pn.grid)}${pn.period ? ` (${pE(pn.period)})` : ""}`, null, null, "", te.energy_price],
-      ["Month to date", pNok(k.month_cost_nok), "NOK", `${pNok(k.month_energy_kwh)} kWh · ${k.month_source?.source === "statistics" ? `from meter statistics${k.month_source.missing_hours ? ` (${k.month_source.missing_hours} h missing)` : ""}${k.month_source.corrected_hours ? ` · ${k.month_source.corrected_hours} implausible h corrected` : ""}` : "live (no meter statistics)"}`, null, null, "", te.monthly_cost],
+      ["Month to date", pNok(k.month_cost_nok), "NOK", `${pNok(k.month_energy_kwh)} kWh · ${k.month_source?.operator_until ? `grid operator's values to ${pDay(new Date(k.month_source.operator_until))} ${pHH(new Date(new Date(k.month_source.operator_until).getTime() + 3600e3))}, meter after · ` : ""}${k.month_source?.source === "statistics" ? `from meter statistics${k.month_source.missing_hours ? ` (${k.month_source.missing_hours} h missing)` : ""}${k.month_source.corrected_hours ? ` · ${k.month_source.corrected_hours} implausible h corrected` : ""}` : "live (no meter statistics)"}`, null, null, "", te.monthly_cost],
       np.active ? ["Norgespris left", pNok(np.remaining_kwh), "kWh", np.projected_reach_date ? `runs out ≈ ${pDay(new Date(np.projected_reach_date))}` : `of ${pNok(np.volume_kwh)} kWh · lasts the month`, 100 - this._pct(np.used_kwh, np.volume_kwh), "var(--info-color, var(--primary-color))", "", te.norgespris_remaining]
         : ["Norgespris benefit", k.shadow_benefit_nok === null || k.shadow_benefit_nok === undefined ? (d.shadow?.waiting ? "Starting" : "Off") : `${k.shadow_benefit_nok >= 0 ? "+" : ""}${pNok(k.shadow_benefit_nok)}`, k.shadow_benefit_nok === null || k.shadow_benefit_nok === undefined ? "" : "NOK", "vs. optimised spot this month", null, null, "", te.shadow_benefit],
     ]);
@@ -1101,6 +1103,8 @@ class PowerControllerPanel extends HTMLElement {
     if (!(typing && box.contains(active))) this._renderSettingFields(d, box);
     const sa = this.shadowRoot.getElementById("stepadv");
     if (sa) this._renderStepAdvice(d, sa);
+    const pk = this.shadowRoot.getElementById("peaks");
+    if (pk) this._renderPeaks(d, pk);
     const pb = this.shadowRoot.getElementById("prset");
     if (pb && !(typing && pb.contains(active))) this._renderSettingFields(d, pb, "price");
     const tb = this.shadowRoot.getElementById("tarset");
@@ -1110,7 +1114,7 @@ class PowerControllerPanel extends HTMLElement {
     if (nr && !(typing && nr.contains(active))) this._renderReceivers(nt, nr);
     if (nl) {
       nl.innerHTML = `<div class="kv"><span>Active conditions</span><b>${pE((nt.active || []).join(", ") || "none")}</b></div>`
-        + ((nt.log || []).slice().reverse().map((m) => `<div class="nrow"><span class="chip c-${m.level === "error" ? "bad" : m.category === "decision" ? "info" : "warn"}">${m.icon ? `<ha-icon icon="${pE(m.icon)}" style="--mdc-icon-size:16px"></ha-icon> ` : ""}${pE(PCP_CAT[m.category] || m.level)}</span><b>${pE(m.title.replace("Power Controller: ", ""))}</b><span class="hint">${pE(m.message)}</span><small class="hint">${pDay(new Date(m.ts))} ${pHH(new Date(m.ts))}</small></div>`).join("")
+        + ((nt.log || []).slice().reverse().map((m) => `<div class="nrow"><span class="chip c-${m.resolved ? "ok" : m.level === "error" ? "bad" : m.category === "decision" ? "info" : "warn"}">${m.icon ? `<ha-icon icon="${pE(m.icon)}" style="--mdc-icon-size:16px"></ha-icon> ` : ""}${pE(PCP_CAT[m.category] || m.level)}</span><b>${pE(m.title.replace("Power Controller: ", ""))}</b><span class="hint">${pE(m.message)}</span><small class="hint">${pDay(new Date(m.ts))} ${pHH(new Date(m.ts))}</small></div>`).join("")
           || `<div class="hint">No messages sent yet.</div>`);
       const nb = this.shadowRoot.getElementById("ntest");
       if (nb && !nb._b) { nb._b = true; nb.addEventListener("click", () => { this._call("power_controller", "test_notification", {}); this._say("Test notification sent"); }); }
@@ -1127,6 +1131,8 @@ class PowerControllerPanel extends HTMLElement {
     if (hw && !(typing && hw.contains(active))) this._renderHotwater(d, hw);
     const tz = this.shadowRoot.getElementById("thz");
     if (tz && !(typing && tz.contains(active))) this._renderThermal(d, tz);
+    const dr = this.shadowRoot.getElementById("doors");
+    if (dr && !(typing && dr.contains(active))) this._renderDoors(d, dr);
   }
 
   // 2.15.0: notification receivers – any number of notify services, chosen here (none hard-coded)
@@ -1330,6 +1336,49 @@ class PowerControllerPanel extends HTMLElement {
   }
 
   // 2.19.0: is the next capacity step worth it?
+  /* 2.23.0: the month's daily peaks (top-3) – correct a day, e.g. with the grid operator's value after
+     a meter outage. Kept apart from the measurement; the statistics rebuild does not overwrite it. */
+  _renderPeaks(d, box) {
+    const p = d.daily_peaks || { days: [] };
+    const sig = JSON.stringify(p);
+    const active = this.shadowRoot.activeElement;
+    if (sig === this._pkSig || (active && box.contains(active) && active.tagName === "INPUT")) return;
+    this._pkSig = sig;
+    const today = (d.now || new Date().toISOString()).slice(0, 10);
+    const rows = p.days.slice().reverse().map((x) => {
+      const done = x.day < today;
+      const corr = x.override_kwh !== null && x.override_kwh !== undefined;
+      return `<div class="pkr${x.top3 ? " top" : ""}"><span>${pDay(new Date(`${x.day}T12:00:00`))}${x.top3 ? ` <span class="chip c-warn">top 3</span>` : ""}</span>
+        <span class="hint">${x.measured_kwh === null ? "no measurement" : `measured ${pF(x.measured_kwh, 2)}`}</span>
+        ${done ? `<label><span class="sr">Peak ${pE(x.day)} kWh</span><input type="number" min="0" step="0.01" inputmode="decimal" data-day="${pE(x.day)}" value="${pF(x.kwh, 2)}" aria-label="Peak ${pE(x.day)} kWh"></label>
+          <button type="button" class="btn" data-pks="${pE(x.day)}">Save</button>
+          ${corr ? `<button type="button" class="btn" data-pkc="${pE(x.day)}" title="Back to the measured value">Measured</button>` : ""}`
+        : `<b class="num">${pF(x.kwh, 2)}</b><span class="hint">today – not finished</span>`}
+        ${corr ? `<span class="chip c-info">corrected</span>` : ""}</div>`;
+    }).join("");
+    box.innerHTML = `<div class="hd"><div><h2>Daily peaks this month</h2><div class="hint">The highest hour of each day (kWh). The capacity step is the
+        average of the three highest days. If the meter missed hours, enter the grid operator's value for that day – it is kept
+        (the hourly rebuild from the meter does not change it) until the month ends.</div></div>
+        <span class="chip c-info">top-3 ${pF(p.top3_mean_kw, 2)} kWh/h</span></div>
+      <div class="pks">${rows || `<div class="hint">No hours recorded this month yet.</div>`}</div>
+      <div class="hint" role="status" id="pkmsg"></div>`;
+    const ws = async (payload, done) => {
+      try {
+        const res = await this._hass.callWS({ type: "power_controller/peaks", ...payload });
+        this._data.daily_peaks = res; this._pkSig = null; this._renderPeaks(this._data, box); this._say(done);
+        box.querySelector("#pkmsg").textContent = `${done} Top-3 now ${pF(res.top3_mean_kw, 2)} kWh/h.`;
+      } catch (err) { box.querySelector("#pkmsg").textContent = `Not saved: ${err?.message || err}`; }
+    };
+    box.querySelectorAll("[data-pks]").forEach((b) => b.addEventListener("click", () => {
+      const day = b.dataset.pks, inp = box.querySelector(`input[data-day="${day}"]`);
+      const v = pN(String(inp?.value ?? "").replace(",", "."));
+      if (v === null || v < 0) { box.querySelector("#pkmsg").textContent = "Enter the peak in kWh."; return; }
+      ws({ action: "set", day, kwh: v }, `Peak ${day} set to ${pF(v, 2)} kWh.`);
+    }));
+    box.querySelectorAll("[data-pkc]").forEach((b) => b.addEventListener("click", () =>
+      ws({ action: "clear", day: b.dataset.pkc }, `Peak ${b.dataset.pkc} back to the measured value.`)));
+  }
+
   _renderStepAdvice(d, box) {
     const a = d.step_advice;
     const sig = JSON.stringify(a);
@@ -2078,6 +2127,58 @@ class PowerControllerPanel extends HTMLElement {
     this._bindHelp(box);
   }
 
+  // ------------------------------------------------------------------ DOORS BETWEEN ZONES (2.23.0)
+  _renderDoors(d, box) {
+    const zones = d.thermal_zones || [];
+    const sig = JSON.stringify([d.inner_doors, d.eco_hold_off, zones.map((z) => [z.zone_id, z.name, z.outer])]);
+    if (sig === this._drSig) return;
+    this._drSig = sig;
+    const doors = (d.inner_doors || []).map((x) => ({ sensor: x.sensor, zones: [...x.zones] }));
+    const noHold = new Set(d.eco_hold_off || []);
+    const outer = zones.flatMap((z) => (z.outer || []).map((o) => ({ ...o, zone: z.name })));
+    const outerHtml = outer.length ? outer.map((o) => `<label class="drh"><input type="checkbox" data-eh="${pE(o.sensor)}" ${noHold.has(o.sensor) ? "" : "checked"}>
+        <span>${pE(o.name)} <span class="hint">· ${pE(o.zone)}</span></span></label>`).join("")
+      : `<div class="hint">No outdoor window/door sensors – add them in the zone settings.</div>`;
+    const sensors = Object.keys(this._hass.states).filter((e) => e.startsWith("binary_sensor.")
+      && ["door", "window", "opening", "garage_door"].includes(this._hass.states[e].attributes.device_class)).sort();
+    const nm = (e) => this._hass.states[e]?.attributes?.friendly_name || e;
+    const zsel = (i, k, v) => `<select data-dz="${i}" data-k="${k}" aria-label="Zone ${k + 1}"><option value="">– zone –</option>${zones.map((z) =>
+      `<option value="${pE(z.zone_id)}" ${z.zone_id === v ? "selected" : ""}>${pE(z.name)}</option>`).join("")}</select>`;
+    const row = (x, i) => `<div class="tzr dr"><label class="sf"><span>Door sensor</span><input list="dr-sens" data-ds="${i}" value="${pE(x.sensor)}" placeholder="binary_sensor.…" aria-label="Door sensor"></label>
+        <label class="sf"><span>Between</span>${zsel(i, 0, x.zones[0])}</label><label class="sf"><span>and</span>${zsel(i, 1, x.zones[1])}</label>
+        <button type="button" class="btn" data-dx="${i}" aria-label="Remove door">Remove</button></div>`;
+    box.innerHTML = `<div class="hd"><div><h2>Doors and windows</h2><div class="hint">A zone's own window/door sensors (in its zone settings) are its
+        <b>outdoor</b> openings: open → learning pauses, and – if ticked below – after the eco-hold delay (Settings → General → Heater mode &amp; fan) the heaters are held at eco.
+        A door listed here joins two zones instead: open with about the same temperature on both sides (within 1 °C), learning goes on; with a larger
+        difference it pauses in both zones. No eco hold for inner doors. A sensor listed here is no longer an outdoor opening, even if a zone lists it.</div></div></div>
+      <datalist id="dr-sens">${sensors.map((e) => `<option value="${pE(e)}">${pE(nm(e))}</option>`).join("")}</datalist>
+      <h3 class="drt">Outdoor windows and doors</h3>
+      <div class="hint">Ticked: held at eco when open longer than the delay. Untick a window you leave open for airing – the room keeps
+        its planned temperature (learning still pauses while it is open).</div>
+      <div class="drs">${outerHtml}</div>
+      <h3 class="drt">Doors between zones</h3>
+      <div id="drl">${doors.map(row).join("") || `<div class="hint">No inner doors yet.</div>`}</div>
+      <div class="tzb"><button type="button" class="btn" id="dradd">Add door</button><button type="button" class="btn pri" id="drsave">Save</button>
+        <span class="hint" role="status" id="drmsg"></span></div>`;
+    const read = () => doors.map((x, i) => ({
+      sensor: (box.querySelector(`[data-ds="${i}"]`)?.value || "").trim(),
+      zones: [0, 1].map((k) => box.querySelector(`[data-dz="${i}"][data-k="${k}"]`)?.value || ""),
+    }));
+    const readHold = () => [...box.querySelectorAll("[data-eh]")].filter((c) => !c.checked).map((c) => c.dataset.eh);
+    const redraw = (list, off = readHold()) => { this._drSig = null; this._renderDoors({ ...d, inner_doors: list, eco_hold_off: off }, box); };
+    box.querySelector("#dradd").addEventListener("click", () => redraw([...read(), { sensor: "", zones: ["", ""] }]));
+    box.querySelectorAll("[data-dx]").forEach((b) => b.addEventListener("click", () => redraw(read().filter((_, i) => i !== Number(b.dataset.dx)))));
+    box.querySelector("#drsave").addEventListener("click", async () => {
+      const list = read().filter((x) => x.sensor || x.zones.some(Boolean));
+      try {
+        const res = await this._hass.callWS({ type: "power_controller/doors", doors: list, eco_hold_off: readHold() });
+        this._data.inner_doors = res.doors; this._data.eco_hold_off = res.eco_hold_off;
+        redraw(res.doors, res.eco_hold_off); this._say("Doors and windows saved");
+        box.querySelector("#drmsg").textContent = `Saved: ${res.doors.length} door${res.doors.length === 1 ? "" : "s"}.`;
+      } catch (err) { box.querySelector("#drmsg").textContent = `Not saved: ${err?.message || err}`; }
+    });
+  }
+
   // ------------------------------------------------------------------ THERMAL MODELS
   _renderThermal(d, box) {
     const zones = d.thermal_zones || [];
@@ -2091,7 +2192,11 @@ class PowerControllerPanel extends HTMLElement {
       const seed = z.seed || {};
       const chg = (cur, base) => { const c = pN(cur), b = pN(base); if (c === null || !b) return ""; const p = (c / b - 1) * 100; return Math.abs(p) < 1 ? "= start value" : `${p > 0 ? "+" : ""}${p.toFixed(0)} % vs. start`; };
       return `<div class="card tz" data-zone="${pE(z.zone_id)}">
-        <div class="hd"><div><h2>${pE(z.name)}</h2><div class="hint">${pE(z.zone_id)} · ${pF(z.area_m2, 0)} m² · ${pE(z.insulation)}${(z.window_sensors || []).length ? ` · ${z.window_sensors.length} window/door sensor${z.window_sensors.length > 1 ? "s" : ""}: ${z.window_open ? `<b>${pE((z.windows_open || []).join(", "))} open – learning paused</b>` : "all closed"}` : " · no window sensor"}</div></div>
+        <div class="hd"><div><h2>${pE(z.name)}</h2><div class="hint">${pE(z.zone_id)} · ${pF(z.area_m2, 0)} m² · ${pE(z.insulation)}
+          · ${(z.outer_sensors || []).length ? `${z.outer_sensors.length} outdoor window/door sensor${z.outer_sensors.length > 1 ? "s" : ""}` : "no outdoor window sensor"}
+          · ${(z.inner_doors || []).length ? `inner door${z.inner_doors.length > 1 ? "s" : ""} to ${pE(z.inner_doors.map((x) => x.neighbour_name).join(", "))}` : "no inner doors"}
+          ${z.learning_block ? `<br><b>${pE(z.learning_block)} – learning paused</b>` : (z.inner_doors || []).some((x) => x.open) ? "<br>Inner door open, about the same temperature on both sides – learning goes on" : ""}
+          ${z.window_hold ? "<br><b>Window open – heaters held at eco</b>" : ""}</div></div>
           <span class="chip c-${st[1]}">${st[0]}</span></div>
         <div class="hint" style="margin-bottom:10px">Heating: ${devs}</div>
         ${z.status === "unreliable" ? `<div class="hint" role="alert" style="margin-bottom:10px;color:var(--warning-color,#b45309)"><b>Not trusted:</b> a learned value is stuck at its limit – the room temperature does not follow the heating as the model expects. The plan uses the start values meanwhile. Check that the room sensor measures the air (not a floor sensor held by the thermostat) and that the heater's power is known (power sensor, or heating/idle from the device); then reset.</div>` : ""}
@@ -2684,6 +2789,13 @@ class PowerControllerPanel extends HTMLElement {
     .sc2{display:flex;align-items:center;gap:6px;flex:0 1 auto;max-width:100%;margin-left:auto}.sc2 .u{font-size:12px;color:var(--secondary-text-color);min-width:30px}
     .sf input,.sf select{font:inherit;font-size:13px;color:var(--primary-text-color);background:var(--card-background-color);border:1px solid var(--divider-color);border-radius:8px;padding:5px 8px;max-width:min(190px,100%);min-width:0}
     .sf input[type=number]{width:96px}
+    .drt{font-size:14px;margin:14px 0 4px}.drs{display:flex;flex-direction:column;gap:4px;margin:6px 0}
+    .drh{display:flex;align-items:center;gap:8px;cursor:pointer}
+    .tzr.dr{align-items:flex-end;margin-bottom:6px}.tzr.dr input{min-width:220px}
+    .pks{display:flex;flex-direction:column;gap:4px;margin-top:6px;max-height:420px;overflow:auto}
+    .pkr{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:4px 6px;border-radius:8px}
+    .pkr.top{background:color-mix(in srgb, var(--warning-color) 8%, transparent)}
+    .pkr>span:first-child{min-width:120px}.pkr input{width:84px}
     a.btn{text-decoration:none;display:inline-block}
     .aptab{width:100%;border-collapse:collapse;font-size:12.5px;margin-bottom:6px}.aptab th{text-align:left;font-size:11px;text-transform:uppercase;color:var(--secondary-text-color);font-weight:600;padding:4px 6px}
     .aptab td{padding:5px 6px;border-top:1px solid var(--divider-color)}.aptab .num{text-align:right;font-variant-numeric:tabular-nums}.aptab .ab{width:24px;height:24px;font-size:11px}

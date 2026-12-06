@@ -14,6 +14,7 @@
           "workday_sensor": "Workday Binary Sensor",
           "presence_entity": "Presence state from your presence automation (input_text, optional)",
           "spot_forecast_entity": "Spot price forecast sensor (optional; list of hourly prices in an attribute)",
+          "operator_statistic": "Grid operator's hourly values (optional): a long-term statistic with the operator's metered hours, e.g. from the Elvia integration (elvia:…). Used for the month, daily peaks and top-3 up to the last published hour; your meter fills the hours after",
           "outdoor_temp_sensor": "Outdoor Temperature Sensor",
           "weather_entity": "Weather Forecast Entity",
           "external_limit_sensor": "External Shared Grid Limiter [A]",
@@ -44,7 +45,7 @@
           "zone_name": "Zone Name",
           "zone_area_m2": "Floor Area [m²]",
           "insulation_class": "Insulation Class",
-          "window_sensor": "Window and door sensors (optional, one or more – learning pauses while any is open)"
+          "window_sensor": "Outdoor windows and doors (optional, one or more – open: learning pauses, and after the eco-hold delay the heaters are held at eco). Doors to other zones: Power Controller panel → Settings → Learned models"
         }
       },
       "device_details": {
@@ -154,7 +155,7 @@
           "zone_name": "Zone Name",
           "zone_area_m2": "Floor Area [m²]",
           "insulation_class": "Insulation Class",
-          "window_sensor": "Window and door sensors (optional, one or more – learning pauses while any is open)",
+          "window_sensor": "Outdoor windows and doors (optional, one or more – open: learning pauses, and after the eco-hold delay the heaters are held at eco). Doors to other zones: Power Controller panel → Settings → Learned models",
           "room_type": "Room type",
           "comfort_during": "Comfort temperature during",
           "heater_kind": "Heater type",
@@ -196,6 +197,7 @@
           "workday_sensor": "Workday Binary Sensor",
           "presence_entity": "Presence state from your presence automation (input_text, optional)",
           "spot_forecast_entity": "Spot price forecast sensor (optional; list of hourly prices in an attribute)",
+          "operator_statistic": "Grid operator's hourly values (optional): a long-term statistic with the operator's metered hours, e.g. from the Elvia integration (elvia:…). Used for the month, daily peaks and top-3 up to the last published hour; your meter fills the hours after",
           "outdoor_temp_sensor": "Outdoor Temperature Sensor",
           "weather_entity": "Weather Forecast Entity",
           "external_limit_sensor": "External Shared Grid Limiter [A]",

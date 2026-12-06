@@ -118,6 +118,7 @@ the panel and cards load the new version. The panel footer shows the version.
 | Quiet hours start / end | only errors are sent between these times |
 | Presence state (optional) | an `input_text` your presence automation writes to (section 10.4) |
 | Spot price forecast sensor (optional) | a sensor with forecast prices in an attribute (section 9.6) |
+| Grid operator's hourly values (optional) | a long-term statistic with your grid operator's metered hours – e.g. from the **Elvia** integration (`elvia:…`, Elvia customers only). The list shows the statistics imported by integrations; you can also type an id. Up to the operator's last published hour (usually a day behind) the month, daily peaks and top-3 use the operator's values – what you are billed for – and your meter fills the hours after. When your meter differed, you get *Meter corrected from the grid operator's values* (once per day). |
 
 The hub also creates the first thermal zone (name, floor area, insulation class).
 
@@ -129,7 +130,7 @@ A zone is a room, or rooms heated together. Heaters in the same zone share one t
 |---|---|
 | Zone Name | e.g. *Living room* |
 | Floor Area, Insulation Class (Old / Standard / TEK17) | start values for the model; it then learns from the room's real behaviour |
-| Window and door sensors (optional) | while any of them is open, the zone does not learn |
+| Outdoor windows and doors (optional) | the zone's openings to the **outdoors**. While one is open the zone does not learn; open longer than the eco-hold delay (default 5 min) and the zone's heaters are held at **eco** until it is closed – unless you untick that window for airing (section 5.10) |
 
 The learned values are shown on *Settings → Learned models* and can be reset or set by hand.
 
@@ -196,7 +197,7 @@ something else*). Only one controller should switch a relay.
 |---|---|
 | Charge Control Switch | the OCPP *Charge Control* switch (starts and stops a session) |
 | EV Connected Binary Sensor | plugged in or not |
-| OCPP Transaction ID Sensor (recommended) | the running session's id – needed for the charging current commands |
+| OCPP Transaction ID Sensor (recommended) | the running session's id – used to recognise a running session |
 | OCPP Connector ID | usually 1 |
 | Charger Availability Switch (optional) | the OCPP availability switch |
 | Minimum Charging Current | usually 6 A |
@@ -205,9 +206,19 @@ something else*). Only one controller should switch a relay.
 | Car's target SoC (optional) | the car's own charge limit, used as the target |
 | Connector status / offered current / session energy / measured current / car's current limiter (optional) | shown on the card and used for checks |
 
-Power Controller switches *Charge Control* on to start a session, sends the current as a charging
-profile on the running session, sends 0 A when the plan pauses, and switches *Charge Control* off when
-the charging for this plug-in is done.
+Power Controller sends the current as a charging profile (OCPP *TxDefaultProfile*, in amps), switches
+*Charge Control* on to start a session, sends 0 A when the plan pauses, and switches *Charge Control*
+off when the charging for this plug-in is done.
+
+A **pause** (0 A) keeps the session: the charger waits (*SuspendedEVSE*), and the transaction id and the
+session energy continue when charging resumes. If the car still charges after 0 A, Power Controller
+switches *Charge Control* off – after 1 minute in safe mode or when the hour or a phase is at risk,
+otherwise after 5 minutes – and sends the notification *EV charger did not pause*. That ends the
+session; a new one starts when charging is planned again.
+
+The profile stays stored on the charger. When you set the charger to *Uncommitted* it is set back to
+the manual current (full current unless you changed it on the card). If you remove Power Controller,
+set the charger to Uncommitted first.
 
 #### Switch
 
@@ -248,7 +259,11 @@ Each device has a **Committed** switch (`switch.pc_<device>_committed`):
   use as a fixed, never-shifted load, so the plan and limits stay correct.
 
 When you set a device to not committed, it is handed back in a sane state (heater at comfort,
-water heater and switches on, the EV charger released).
+water heater and switches on, the EV charger at its manual current).
+
+An uncommitted **EV charger** can be controlled on its card: **Start**, **Pause / Resume**, **Stop**
+and **Current offered** (section 8). Power Controller does not limit it then – not in safe mode and
+not at a phase overload.
 
 ### 5.2 Priorities
 
@@ -318,8 +333,26 @@ command after you change Mode, Occupancy or a bedroom state. All values are on *
 
 ### 5.10 Learning
 
-- **Rooms:** how fast each zone heats up and cools down. Paused while a window is open, and while a
-  heater in the room is in another mode or fan speed than normal. A room learns only when its heaters'
+**Doors and windows.** A zone's own sensors (zone settings) are its **outdoor** windows and doors.
+**Doors between zones** are entered on *Settings → Learned models → Doors and windows*: *Add door*,
+choose the sensor and the two zones it joins, *Save*. While such a door is open and the two zones are
+within 1 °C of each other, little heat flows and both keep learning; with a larger difference both
+pause. A sensor entered there counts as an inner door even if a zone still lists it as an outdoor opening.
+
+**Eco hold.** When an outdoor window or door has been open longer than *Window Open Eco Hold Delay*
+(*Settings → General → Heater mode & fan*, default 5 min, 0 = off), the zone's heaters are set to eco at
+once, and back to the plan at once when it is closed. The card shows *Window open – held at eco*. An
+inner door never holds the heaters at eco.
+
+**A window you leave open for airing:** on *Settings → Learned models → Doors and windows*, untick it
+under *Outdoor windows and doors* and press *Save*. It then never triggers the eco hold – the room keeps
+its planned temperature – but learning still pauses while it is open. The other windows keep the hold.
+With the delay at 0 no window holds at eco, and Power Controller never changes a setpoint because of a
+window. The hold only lowers the setpoint to eco; it never switches a heater off.
+
+- **Rooms:** how fast each zone heats up and cools down. Paused while an outdoor window or door is
+  open, while an inner door is open to a zone more than 1 °C warmer or colder (see *Doors and windows*
+  below), and while a heater in the room is in another mode or fan speed than normal. A room learns only when its heaters'
   power is known: a power sensor, or *heating / idle* from the climate entity. The room temperature
   sensor must measure the **air** – not a floor sensor that the floor thermostat holds constant.
   Changing a zone's room sensor starts its model again. If a learned value gets stuck at its limit,
@@ -463,6 +496,10 @@ manual_modes: [heat, "off"]                  # which of the device's modes are o
 - **Not committed:** the device's own controls (modes, temperature, preset, fan, swing, on/off). In the
   card editor, *Controls shown when not controlled* lists only the controls the device has, and *Modes
   offered on the card* lists its own modes – e.g. only Heat and Off.
+- **Not committed, EV charger:** **Start** (current, then Charge Control on), **Pause** (0 A – the
+  session continues) / **Resume**, **Stop** (Charge Control off – the session ends) and **Current
+  offered** (− / +, from the charger's minimum to its maximum; changing it while paused resumes at the
+  new current). The same as the service `power_controller.ev_manual`.
 
 ---
 
@@ -510,6 +547,15 @@ with the step's extra monthly charge – which is the full difference, however l
 The card on *Grid prices* shows the verdict – *Worth it*, *Better comfort, costs more*, *Not worth it*,
 *Not holding anything back* or *Highest step* – with **Check now** and **Accept** (for this month
 only). When it is worth it you also get a notification with an *Accept* button.
+
+### 9.5.1 Daily peaks – correcting the top-3
+*Settings → Prices → Grid prices → Daily peaks this month* lists each day's highest hour (kWh) and marks
+the three days that set the capacity step. If the meter missed hours (e.g. the HAN reader was offline)
+and the grid operator shows a different value, type the operator's value for that day and press **Save**.
+The correction is kept – the hourly rebuild from the meter statistics does not change it – and the
+measured value stays shown next to it; **Measured** goes back to it. Only finished days of the current
+month can be corrected; the corrections end with the month. The top-3 average, the capacity step, a
+pending higher step and the hour allowance use the corrected values at once (the plan is made again).
 
 ### 9.6 Spot price forecast
 Nord Pool publishes tomorrow's prices around 13:00. Hours further ahead are **forecast** locally:
@@ -580,7 +626,8 @@ per hour (once a day for decisions), and each message has an *Ignore today* butt
 | Message | What to do |
 |---|---|
 | **Grid sensor stale – safe mode** | Check the HAN reader / grid power sensor. |
-| **EV charger did not accept the command** | Check the OCPP integration and its log; check the transaction id sensor. |
+| **EV charger did not accept the command** | Check the OCPP integration and its log. |
+| **EV charger did not pause – Charge Control switched off** | The car kept charging at 0 A, or the charger refused 0 A when charging had to stop (e.g. safe mode). Power Controller ended the session. Check the charger and the OCPP integration if it repeats. |
 | **EV charger did not start charging** | Is the car plugged in and ready? Check the charger. |
 | **Planner failed – fallback plan in use** | Look in the Home Assistant log (filter `power_controller`). |
 | **Device does not follow its setpoint** | Something else controls the heater (an app, a schedule, the device itself), or it rejected the value – the message says which. |
@@ -595,6 +642,11 @@ per hour (once a day for decisions), and each message has an *Ignore today* butt
 | **EV will not reach its target in time** | Raise the priority, move the deadline or accept less. |
 | **Phase overload – power is being limited** | Too much on one phase; Power Controller is reducing. |
 | **Norgespris volume runs out this month** | Information: spot price applies above the volume. |
+
+**Back to normal.** When safe mode, water-heater safe mode, a water-heater sensor, a dead device, the
+planner fallback or a phase overload is over, a *back to normal* message follows. It goes to the same
+phones and replaces the alarm there. It is not sent if you pressed *Ignore today* on the alarm, and a
+warning that clears during the quiet hours gives no message.
 
 ---
 
@@ -612,6 +664,7 @@ per hour (once a day for decisions), and each message has an *Ignore today* butt
 | `power_controller.hotwater_model` | the same for a water heater's model |
 | `power_controller.appliance_program` | set a program's energy / duration, give it your own name, delete it or reset the register |
 | `power_controller.test_notification` | send a test message to all receivers |
+| `power_controller.ev_manual` | an **uncommitted** EV charger: `start`, `stop`, `pause`, `resume` or `set_current` (`current_a`) |
 
 **Examples:**
 
@@ -692,11 +745,16 @@ heater was not in a quiet fan or another mode (the card shows "Manual: …").
 transaction id sensor work in the OCPP integration, and the EV card's warnings. Power Controller waits
 for the transaction id before it sends a current.
 
-**The car charges at a lower current than set.** The car's own current limit, or a stored profile on
-the charger from earlier, can limit it. Power Controller only sends profiles on the running session.
+**The car charges at a lower current than set.** The car's own current limit, or the charger's own
+*Maximum Current*, can limit it.
 
 **The month's energy or top-3 looks wrong after a restart.** It is rebuilt from the grid meter's
 statistics a few minutes after every hour; check that the *Grid Energy Import Meter* is set on the hub.
+After a meter outage the energy of the missing hours arrives in the first hour after it; Power Controller
+spreads it evenly over the outage (up to 12 hours), so it does not become a false peak. If a day's peak
+still differs from the grid operator's, correct it (section 9.5.1) – or, if your grid operator has a Home
+Assistant integration that imports its hourly values (e.g. Elvia), set it as *Grid operator's hourly values*
+on the hub and the operator's values are used automatically.
 
 **A higher step is "pending" but I did not use that much.** A measurement error can fake a peak. Check
 the grid operator's app and choose *Keep* – the house stays in the current step.

@@ -87,6 +87,7 @@ from .const import (
     CONF_WORKDAY_SENSOR,
     CONF_STATUS_NAME,
     CONF_SPOT_FORECAST_ENTITY,
+    CONF_OPERATOR_STATISTIC,
     CONF_CONTROL_HVAC_MODE,
     CONF_CONTROL_FAN_MODE,
     CONF_PRESENCE_ENTITY,
@@ -155,7 +156,33 @@ def _entity_summary(d: dict[str, Any]) -> str:
     return "Selected entities:\n" + "\n".join(rows) if rows else "No entities selected yet."
 
 
-def _hub_schema(defaults: dict[str, Any] | None = None) -> vol.Schema:
+async def _external_statistics(hass) -> list[selector.SelectOptionDict]:
+    """2.23.0: long-term statistics imported by integrations (``source:id``, e.g. Elvia's hourly
+    consumption) – candidates for the grid operator's values. [] when the recorder cannot list them."""
+    try:
+        from homeassistant.components.recorder.statistics import async_list_statistic_ids
+        stats = await async_list_statistic_ids(hass, statistic_type="sum")
+    except Exception:  # noqa: BLE001
+        return []
+    out = []
+    for st in stats or []:
+        sid = str(st.get("statistic_id") or "")
+        if ":" in sid:
+            name = st.get("name") or sid
+            out.append(selector.SelectOptionDict(value=sid, label=f"{name} ({sid})" if name != sid else sid))
+    return sorted(out, key=lambda o: o["label"])
+
+
+def _operator_field(d: dict[str, Any], options: list[selector.SelectOptionDict] | None) -> dict:
+    key = _opt(CONF_OPERATOR_STATISTIC, d)
+    if options:
+        return {key: selector.SelectSelector(selector.SelectSelectorConfig(
+            options=options, custom_value=True, mode=selector.SelectSelectorMode.DROPDOWN))}
+    return {key: selector.TextSelector()}
+
+
+def _hub_schema(defaults: dict[str, Any] | None = None,
+                operator_options: list[selector.SelectOptionDict] | None = None) -> vol.Schema:
     d = defaults or {}
     return vol.Schema(
         {
@@ -180,6 +207,7 @@ def _hub_schema(defaults: dict[str, Any] | None = None) -> vol.Schema:
             ),
             _opt(CONF_WORKDAY_SENSOR, d): selector.EntitySelector(selector.EntitySelectorConfig(domain="binary_sensor")),
             _opt(CONF_SPOT_FORECAST_ENTITY, d): selector.EntitySelector(selector.EntitySelectorConfig(domain="sensor")),
+            **_operator_field(d, operator_options),
             _opt(CONF_PRESENCE_ENTITY, d): selector.EntitySelector(
                 selector.EntitySelectorConfig(domain=["input_text", "input_select", "sensor"])),
             vol.Required(CONF_OUTDOOR_TEMP_SENSOR, default=d.get(CONF_OUTDOOR_TEMP_SENSOR)): selector.EntitySelector(
@@ -500,7 +528,7 @@ class PowerControllerConfigFlow(ConfigFlow, domain=DOMAIN):
                 user_input["entry_type"] = ENTRY_TYPE_HUB
                 user_input[CONF_ZONE_ID] = f"zone_{uuid.uuid4().hex[:8]}"
                 return self.async_create_entry(title="Power Controller", data=user_input)
-            return self.async_show_form(step_id="user", data_schema=_hub_schema())
+            return self.async_show_form(step_id="user", data_schema=_hub_schema(None, await _external_statistics(self.hass)))
 
         if user_input is not None:
             self._selected_type = user_input["object_type"]
@@ -628,7 +656,7 @@ class PowerControllerOptionsFlow(OptionsFlow):
 
     async def async_step_hub_settings(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         merged = {**self._entry.data, **self._entry.options}
-        schema = _hub_schema(merged)
+        schema = _hub_schema(merged, await _external_statistics(self.hass))
         if user_input is not None:
             return self.async_create_entry(title="", data={**self._entry.options, **_cleared(schema, user_input)})
         return self.async_show_form(step_id="hub_settings", data_schema=schema,

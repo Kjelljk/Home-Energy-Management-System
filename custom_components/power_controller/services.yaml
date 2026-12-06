@@ -203,3 +203,33 @@ appliance_program:
           min: 0.05
           max: 24
           step: 0.05
+
+ev_manual:
+  name: EV Charger Manual Control
+  description: >-
+    Start, stop, pause or resume charging, or set the current offered, on an EV charger that is set to
+    Uncommitted. Pause and the current keep the charging session (the charger pauses at 0 A, the
+    transaction and its energy counter continue); stop switches Charge Control off and ends the session.
+    Refused while the charger is committed.
+  fields:
+    device_id:
+      name: Device ID
+      required: true
+      description: The Power Controller config entry id of the EV charger.
+      selector:
+        text:
+    action:
+      name: Action
+      required: true
+      selector:
+        select:
+          options: ["start", "stop", "pause", "resume", "set_current"]
+    current_a:
+      name: Current
+      description: Current offered (A) for set_current; 0 pauses. Kept between the charger's minimum and maximum.
+      selector:
+        number:
+          min: 0
+          max: 32
+          step: 1
+          unit_of_measurement: A
