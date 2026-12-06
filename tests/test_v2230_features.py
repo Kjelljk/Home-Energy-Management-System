@@ -104,3 +104,40 @@ def test_learning_block_and_window_hold():
     assert "unknown" in zd.learning_block([], [("Bedroom door", "Hall", None)], 21.0)
     assert zd.window_hold([299.0], 300.0) is False and zd.window_hold([10.0, 301.0], 300.0) is True
     assert zd.window_hold([9999.0], 0.0) is False                                          # 0 = off
+
+
+def test_catch_up_hour_after_a_short_meter_outage_is_spread():
+    """Owner's case: the meter offline ~2 h on 5 Dec evening; the first hour after it held the whole
+    outage (≈5.4 kWh) – below the fuse limit, so it became a false peak (allowance 5.42, top-3 4.52
+    instead of the grid operator's 4.31)."""
+    import pytest
+    from custom_components.power_controller.energy_meter import clean_hours, rebuild_month
+    from custom_components.power_controller.price_engine import EnergyPriceEngine
+    now = datetime(2026, 12, 6, 11, 20, tzinfo=timezone.utc)
+    ms = now.replace(day=1, hour=0, minute=0)
+
+    def month(missing=(), zero=(), lump=None):
+        rows, t = [], ms
+        while t < now.replace(minute=0):
+            if t in zero:
+                rows.append((t, 0.0))
+            elif t not in missing:
+                rows.append((t, (lump or {}).get(t, 1.8)))
+            t += timedelta(hours=1)
+        return rows
+    gap = [datetime(2026, 12, 5, 22, tzinfo=timezone.utc), datetime(2026, 12, 5, 23, tzinfo=timezone.utc)]
+    after = datetime(2026, 12, 6, 0, tzinfo=timezone.utc)
+    for kind in ("missing", "zero"):                     # no rows, or rows without change
+        rows = month(missing=gap if kind == "missing" else (), zero=gap if kind == "zero" else (), lump={after: 5.4})
+        out, rep = clean_hours(rows, ms, now.replace(minute=0), 14.0)
+        d = {ts: k for ts, k, _ in out}
+        assert d[after] == pytest.approx(1.8) and d[gap[0]] == pytest.approx(1.8), kind
+        assert rep["spread_from"] == [after.isoformat()] and rep["spread_hours"] == 2
+        e = EnergyPriceEngine()
+        rebuild_month(e, rows, lambda ts, kwh: 1.0, now, 14.0)
+        assert e.daily_peaks["2026-12-06"] == pytest.approx(1.8)              # no false 5.4 peak
+        assert e.monthly_energy_kwh == pytest.approx(sum(k for _, k in rows))  # energy kept
+    # a meter added mid-month: its first hour is real, not spread back to the 1st
+    late = [(ts, k) for ts, k in month() if ts >= datetime(2026, 12, 3, tzinfo=timezone.utc)]
+    out, rep = clean_hours(late, ms, now.replace(minute=0), 14.0)
+    assert rep["spread_from"] == [] and out[0] == (datetime(2026, 12, 3, tzinfo=timezone.utc), 1.8, True)

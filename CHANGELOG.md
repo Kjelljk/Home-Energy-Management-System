@@ -35,6 +35,14 @@
   chart and the plan-vs-actual history now use the baseload the plan was made with. The expected load
   used for the Norgespris volume in the price series no longer counts the baseload twice.
 
+### Meter outage: no false daily peak after it
+- Fix: when the grid meter was offline, the first hour it reports again holds the energy of the whole
+  outage. That hour was only spread over the outage when it was more than the main fuse allows (~14 kWh);
+  a short outage at normal use (e.g. 2 h → 5.4 kWh in one hour) became a false daily peak – it raised the
+  top-3 and that day's hour allowance. Now every catch-up hour after a gap of up to 12 hours (hours
+  missing from the statistics, or hours without any change) is spread evenly over the gap; the month's
+  energy is unchanged. A meter added mid-month is not spread back to the 1st.
+
 ### Correct the month's daily peaks (top-3)
 - *Settings → Prices → Grid prices → Daily peaks this month*: every day's highest hour, the top-3 days
   marked. Type the grid operator's value for a day the meter got wrong (e.g. after an outage) – it is

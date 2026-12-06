@@ -37,6 +37,11 @@ and copy the log lines (*Settings → System → Logs*, filter `power_controller
 - [ ] Overview → Energy plan: no planned hour (bars incl. baseload) above the red hour-allowance line,
       also between :00 and :59. Tooltip *Total* ≤ *Hour allowance* for future days.
 
+## Meter outage catch-up
+- [ ] A few minutes after the update (statistics rebuild, log "Meter statistics: N implausible hour(s)
+      corrected … spread_from …"): today's peak in *Daily peaks this month* is the real one (≈ 4.2, not
+      5.42), *This hour* shows "of 4.85 kWh allowed", the top-3 average drops (compare with the grid operator).
+
 ## Daily peaks (top-3)
 - [ ] Settings → Prices → Grid prices → *Daily peaks this month*: every day so far, top-3 marked, the
       top-3 average equals the Overview's Capacity step tile.

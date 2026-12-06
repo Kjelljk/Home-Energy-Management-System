@@ -749,7 +749,9 @@ for the transaction id before it sends a current.
 
 **The month's energy or top-3 looks wrong after a restart.** It is rebuilt from the grid meter's
 statistics a few minutes after every hour; check that the *Grid Energy Import Meter* is set on the hub.
-If the meter itself missed hours, correct the day's peak with the grid operator's value (section 9.5.1).
+After a meter outage the energy of the missing hours arrives in the first hour after it; Power Controller
+spreads it evenly over the outage (up to 12 hours), so it does not become a false peak. If a day's peak
+still differs from the grid operator's, correct it (section 9.5.1).
 
 **A higher step is "pending" but I did not use that much.** A measurement error can fake a peak. Check
 the grid operator's app and choose *Keep* – the house stays in the current step.
