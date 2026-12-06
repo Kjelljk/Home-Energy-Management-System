@@ -318,6 +318,28 @@ def _register_websocket(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_step_advice)
 
     @websocket_api.websocket_command({
+        vol.Required("type"): "power_controller/peaks",
+        vol.Required("action"): vol.In(["list", "set", "clear"]),
+        vol.Optional("day"): str,
+        vol.Optional("kwh"): vol.Coerce(float),
+    })
+    @websocket_api.async_response
+    async def ws_peaks(hass: HomeAssistant, connection, msg: dict) -> None:
+        """2.23.0: correct a finished day's peak this month (top-3), or go back to the measured value."""
+        coordinator = get_hub_coordinator(hass)
+        if coordinator is None:
+            connection.send_error(msg["id"], "not_loaded", "Power Controller hub is not loaded")
+            return
+        try:
+            result = await coordinator.async_peak_override(msg["action"], msg.get("day"), msg.get("kwh"))
+        except ValueError as err:
+            connection.send_error(msg["id"], "invalid", str(err))
+            return
+        connection.send_result(msg["id"], result)
+
+    websocket_api.async_register_command(hass, ws_peaks)
+
+    @websocket_api.websocket_command({
         vol.Required("type"): "power_controller/report",
         vol.Optional("period", default="day"): vol.In(["day", "week", "month", "year"]),
     })

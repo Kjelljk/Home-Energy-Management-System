@@ -9,7 +9,7 @@ Loop 4  slow learning              – every 60 s: RLS thermal calibration, legi
 """
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 import logging
 from typing import Any
 
@@ -430,6 +430,9 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self.price_engine.monthly_energy_kwh = float(saved.get("monthly_energy_kwh", 0.0))
             self.price_engine.monthly_cost_nok = float(saved.get("monthly_cost_nok", 0.0))
             self.price_engine.daily_peaks = dict(saved.get("daily_peaks", {}))
+            self.price_engine.measured_peaks = dict(saved.get("measured_peaks", {}))
+            self.price_engine.peak_overrides = {k: float(v) for k, v in (saved.get("peak_overrides") or {}).items()}
+            self.price_engine.apply_peak_overrides(now.strftime("%Y-%m"))
             # 2.14.0: only a step the user accepted is restored (older versions raised it by themselves)
             self.price_engine.approved_tariff_kw = float(saved.get("approved_tariff_kw", 0.0))
         self.price_engine.spot_history = dict(saved.get("spot_history", {}))
@@ -465,7 +468,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # re-derive the active step (the statistics rebuild below then gives the exact month)
         pe = self.price_engine
         limit = max_hour_kwh_for_fuse(self.limiters.internal_limit_a)
-        bad = {k: v for k, v in pe.daily_peaks.items() if v > limit}
+        bad = {k: v for k, v in pe.daily_peaks.items() if v > limit and k not in pe.peak_overrides}
         if bad:
             _LOGGER.warning("Dropping implausible stored daily peaks (> %.1f kWh/h): %s", limit, bad)
             pe.daily_peaks = {k: v for k, v in pe.daily_peaks.items() if v <= limit}
@@ -829,6 +832,8 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         d["monthly_energy_kwh"] = pe.monthly_energy_kwh
         d["monthly_cost_nok"] = pe.monthly_cost_nok
         d["daily_peaks"] = pe.daily_peaks
+        d["measured_peaks"] = pe.measured_peaks
+        d["peak_overrides"] = pe.peak_overrides
         d["active_tariff_kw"] = pe.active_tariff_kw
         d["approved_tariff_kw"] = pe.approved_tariff_kw
         d["spot_history"] = pe.spot_history
@@ -1563,6 +1568,38 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 continue
             out.append((dt_util.as_local(ts), max(0.0, float(r["change"]) * factor)))
         return out
+
+    async def async_peak_override(self, action: str, day: str | None = None, kwh: float | None = None) -> dict:
+        """2.23.0: correct a finished day's peak this month (e.g. with the grid operator's value after a
+        meter outage), or go back to the measured value. Returns the peaks table."""
+        pe = self.price_engine
+        now = dt_util.now()
+        month = now.strftime("%Y-%m")
+        if action != "list":
+            if not day:
+                raise ValueError("day is needed")
+            try:
+                d = date.fromisoformat(str(day)[:10])
+            except ValueError as err:
+                raise ValueError(f"Not a date: {day}") from err
+            if d.strftime("%Y-%m") != month or d >= now.date():
+                raise ValueError("Only finished days of the current month can be corrected")
+            key = d.isoformat()
+            if action == "set":
+                limit = max_hour_kwh_for_fuse(self.limiters.internal_limit_a)
+                if kwh is None or not 0.0 <= float(kwh) <= limit:
+                    raise ValueError(f"The peak must be between 0 and {limit:.1f} kWh")
+                pe.set_peak_override(key, float(kwh), month)
+                _LOGGER.info("Daily peak %s corrected to %.3f kWh (measured %s)", key, float(kwh), pe.measured_peaks.get(key))
+            elif action == "clear":
+                pe.set_peak_override(key, None, month)
+                _LOGGER.info("Daily peak %s back to the measured value", key)
+            else:
+                raise ValueError(f"Unknown action {action}")
+            self.schedule_save()
+            self.hass.async_create_task(self.async_run_planner())      # the hour allowance may change
+            self.async_set_updated_data(self._build_state_snapshot())
+        return pe.peaks_table()
 
     async def async_rebuild_month_from_statistics(self) -> None:
         """Month to date, daily peaks, top-3 and Norgespris from the meter's recorder statistics.
@@ -4441,6 +4478,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "active_step_kw": pe.active_tariff_kw,
                 "selected_step_kw": pe.selected_tariff_kw,
                 "top3_mean_kw": round(pe.monthly_max_kw, 3),
+                "peaks_corrected": len(pe.peak_overrides),
                 "capacity_charge_nok": pe.capacity_charge_nok(),
                 "price_now": price_now,
                 "month_cost_nok": round(pe.monthly_cost_nok + pe.supplier_fee_month_nok(), 2),
@@ -4462,6 +4500,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "notifications": self.notifications_payload(),
             "presence": self.presence_payload(),
             "step_advice": self.step_advice,
+            "daily_peaks": self.price_engine.peaks_table(),
             "price_lists": self.price_lists_payload(),
             "supplier_lists": self.price_lists_payload("supplier"),
             "phases": {

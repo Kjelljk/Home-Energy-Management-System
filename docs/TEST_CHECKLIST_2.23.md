@@ -37,6 +37,15 @@ and copy the log lines (*Settings → System → Logs*, filter `power_controller
 - [ ] Overview → Energy plan: no planned hour (bars incl. baseload) above the red hour-allowance line,
       also between :00 and :59. Tooltip *Total* ≤ *Hour allowance* for future days.
 
+## Daily peaks (top-3)
+- [ ] Settings → Prices → Grid prices → *Daily peaks this month*: every day so far, top-3 marked, the
+      top-3 average equals the Overview's Capacity step tile.
+- [ ] Yesterday (meter outage): type the grid operator's value, **Save** → *corrected*, the top-3 average
+      becomes the operator's (4.31), the Overview tile follows. Log: "Daily peak … corrected to …".
+- [ ] A few minutes after the next hour (statistics rebuild) and after an HA restart the correction is still
+      there. **Measured** goes back to the meter's value.
+- [ ] Today shows "today – not finished" and cannot be edited.
+
 ## Back to normal
 - [ ] Disable the grid power sensor until safe mode is reported, enable it again: at the end of safe mode
       (end of the hour, or at once with an hourly energy sensor) the phone gets *Safe mode ended – back to

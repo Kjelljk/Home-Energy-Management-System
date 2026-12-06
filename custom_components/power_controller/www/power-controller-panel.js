@@ -515,6 +515,7 @@ class PowerControllerPanel extends HTMLElement {
           <div class="psec"><div class="hd" style="margin:0 0 10px"><div><h2>Grid prices</h2><div class="hint">Price lists from your grid operator, each valid from a date: the price for other hours, the energy fee, the capacity steps and the periods (hours, days and months) with their own price. Enter next year's list in advance – it takes over on its date. Saving recalculates the plan at once.</div></div><span id="tfsel"></span></div>
           <div class="setg mb" id="tarset"></div>
           <div class="card mb" id="stepadv"></div>
+          <div class="card mb" id="peaks"></div>
           <div class="setg tzg" id="tfe"></div></div>
           <div class="psec"><div class="hd" style="margin:0 0 10px"><div><h2>Supplier mark-up</h2><div class="hint">Your electricity supplier's agreement: the mark-up per kWh (påslag), added to every hour on top of
             Norgespris, spot or spot with strømstøtte and the grid cost, and the fixed fee per month (fastbeløp), counted in the month's cost. Each agreement valid from a date; prices excl. VAT.</div></div></div>
@@ -1101,6 +1102,8 @@ class PowerControllerPanel extends HTMLElement {
     if (!(typing && box.contains(active))) this._renderSettingFields(d, box);
     const sa = this.shadowRoot.getElementById("stepadv");
     if (sa) this._renderStepAdvice(d, sa);
+    const pk = this.shadowRoot.getElementById("peaks");
+    if (pk) this._renderPeaks(d, pk);
     const pb = this.shadowRoot.getElementById("prset");
     if (pb && !(typing && pb.contains(active))) this._renderSettingFields(d, pb, "price");
     const tb = this.shadowRoot.getElementById("tarset");
@@ -1330,6 +1333,49 @@ class PowerControllerPanel extends HTMLElement {
   }
 
   // 2.19.0: is the next capacity step worth it?
+  /* 2.23.0: the month's daily peaks (top-3) – correct a day, e.g. with the grid operator's value after
+     a meter outage. Kept apart from the measurement; the statistics rebuild does not overwrite it. */
+  _renderPeaks(d, box) {
+    const p = d.daily_peaks || { days: [] };
+    const sig = JSON.stringify(p);
+    const active = this.shadowRoot.activeElement;
+    if (sig === this._pkSig || (active && box.contains(active) && active.tagName === "INPUT")) return;
+    this._pkSig = sig;
+    const today = (d.now || new Date().toISOString()).slice(0, 10);
+    const rows = p.days.slice().reverse().map((x) => {
+      const done = x.day < today;
+      const corr = x.override_kwh !== null && x.override_kwh !== undefined;
+      return `<div class="pkr${x.top3 ? " top" : ""}"><span>${pDay(new Date(`${x.day}T12:00:00`))}${x.top3 ? ` <span class="chip c-warn">top 3</span>` : ""}</span>
+        <span class="hint">${x.measured_kwh === null ? "no measurement" : `measured ${pF(x.measured_kwh, 2)}`}</span>
+        ${done ? `<label><span class="sr">Peak ${pE(x.day)} kWh</span><input type="number" min="0" step="0.01" inputmode="decimal" data-day="${pE(x.day)}" value="${pF(x.kwh, 2)}" aria-label="Peak ${pE(x.day)} kWh"></label>
+          <button type="button" class="btn" data-pks="${pE(x.day)}">Save</button>
+          ${corr ? `<button type="button" class="btn" data-pkc="${pE(x.day)}" title="Back to the measured value">Measured</button>` : ""}`
+        : `<b class="num">${pF(x.kwh, 2)}</b><span class="hint">today – not finished</span>`}
+        ${corr ? `<span class="chip c-info">corrected</span>` : ""}</div>`;
+    }).join("");
+    box.innerHTML = `<div class="hd"><div><h2>Daily peaks this month</h2><div class="hint">The highest hour of each day (kWh). The capacity step is the
+        average of the three highest days. If the meter missed hours, enter the grid operator's value for that day – it is kept
+        (the hourly rebuild from the meter does not change it) until the month ends.</div></div>
+        <span class="chip c-info">top-3 ${pF(p.top3_mean_kw, 2)} kWh/h</span></div>
+      <div class="pks">${rows || `<div class="hint">No hours recorded this month yet.</div>`}</div>
+      <div class="hint" role="status" id="pkmsg"></div>`;
+    const ws = async (payload, done) => {
+      try {
+        const res = await this._hass.callWS({ type: "power_controller/peaks", ...payload });
+        this._data.daily_peaks = res; this._pkSig = null; this._renderPeaks(this._data, box); this._say(done);
+        box.querySelector("#pkmsg").textContent = `${done} Top-3 now ${pF(res.top3_mean_kw, 2)} kWh/h.`;
+      } catch (err) { box.querySelector("#pkmsg").textContent = `Not saved: ${err?.message || err}`; }
+    };
+    box.querySelectorAll("[data-pks]").forEach((b) => b.addEventListener("click", () => {
+      const day = b.dataset.pks, inp = box.querySelector(`input[data-day="${day}"]`);
+      const v = pN(String(inp?.value ?? "").replace(",", "."));
+      if (v === null || v < 0) { box.querySelector("#pkmsg").textContent = "Enter the peak in kWh."; return; }
+      ws({ action: "set", day, kwh: v }, `Peak ${day} set to ${pF(v, 2)} kWh.`);
+    }));
+    box.querySelectorAll("[data-pkc]").forEach((b) => b.addEventListener("click", () =>
+      ws({ action: "clear", day: b.dataset.pkc }, `Peak ${b.dataset.pkc} back to the measured value.`)));
+  }
+
   _renderStepAdvice(d, box) {
     const a = d.step_advice;
     const sig = JSON.stringify(a);
@@ -2684,6 +2730,10 @@ class PowerControllerPanel extends HTMLElement {
     .sc2{display:flex;align-items:center;gap:6px;flex:0 1 auto;max-width:100%;margin-left:auto}.sc2 .u{font-size:12px;color:var(--secondary-text-color);min-width:30px}
     .sf input,.sf select{font:inherit;font-size:13px;color:var(--primary-text-color);background:var(--card-background-color);border:1px solid var(--divider-color);border-radius:8px;padding:5px 8px;max-width:min(190px,100%);min-width:0}
     .sf input[type=number]{width:96px}
+    .pks{display:flex;flex-direction:column;gap:4px;margin-top:6px;max-height:420px;overflow:auto}
+    .pkr{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:4px 6px;border-radius:8px}
+    .pkr.top{background:color-mix(in srgb, var(--warning-color) 8%, transparent)}
+    .pkr>span:first-child{min-width:120px}.pkr input{width:84px}
     a.btn{text-decoration:none;display:inline-block}
     .aptab{width:100%;border-collapse:collapse;font-size:12.5px;margin-bottom:6px}.aptab th{text-align:left;font-size:11px;text-transform:uppercase;color:var(--secondary-text-color);font-weight:600;padding:4px 6px}
     .aptab td{padding:5px 6px;border-top:1px solid var(--divider-color)}.aptab .num{text-align:right;font-variant-numeric:tabular-nums}.aptab .ab{width:24px;height:24px;font-size:11px}

@@ -168,7 +168,11 @@ class EnergyPriceEngine:
         # is *pending* until the user accepts it (measurement errors can fake a high peak).
         self.approved_tariff_kw: float = 0.0
         self._pending_seen_kw: float = 0.0
-        self.daily_peaks: dict[str, float] = {}
+        self.daily_peaks: dict[str, float] = {}       # in use: measured, or the user's correction
+        # 2.23.0: the user's corrections of a day's peak (e.g. the grid operator's value after a meter
+        # outage), ISO date -> kWh. They win over the measurement and survive the statistics rebuild.
+        self.peak_overrides: dict[str, float] = {}
+        self.measured_peaks: dict[str, float] = {}    # what the meter said (shown next to a correction)
         self.monthly_energy_kwh: float = 0.0
         self.monthly_cost_nok: float = 0.0
         # Hourly spot history keyed by ISO date -> 24 hourly prices (NOK/kWh ex. VAT)
@@ -322,6 +326,7 @@ class EnergyPriceEngine:
 
     def reset_monthly_counters(self) -> None:
         self.daily_peaks.clear()
+        self.measured_peaks.clear()
         self.monthly_energy_kwh = 0.0
         self.monthly_cost_nok = 0.0
         self.approved_tariff_kw = 0.0
@@ -348,12 +353,47 @@ class EnergyPriceEngine:
             return False
 
         day_key = hour_ts.strftime("%Y-%m-%d")
-        if energy_kwh > self.daily_peaks.get(day_key, 0.0):
+        if energy_kwh > self.measured_peaks.get(day_key, 0.0):
+            self.measured_peaks[day_key] = energy_kwh
+        if day_key in self.peak_overrides:
+            self.daily_peaks[day_key] = self.peak_overrides[day_key]
+        elif energy_kwh > self.daily_peaks.get(day_key, 0.0):
             self.daily_peaks[day_key] = energy_kwh
 
         before = self._pending_seen_kw
         self._pending_seen_kw = self.pending_tariff_kw
         return self._pending_seen_kw > before
+
+    def apply_peak_overrides(self, month: str) -> None:
+        """Put the user's corrections into the daily peaks (``month`` = "YYYY-MM"); corrections of
+        other months are dropped – the month's top-3 starts again every month."""
+        self.peak_overrides = {k: v for k, v in self.peak_overrides.items() if k.startswith(month)}
+        for k, v in self.peak_overrides.items():
+            self.daily_peaks[k] = float(v)
+
+    def set_peak_override(self, day: str, kwh: float | None, month: str) -> None:
+        """Correct a day's peak (kWh in its highest hour); ``None`` goes back to the measured value."""
+        if kwh is None:
+            self.peak_overrides.pop(day, None)
+            if day in self.measured_peaks:
+                self.daily_peaks[day] = self.measured_peaks[day]
+            else:
+                self.daily_peaks.pop(day, None)
+        else:
+            self.peak_overrides[day] = round(max(0.0, float(kwh)), 3)
+        self.apply_peak_overrides(month)
+        self._apply_active_step()
+        self._pending_seen_kw = self.pending_tariff_kw
+
+    def peaks_table(self) -> dict:
+        """Every day of the month with its peak in use, the measured one and a correction; top-3 marked."""
+        days = sorted(set(self.daily_peaks) | set(self.measured_peaks))
+        top = sorted(self.daily_peaks.items(), key=lambda kv: -kv[1])[:3]
+        top_days = {k for k, _ in top}
+        return {"days": [{"day": k, "kwh": round(self.daily_peaks.get(k, 0.0), 3),
+                          "measured_kwh": round(self.measured_peaks[k], 3) if k in self.measured_peaks else None,
+                          "override_kwh": self.peak_overrides.get(k), "top3": k in top_days} for k in days],
+                "top3_mean_kw": round(self.monthly_max_kw, 3)}
 
     def hourly_energy_allowance_kwh(self, day: date, buffer_kwh: float = TARIFF_BUFFER_KWH) -> float:
         """Max kWh an hour on ``day`` may use without increasing the capacity charge.

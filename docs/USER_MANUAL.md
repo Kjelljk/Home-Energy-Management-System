@@ -529,6 +529,15 @@ The card on *Grid prices* shows the verdict – *Worth it*, *Better comfort, cos
 *Not holding anything back* or *Highest step* – with **Check now** and **Accept** (for this month
 only). When it is worth it you also get a notification with an *Accept* button.
 
+### 9.5.1 Daily peaks – correcting the top-3
+*Settings → Prices → Grid prices → Daily peaks this month* lists each day's highest hour (kWh) and marks
+the three days that set the capacity step. If the meter missed hours (e.g. the HAN reader was offline)
+and the grid operator shows a different value, type the operator's value for that day and press **Save**.
+The correction is kept – the hourly rebuild from the meter statistics does not change it – and the
+measured value stays shown next to it; **Measured** goes back to it. Only finished days of the current
+month can be corrected; the corrections end with the month. The top-3 average, the capacity step, a
+pending higher step and the hour allowance use the corrected values at once (the plan is made again).
+
 ### 9.6 Spot price forecast
 Nord Pool publishes tomorrow's prices around 13:00. Hours further ahead are **forecast** locally:
 the usual daily shape of recent workdays or days off, a level that starts at the latest known prices
@@ -717,11 +726,12 @@ heater was not in a quiet fan or another mode (the card shows "Manual: …").
 transaction id sensor work in the OCPP integration, and the EV card's warnings. Power Controller waits
 for the transaction id before it sends a current.
 
-**The car charges at a lower current than set.** The car's own current limit, or a stored profile on
-the charger from earlier, can limit it. Power Controller only sends profiles on the running session.
+**The car charges at a lower current than set.** The car's own current limit, or the charger's own
+*Maximum Current*, can limit it.
 
 **The month's energy or top-3 looks wrong after a restart.** It is rebuilt from the grid meter's
 statistics a few minutes after every hour; check that the *Grid Energy Import Meter* is set on the hub.
+If the meter itself missed hours, correct the day's peak with the grid operator's value (section 9.5.1).
 
 **A higher step is "pending" but I did not use that much.** A measurement error can fake a peak. Check
 the grid operator's app and choose *Keep* – the house stays in the current step.

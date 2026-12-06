@@ -45,3 +45,33 @@ def test_no_back_to_normal_without_alarm_or_when_ignored():
     q = Notifier(settings=NotifySettings(service="notify.a", quiet_start=time(23), quiet_end=time(7)))
     q.evaluate({"hw_sensor_dead:HW": {"message": "x"}}, T)
     assert q.evaluate({}, T.replace(hour=23, minute=30)) == []
+
+
+# ---------------------------------------------------------------- corrected daily peaks (top-3)
+def test_peak_correction_survives_the_statistics_rebuild():
+    from custom_components.power_controller.energy_meter import rebuild_month
+    from custom_components.power_controller.price_engine import EnergyPriceEngine
+    now = datetime(2026, 12, 6, 12, 20, tzinfo=timezone.utc)
+    ms = now.replace(day=1, hour=0, minute=0)
+    peaks = {1: 4.6, 2: 4.2, 3: 3.9, 4: 4.0, 5: 4.77}          # the 5th: meter outage, wrong hour
+    rows = []
+    t = ms
+    while t < now.replace(minute=0):
+        rows.append((t, peaks.get(t.day, 2.0) if t.hour == 17 else 1.0))
+        t += timedelta(hours=1)
+    e = EnergyPriceEngine()
+    rebuild_month(e, rows, lambda ts, kwh: 1.0, now)
+    assert round(e.monthly_max_kw, 3) == round((4.77 + 4.6 + 4.2) / 3, 3)
+    e.set_peak_override("2026-12-05", 4.13, "2026-12")             # the grid operator's value
+    assert round(e.monthly_max_kw, 3) == round((4.6 + 4.2 + 4.13) / 3, 3)
+    rebuild_month(e, rows, lambda ts, kwh: 1.0, now)               # hourly rebuild: correction kept
+    assert e.daily_peaks["2026-12-05"] == 4.13 and e.measured_peaks["2026-12-05"] == 4.77
+    tbl = e.peaks_table()
+    row = next(r for r in tbl["days"] if r["day"] == "2026-12-05")
+    assert row == {"day": "2026-12-05", "kwh": 4.13, "measured_kwh": 4.77, "override_kwh": 4.13, "top3": True}
+    assert sum(r["top3"] for r in tbl["days"]) == 3
+    e.set_peak_override("2026-12-05", None, "2026-12")             # back to the measurement
+    assert e.daily_peaks["2026-12-05"] == 4.77 and not e.peak_overrides
+    e.set_peak_override("2026-12-05", 4.13, "2026-12")
+    e.apply_peak_overrides("2027-01")                              # a new month: corrections dropped
+    assert e.peak_overrides == {}

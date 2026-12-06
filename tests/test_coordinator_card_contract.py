@@ -1898,3 +1898,22 @@ def test_v2230_chart_baseload_follows_the_plan_not_the_hourly_rebuild(coordinato
     c.plan_baseload_72h = [0.41] + [0.6] * 71                  # what the plan was made with
     c.baseload_72h = [0.6] * 72                                 # rebuilt one hour later
     assert c.overview_payload()["plan"]["baseload_72h"][0] == 0.41
+
+
+def test_v2230_peak_correction_only_for_finished_days_this_month(coordinator):
+    import asyncio
+    import pytest
+    c = coordinator                                             # NOW = 2026-11-26 11:20
+    c.hass.async_create_task = lambda co: co.close()
+    c.schedule_save = lambda: None
+    c.price_engine.measured_peaks = {"2026-11-25": 4.77}
+    c.price_engine.daily_peaks = {"2026-11-25": 4.77, "2026-11-24": 4.0, "2026-11-23": 4.2}
+    for day in ("2026-11-26", "2026-10-30", "2026-11-27"):    # today, last month, future
+        with pytest.raises(ValueError):
+            asyncio.run(c.async_peak_override("set", day, 4.0))
+    with pytest.raises(ValueError):
+        asyncio.run(c.async_peak_override("set", "2026-11-25", 99.0))   # above what the fuse allows
+    tbl = asyncio.run(c.async_peak_override("set", "2026-11-25", 4.13))
+    assert tbl["top3_mean_kw"] == round((4.13 + 4.0 + 4.2) / 3, 3)
+    assert c._collect_store_data()["peak_overrides"] == {"2026-11-25": 4.13}
+    assert c.overview_payload()["daily_peaks"]["top3_mean_kw"] == tbl["top3_mean_kw"]

@@ -35,6 +35,13 @@
   chart and the plan-vs-actual history now use the baseload the plan was made with. The expected load
   used for the Norgespris volume in the price series no longer counts the baseload twice.
 
+### Correct the month's daily peaks (top-3)
+- *Settings → Prices → Grid prices → Daily peaks this month*: every day's highest hour, the top-3 days
+  marked. Type the grid operator's value for a day the meter got wrong (e.g. after an outage) – it is
+  kept through the hourly rebuild from the meter statistics, the measured value stays shown, *Measured*
+  goes back to it. Finished days of the current month only; cleared when the month ends. Websocket
+  `power_controller/peaks` (list / set / clear).
+
 ### Notifications: back to normal
 - When **safe mode**, **water-heater safe mode**, a water-heater sensor, a dead device, the planner
   fallback or a phase overload is over, a *back to normal* message follows – to the same receivers, with

@@ -221,6 +221,8 @@ def rebuild_month(engine, hours: list[tuple[datetime, float]], price_for_hour: C
     for ts, kwh, count_peak in rows:
         price = price_for_hour(ts, engine.monthly_energy_kwh)
         engine.record_hourly_consumption(ts, kwh, price, count_peak=count_peak)
+    if hasattr(engine, "apply_peak_overrides"):            # 2.23.0: the user's corrections win
+        engine.apply_peak_overrides(month_start.strftime("%Y-%m"))
     if hasattr(engine, "_apply_active_step"):
         engine.approved_tariff_kw = approved
         engine._apply_active_step()
