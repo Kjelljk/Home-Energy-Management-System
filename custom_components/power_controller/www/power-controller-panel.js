@@ -2130,10 +2130,15 @@ class PowerControllerPanel extends HTMLElement {
   // ------------------------------------------------------------------ DOORS BETWEEN ZONES (2.23.0)
   _renderDoors(d, box) {
     const zones = d.thermal_zones || [];
-    const sig = JSON.stringify([d.inner_doors, zones.map((z) => [z.zone_id, z.name])]);
+    const sig = JSON.stringify([d.inner_doors, d.eco_hold_off, zones.map((z) => [z.zone_id, z.name, z.outer])]);
     if (sig === this._drSig) return;
     this._drSig = sig;
     const doors = (d.inner_doors || []).map((x) => ({ sensor: x.sensor, zones: [...x.zones] }));
+    const noHold = new Set(d.eco_hold_off || []);
+    const outer = zones.flatMap((z) => (z.outer || []).map((o) => ({ ...o, zone: z.name })));
+    const outerHtml = outer.length ? outer.map((o) => `<label class="drh"><input type="checkbox" data-eh="${pE(o.sensor)}" ${noHold.has(o.sensor) ? "" : "checked"}>
+        <span>${pE(o.name)} <span class="hint">· ${pE(o.zone)}</span></span></label>`).join("")
+      : `<div class="hint">No outdoor window/door sensors – add them in the zone settings.</div>`;
     const sensors = Object.keys(this._hass.states).filter((e) => e.startsWith("binary_sensor.")
       && ["door", "window", "opening", "garage_door"].includes(this._hass.states[e].attributes.device_class)).sort();
     const nm = (e) => this._hass.states[e]?.attributes?.friendly_name || e;
@@ -2142,11 +2147,16 @@ class PowerControllerPanel extends HTMLElement {
     const row = (x, i) => `<div class="tzr dr"><label class="sf"><span>Door sensor</span><input list="dr-sens" data-ds="${i}" value="${pE(x.sensor)}" placeholder="binary_sensor.…" aria-label="Door sensor"></label>
         <label class="sf"><span>Between</span>${zsel(i, 0, x.zones[0])}</label><label class="sf"><span>and</span>${zsel(i, 1, x.zones[1])}</label>
         <button type="button" class="btn" data-dx="${i}" aria-label="Remove door">Remove</button></div>`;
-    box.innerHTML = `<div class="hd"><div><h2>Doors between zones</h2><div class="hint">A zone's own window/door sensors (in its zone settings) are its
-        <b>outdoor</b> openings: open → learning pauses, and after the eco-hold delay (Settings → General → Heater mode &amp; fan) the heaters are held at eco.
+    box.innerHTML = `<div class="hd"><div><h2>Doors and windows</h2><div class="hint">A zone's own window/door sensors (in its zone settings) are its
+        <b>outdoor</b> openings: open → learning pauses, and – if ticked below – after the eco-hold delay (Settings → General → Heater mode &amp; fan) the heaters are held at eco.
         A door listed here joins two zones instead: open with about the same temperature on both sides (within 1 °C), learning goes on; with a larger
         difference it pauses in both zones. No eco hold for inner doors. A sensor listed here is no longer an outdoor opening, even if a zone lists it.</div></div></div>
       <datalist id="dr-sens">${sensors.map((e) => `<option value="${pE(e)}">${pE(nm(e))}</option>`).join("")}</datalist>
+      <h3 class="drt">Outdoor windows and doors</h3>
+      <div class="hint">Ticked: held at eco when open longer than the delay. Untick a window you leave open for airing – the room keeps
+        its planned temperature (learning still pauses while it is open).</div>
+      <div class="drs">${outerHtml}</div>
+      <h3 class="drt">Doors between zones</h3>
       <div id="drl">${doors.map(row).join("") || `<div class="hint">No inner doors yet.</div>`}</div>
       <div class="tzb"><button type="button" class="btn" id="dradd">Add door</button><button type="button" class="btn pri" id="drsave">Save</button>
         <span class="hint" role="status" id="drmsg"></span></div>`;
@@ -2154,14 +2164,16 @@ class PowerControllerPanel extends HTMLElement {
       sensor: (box.querySelector(`[data-ds="${i}"]`)?.value || "").trim(),
       zones: [0, 1].map((k) => box.querySelector(`[data-dz="${i}"][data-k="${k}"]`)?.value || ""),
     }));
-    const redraw = (list) => { this._drSig = null; this._renderDoors({ ...d, inner_doors: list }, box); };
+    const readHold = () => [...box.querySelectorAll("[data-eh]")].filter((c) => !c.checked).map((c) => c.dataset.eh);
+    const redraw = (list, off = readHold()) => { this._drSig = null; this._renderDoors({ ...d, inner_doors: list, eco_hold_off: off }, box); };
     box.querySelector("#dradd").addEventListener("click", () => redraw([...read(), { sensor: "", zones: ["", ""] }]));
     box.querySelectorAll("[data-dx]").forEach((b) => b.addEventListener("click", () => redraw(read().filter((_, i) => i !== Number(b.dataset.dx)))));
     box.querySelector("#drsave").addEventListener("click", async () => {
       const list = read().filter((x) => x.sensor || x.zones.some(Boolean));
       try {
-        const res = await this._hass.callWS({ type: "power_controller/doors", doors: list });
-        this._data.inner_doors = res.doors; redraw(res.doors); this._say("Doors between zones saved");
+        const res = await this._hass.callWS({ type: "power_controller/doors", doors: list, eco_hold_off: readHold() });
+        this._data.inner_doors = res.doors; this._data.eco_hold_off = res.eco_hold_off;
+        redraw(res.doors, res.eco_hold_off); this._say("Doors and windows saved");
         box.querySelector("#drmsg").textContent = `Saved: ${res.doors.length} door${res.doors.length === 1 ? "" : "s"}.`;
       } catch (err) { box.querySelector("#drmsg").textContent = `Not saved: ${err?.message || err}`; }
     });
@@ -2777,6 +2789,8 @@ class PowerControllerPanel extends HTMLElement {
     .sc2{display:flex;align-items:center;gap:6px;flex:0 1 auto;max-width:100%;margin-left:auto}.sc2 .u{font-size:12px;color:var(--secondary-text-color);min-width:30px}
     .sf input,.sf select{font:inherit;font-size:13px;color:var(--primary-text-color);background:var(--card-background-color);border:1px solid var(--divider-color);border-radius:8px;padding:5px 8px;max-width:min(190px,100%);min-width:0}
     .sf input[type=number]{width:96px}
+    .drt{font-size:14px;margin:14px 0 4px}.drs{display:flex;flex-direction:column;gap:4px;margin:6px 0}
+    .drh{display:flex;align-items:center;gap:8px;cursor:pointer}
     .tzr.dr{align-items:flex-end;margin-bottom:6px}.tzr.dr input{min-width:220px}
     .pks{display:flex;flex-direction:column;gap:4px;margin-top:6px;max-height:420px;overflow:auto}
     .pkr{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:4px 6px;border-radius:8px}

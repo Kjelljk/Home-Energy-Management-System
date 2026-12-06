@@ -270,6 +270,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.zone_windows: dict[str, list[str]] = {}
         # 2.23.0: doors between two zones [{"sensor", "zones": [a, b]}] (panel: Settings → Learned models)
         self.inner_doors: list[dict] = []
+        self.eco_hold_off: set[str] = set()          # outdoor sensors that never trigger the eco hold (airing)
         self._window_hold_dev: dict[str, bool] = {}
         self.device_entries: dict[str, ConfigEntry] = {}
 
@@ -791,6 +792,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.presence = PresenceSettings.from_dict(settings.get("presence"))
         self.control = ControlSettings.from_dict(settings.get("control"))
         self.inner_doors = zone_doors.parse_doors(settings.get("inner_doors"))
+        self.eco_hold_off = {str(x) for x in (settings.get("eco_hold_off") or []) if x}
 
     def _restore_runtime(self, rt: dict[str, Any]) -> None:
         def _dt(val: str | None) -> datetime | None:
@@ -866,6 +868,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "notify_migrated": True,
             "presence": self.presence.to_dict(),
             "inner_doors": [dict(x) for x in self.inner_doors],
+            "eco_hold_off": sorted(self.eco_hold_off),
         }
         iso = lambda v: v.isoformat() if v else None  # noqa: E731
         d["runtime"] = {
@@ -3016,15 +3019,19 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Heaters held at eco: an outdoor window/door open at least the eco-hold delay."""
         open_for = []
         for ent in self.zone_outer_sensors(zid):
+            if ent in self.eco_hold_off:              # a window used for airing: learning pauses, no eco
+                continue
             st = self.hass.states.get(ent)
             changed = getattr(st, "last_changed", None) if st is not None else None
             if st is not None and st.state == "on" and changed is not None:
                 open_for.append((now - changed).total_seconds())
         return zone_doors.window_hold(open_for, float(self.control.window_eco_hold_min) * 60.0)
 
-    async def async_set_inner_doors(self, doors: list) -> list[dict]:
+    async def async_set_inner_doors(self, doors: list, eco_hold_off: list | None = None) -> list[dict]:
         self.inner_doors = zone_doors.parse_doors(doors, set(self.zones))
-        _LOGGER.info("Inner doors: %s", self.inner_doors)
+        if eco_hold_off is not None:
+            self.eco_hold_off = {str(x) for x in eco_hold_off if str(x).startswith("binary_sensor.")}
+        _LOGGER.info("Inner doors: %s; no eco hold for: %s", self.inner_doors, sorted(self.eco_hold_off))
         self.schedule_save()
         self.async_set_updated_data(self._build_state_snapshot())
         return self.inner_doors
@@ -3104,6 +3111,8 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "window_open": bool(open_wins), "windows_open": open_wins,
                 # 2.23.0
                 "outer_sensors": self.zone_outer_sensors(zid),
+                "outer": [{"sensor": s_, "name": self._sensor_name(s_), "eco_hold": s_ not in self.eco_hold_off}
+                          for s_ in self.zone_outer_sensors(zid)],
                 "inner_doors": [{"sensor": s_, "name": self._sensor_name(s_), "neighbour": o_,
                                  "neighbour_name": self.zone_name(o_),
                                  "open": bool(self.hass.states.get(s_) and self.hass.states.get(s_).state == "on")}
@@ -4542,6 +4551,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "settings": self._settings_entities(),
             "thermal_zones": self.thermal_zones_payload(),
             "inner_doors": [dict(x) for x in self.inner_doors],
+            "eco_hold_off": sorted(self.eco_hold_off),
             "hotwater_models": self.hotwater_models_payload(),
             "appliances": self.appliances_payload(),
             "tariff_editor": self.tariff_editor_payload(),

@@ -47,7 +47,7 @@ and copy the log lines (*Settings → System → Logs*, filter `power_controller
 - [ ] Today shows "today – not finished" and cannot be edited.
 
 ## Doors and windows
-- [ ] Settings → Learned models → *Doors between zones*: *Add door*, pick a door sensor (the list suggests
+- [ ] Settings → Learned models → *Doors and windows*: *Add door*, pick a door sensor (the list suggests
       door/window sensors) and two zones, *Save* → "Saved: 1 door". Each of the two zone cards says
       "inner door to …".
 - [ ] Open that door with both rooms at about the same temperature: no "learning paused". With a
@@ -56,6 +56,9 @@ and copy the log lines (*Settings → System → Logs*, filter `power_controller
       (card: *Window open – held at eco*, log "window open – held at eco"). Close it: back to the planned
       setpoint at once (log "window closed – back to the plan").
 - [ ] *Window Open Eco Hold Delay* = 0: no eco hold (learning still pauses).
+- [ ] Untick the airing window under *Outdoor windows and doors*, *Save*; leave it open > 5 min: the room
+      keeps its planned temperature, the zone card still says learning paused. Another (ticked) window still
+      gives eco.
 - [ ] An inner door left open never sets eco.
 
 ## Back to normal

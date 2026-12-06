@@ -53,6 +53,9 @@
   5 min, 0 = off) sets the zone's heaters to eco at once, and back to the plan at once when it closes (no
   regulator correction meanwhile). Card: *Window open – held at eco*. The Learned models page shows per
   zone why learning is paused.
+- **Per window:** *Settings → Learned models → Doors and windows → Outdoor windows and doors* – untick a
+  window left open for airing: it never triggers the eco hold (the room keeps its planned temperature),
+  learning still pauses while it is open. All windows are ticked by default. Settings key `eco_hold_off`.
 
 ### Notifications: back to normal
 - When **safe mode**, **water-heater safe mode**, a water-heater sensor, a dead device, the planner

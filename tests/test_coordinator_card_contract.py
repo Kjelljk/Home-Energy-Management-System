@@ -1965,6 +1965,17 @@ def test_v2230_inner_door_and_window_eco_hold(coordinator):
     asyncio.run(c._actuate_climate_heating(NOW, "HP", c.device_cfg("HP"), "climate.heat_pump", False))
     assert sent == [18.0] and "HP" not in c._last_switch_ts            # eco (input_number.eco)
     assert c.device_attributes("HP")["window_hold"] is True
+    # 2.23.0: a window left open for airing – unticked: no eco, the plan's 22 °C; learning still pauses
+    asyncio.run(c.async_set_inner_doors(c.inner_doors, ["binary_sensor.win"]))
+    assert c.zone_window_hold("z1", NOW) is False and c.zone_opening_block("z1")
+    asyncio.run(c._actuate_climate_heating(NOW, "HP", c.device_cfg("HP"), "climate.heat_pump", False))
+    assert sent[-1] == 22.0
+    assert c._collect_store_data()["settings"]["eco_hold_off"] == ["binary_sensor.win"]
+    z = next(z for z in c.thermal_zones_payload() if z["zone_id"] == "z1")
+    assert z["outer"] == [{"sensor": "binary_sensor.win", "name": "binary_sensor.win", "eco_hold": False}]
+    asyncio.run(c.async_set_inner_doors(c.inner_doors, []))          # ticked again
+    asyncio.run(c._actuate_climate_heating(NOW, "HP", c.device_cfg("HP"), "climate.heat_pump", False))
+    assert sent[-1] == 18.0
     st["binary_sensor.win"] = _St("off")
     c._last_switch_ts["HP"] = NOW
     asyncio.run(c._actuate_climate_heating(NOW, "HP", c.device_cfg("HP"), "climate.heat_pump", False))

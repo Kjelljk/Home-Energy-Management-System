@@ -129,7 +129,7 @@ A zone is a room, or rooms heated together. Heaters in the same zone share one t
 |---|---|
 | Zone Name | e.g. *Living room* |
 | Floor Area, Insulation Class (Old / Standard / TEK17) | start values for the model; it then learns from the room's real behaviour |
-| Outdoor windows and doors (optional) | the zone's openings to the **outdoors**. While one is open the zone does not learn; open longer than the eco-hold delay (default 5 min) and the zone's heaters are held at **eco** until it is closed |
+| Outdoor windows and doors (optional) | the zone's openings to the **outdoors**. While one is open the zone does not learn; open longer than the eco-hold delay (default 5 min) and the zone's heaters are held at **eco** until it is closed – unless you untick that window for airing (section 5.10) |
 
 The learned values are shown on *Settings → Learned models* and can be reset or set by hand.
 
@@ -333,7 +333,7 @@ command after you change Mode, Occupancy or a bedroom state. All values are on *
 ### 5.10 Learning
 
 **Doors and windows.** A zone's own sensors (zone settings) are its **outdoor** windows and doors.
-**Doors between zones** are entered on *Settings → Learned models → Doors between zones*: *Add door*,
+**Doors between zones** are entered on *Settings → Learned models → Doors and windows*: *Add door*,
 choose the sensor and the two zones it joins, *Save*. While such a door is open and the two zones are
 within 1 °C of each other, little heat flows and both keep learning; with a larger difference both
 pause. A sensor entered there counts as an inner door even if a zone still lists it as an outdoor opening.
@@ -342,6 +342,12 @@ pause. A sensor entered there counts as an inner door even if a zone still lists
 (*Settings → General → Heater mode & fan*, default 5 min, 0 = off), the zone's heaters are set to eco at
 once, and back to the plan at once when it is closed. The card shows *Window open – held at eco*. An
 inner door never holds the heaters at eco.
+
+**A window you leave open for airing:** on *Settings → Learned models → Doors and windows*, untick it
+under *Outdoor windows and doors* and press *Save*. It then never triggers the eco hold – the room keeps
+its planned temperature – but learning still pauses while it is open. The other windows keep the hold.
+With the delay at 0 no window holds at eco, and Power Controller never changes a setpoint because of a
+window. The hold only lowers the setpoint to eco; it never switches a heater off.
 
 - **Rooms:** how fast each zone heats up and cools down. Paused while an outdoor window or door is
   open, while an inner door is open to a zone more than 1 °C warmer or colder (see *Doors and windows*

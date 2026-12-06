@@ -321,6 +321,7 @@ def _register_websocket(hass: HomeAssistant) -> None:
     @websocket_api.websocket_command({
         vol.Required("type"): "power_controller/doors",
         vol.Required("doors"): [dict],
+        vol.Optional("eco_hold_off"): [str],
     })
     @websocket_api.async_response
     async def ws_doors(hass: HomeAssistant, connection, msg: dict) -> None:
@@ -330,11 +331,11 @@ def _register_websocket(hass: HomeAssistant) -> None:
             connection.send_error(msg["id"], "not_loaded", "Power Controller hub is not loaded")
             return
         try:
-            result = await coordinator.async_set_inner_doors(msg["doors"])
+            result = await coordinator.async_set_inner_doors(msg["doors"], msg.get("eco_hold_off"))
         except ValueError as err:
             connection.send_error(msg["id"], "invalid", str(err))
             return
-        connection.send_result(msg["id"], {"doors": result})
+        connection.send_result(msg["id"], {"doors": result, "eco_hold_off": sorted(coordinator.eco_hold_off)})
 
     websocket_api.async_register_command(hass, ws_doors)
 
