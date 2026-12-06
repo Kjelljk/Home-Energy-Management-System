@@ -118,6 +118,7 @@ the panel and cards load the new version. The panel footer shows the version.
 | Quiet hours start / end | only errors are sent between these times |
 | Presence state (optional) | an `input_text` your presence automation writes to (section 10.4) |
 | Spot price forecast sensor (optional) | a sensor with forecast prices in an attribute (section 9.6) |
+| Grid operator's hourly values (optional) | a long-term statistic with your grid operator's metered hours – e.g. from the **Elvia** integration (`elvia:…`, Elvia customers only). The list shows the statistics imported by integrations; you can also type an id. Up to the operator's last published hour (usually a day behind) the month, daily peaks and top-3 use the operator's values – what you are billed for – and your meter fills the hours after. When your meter differed, you get *Meter corrected from the grid operator's values* (once per day). |
 
 The hub also creates the first thermal zone (name, floor area, insulation class).
 
@@ -751,7 +752,9 @@ for the transaction id before it sends a current.
 statistics a few minutes after every hour; check that the *Grid Energy Import Meter* is set on the hub.
 After a meter outage the energy of the missing hours arrives in the first hour after it; Power Controller
 spreads it evenly over the outage (up to 12 hours), so it does not become a false peak. If a day's peak
-still differs from the grid operator's, correct it (section 9.5.1).
+still differs from the grid operator's, correct it (section 9.5.1) – or, if your grid operator has a Home
+Assistant integration that imports its hourly values (e.g. Elvia), set it as *Grid operator's hourly values*
+on the hub and the operator's values are used automatically.
 
 **A higher step is "pending" but I did not use that much.** A measurement error can fake a peak. Check
 the grid operator's app and choose *Keep* – the house stays in the current step.

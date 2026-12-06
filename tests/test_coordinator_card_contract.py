@@ -1984,3 +1984,14 @@ def test_v2230_inner_door_and_window_eco_hold(coordinator):
     assert c._collect_store_data()["settings"]["inner_doors"] == [{"sensor": "binary_sensor.door", "zones": ["z1", "z2"]}]
     z1 = next(z for z in c.thermal_zones_payload() if z["zone_id"] == "z1")
     assert z1["outer_sensors"] == ["binary_sensor.win"] and z1["inner_doors"][0]["neighbour_name"] == "Hall"
+
+
+def test_v2230_operator_diff_notification(coordinator):
+    c = coordinator                                                    # NOW = 2026-11-26 11:20
+    c.operator_diffs = [{"hour": "2026-11-25T22:00:00+00:00", "meter_kwh": 0.0, "operator_kwh": 2.4},
+                        {"hour": "2026-11-25T23:00:00+00:00", "meter_kwh": 5.4, "operator_kwh": 2.6},
+                        {"hour": "2026-11-10T08:00:00+00:00", "meter_kwh": 1.0, "operator_kwh": 2.0}]   # old: no message
+    cond = c._notification_conditions(NOW)
+    keys = [k for k in cond if k.startswith("operator_diff:")]
+    assert keys == ["operator_diff:2026-11-25"]
+    assert "22:00 meter 0.00 / operator 2.40 kWh" in cond[keys[0]]["message"]

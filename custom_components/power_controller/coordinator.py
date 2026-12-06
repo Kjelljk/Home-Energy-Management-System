@@ -102,6 +102,7 @@ from .const import (
     CONF_WATER_TEMP_SENSOR,
     CONF_WEATHER_ENTITY,
     CONF_WINDOW_SENSOR,
+    CONF_OPERATOR_STATISTIC,
     CONF_WORKDAY_SENSOR,
     CONF_PRESENCE_ENTITY,
     CONF_STATUS_NAME,
@@ -383,6 +384,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # hourly energy (integrated grid power or hourly utility-meter sensor) and notifications
         self.hour_meter = HourEnergyTracker()
         self.month_source: dict = {"source": "live"}
+        self.operator_diffs: list[dict] = []        # 2.23.0: hours where the meter differed from the grid operator
         # hours measured by Power Controller itself this month (trusted for the capacity charge)
         self.own_hours: dict[str, float] = {}
         self.notifier = Notifier()
@@ -1550,6 +1552,18 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         meter = self._hub_cfg().get(CONF_MONTHLY_ENERGY_SENSOR)
         if not meter:
             return None
+        return await self._async_hour_stats(meter, start, end)
+
+    async def _async_operator_hour_stats(self, start: datetime, end: datetime) -> dict[datetime, float]:
+        """2.23.0: the grid operator's hourly values (e.g. the Elvia integration's statistics), {} without."""
+        sid = str(self._hub_cfg().get(CONF_OPERATOR_STATISTIC) or "").strip()
+        if not sid:
+            return {}
+        rows = await self._async_hour_stats(sid, start, end) or []
+        return {ts: kwh for ts, kwh in rows}
+
+    async def _async_hour_stats(self, meter: str, start: datetime, end: datetime) -> list[tuple[datetime, float]] | None:
+        """Hourly change of a long-term statistic (an entity's, or an external one like ``elvia:…``) in kWh."""
         try:
             from homeassistant.components.recorder import get_instance
             from homeassistant.components.recorder.statistics import statistics_during_period
@@ -1565,6 +1579,14 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         rows = (res or {}).get(meter) or []
         st = self.hass.states.get(meter)
         unit = str(st.attributes.get("unit_of_measurement", "")).strip() if st else ""
+        if st is None:                             # an external statistic: its unit is in the metadata
+            try:
+                from homeassistant.components.recorder.statistics import get_metadata
+                meta = await get_instance(self.hass).async_add_executor_job(
+                    lambda: get_metadata(self.hass, statistic_ids={meter}))
+                unit = str(((meta or {}).get(meter) or (None, {}))[1].get("unit_of_measurement") or "").strip()
+            except Exception:  # noqa: BLE001
+                _LOGGER.debug("No metadata for %s", meter, exc_info=True)
         factor = {"Wh": 0.001, "MWh": 1000.0}.get(unit, 1.0)
         out = []
         for r in rows:
@@ -1621,12 +1643,19 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             ts = dt_util.parse_datetime(k)
             if ts is not None:
                 trusted[dt_util.as_local(ts)] = float(v)
-        if not hours and not trusted:
+        operator = await self._async_operator_hour_stats(month_start, now)
+        if not hours and not trusted and not operator:
             self.month_source = {"source": "live", "reason": "no recorder statistics for the meter"}
             return
         summary = rebuild_month(self.price_engine, hours or [], self._hour_price, now,
                                 max_hour_kwh=max_hour_kwh_for_fuse(self.limiters.internal_limit_a),
-                                trusted=trusted)
+                                trusted=trusted, operator=operator)
+        if summary.get("operator_diffs"):
+            self.operator_diffs = summary["operator_diffs"]
+            _LOGGER.info("Grid operator's values differ from the meter in %d hour(s) this month – the operator's "
+                         "values are used: %s", len(self.operator_diffs), self.operator_diffs[-5:])
+        else:
+            self.operator_diffs = []
         if summary.get("corrected_hours"):
             _LOGGER.warning("Meter statistics: %s implausible hour(s) corrected (max %.1f kWh/h): %s",
                             summary["corrected_hours"], summary["max_hour_kwh"],
@@ -1689,6 +1718,20 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     f"{' (safe mode)' if self.safe_mode_active else ''}. Power Controller switched Charge Control "
                     "off at " f"{dt_util.as_local(ts):%H:%M} – the session ended. It starts a new one when charging "
                     "is planned again. Check the charger and the OCPP integration if this repeats.")}
+        # 2.23.0: the grid operator's values replaced meter hours that differed (one message per day)
+        recent: dict[str, list[dict]] = {}
+        for x in self.operator_diffs:
+            day = x["hour"][:10]
+            if day >= (now - timedelta(days=3)).date().isoformat():
+                recent.setdefault(day, []).append(x)
+        for day, rows in recent.items():
+            fmt = lambda r: (f"{r['hour'][11:16]} meter {'–' if r['meter_kwh'] is None else format(r['meter_kwh'], '.2f')}"  # noqa: E731
+                             f" / operator {r['operator_kwh']:.2f} kWh")
+            c[f"operator_diff:{day}"] = {"message": (
+                f"Your meter differed from the grid operator's values on {day} in {len(rows)} hour(s): "
+                + "; ".join(fmt(r) for r in rows[:4]) + ("; …" if len(rows) > 4 else "")
+                + ". Power Controller uses the operator's values (they are what you are billed for). "
+                  "Check the meter / HAN reader if this repeats.")}
         for eid, ts in list(self._ev_start_failed.items()):
             if (now - ts).total_seconds() < 1800:
                 c[f"ev_start_failed:{eid}"] = {"message": f"{name(eid)}: Charge Control was switched on {EV_START_MAX_TRIES} times, "

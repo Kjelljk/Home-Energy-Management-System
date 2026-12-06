@@ -142,6 +142,7 @@ CONF_NORDPOOL_SENSOR = "nordpool_sensor"
 CONF_WORKDAY_SENSOR = "workday_sensor"
 CONF_CONTROL_HVAC_MODE = "control_hvac_mode"   # 2.18.0: heater mode while controlled (e.g. heat)
 CONF_CONTROL_FAN_MODE = "control_fan_mode"     # 2.18.0: fan speed while controlled (e.g. auto)
+CONF_OPERATOR_STATISTIC = "operator_statistic"   # 2.23.0: grid operator's hourly values (long-term statistic id)
 CONF_SPOT_FORECAST_ENTITY = "spot_forecast_entity"   # 2.19.0: optional external spot forecast
 CONF_STATUS_NAME = "status_name"               # the device's name in the Nynorsk status text (2.17.2)
 CONF_PRESENCE_ENTITY = "presence_entity"       # input_text from the presence automation (2.15.2)

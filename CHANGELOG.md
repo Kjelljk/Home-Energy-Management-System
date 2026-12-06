@@ -35,6 +35,16 @@
   chart and the plan-vs-actual history now use the baseload the plan was made with. The expected load
   used for the Norgespris volume in the price series no longer counts the baseload twice.
 
+### Grid operator's hourly values (e.g. the Elvia integration)
+- New optional hub setting *Grid operator's hourly values*: a long-term statistic with the operator's
+  metered hours (e.g. `elvia:…` from Home Assistant's Elvia integration – a dropdown lists statistics
+  imported by integrations, an id can also be typed). Up to the operator's last published hour the month's
+  energy and cost, daily peaks, top-3 and capacity step use the operator's values; the meter (with the
+  outage handling below) fills the hours after. A day where the meter differed (> 0.2 kWh and 10 % in an
+  hour) gives the warning *Meter corrected from the grid operator's values* (once per day, for the last
+  3 days). The Month to date tile shows up to when the operator's values are used. Manual peak
+  corrections still win.
+
 ### Meter outage: no false daily peak after it
 - Fix: when the grid meter was offline, the first hour it reports again holds the energy of the whole
   outage. That hour was only spread over the outage when it was more than the main fuse allows (~14 kWh);

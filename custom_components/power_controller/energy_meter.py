@@ -158,9 +158,14 @@ ZERO_HOUR_KWH = 0.02   # a whole hour with less than this: the meter did not rep
 MAX_CATCHUP_GAP_H = 12  # a plausible hour after a gap up to this long is a catch-up (spread)
 
 
+OPERATOR_DIFF_KWH = 0.2      # meter vs. grid operator: a difference above this (and 10 %) is reported
+OPERATOR_DIFF_REL = 0.10
+
+
 def clean_hours(hours: list[tuple[datetime, float]], month_start: datetime, current_hour: datetime,
                 max_hour_kwh: float | None = None,
-                trusted: dict[datetime, float] | None = None) -> tuple[list[tuple[datetime, float, bool]], dict]:
+                trusted: dict[datetime, float] | None = None,
+                operator: dict[datetime, float] | None = None) -> tuple[list[tuple[datetime, float, bool]], dict]:
     """Plausibility check of hourly statistics before they are used for the capacity charge.
 
     Returns ([(hour_start, kWh, count_peak)], report).
@@ -176,16 +181,30 @@ def clean_hours(hours: list[tuple[datetime, float]], month_start: datetime, curr
       only when the hour is implausible (above the fuse limit), as before.
     * If it is still implausible (no gap to spread over), the energy is kept for the month total
       and cost, but the hour is excluded from daily peaks / top-3 / capacity step.
+    * **Grid operator** (2.23.0): the operator's own hourly values (e.g. the Elvia integration's
+      statistics) are what the bill is made from. Every hour up to the last one the operator has
+      published uses the operator's value as it is; the meter (cleaned as above) only fills the
+      hours after that. Hours where the meter differed are listed in ``operator_diffs``.
     """
     trusted = dict(trusted or {})
-    stats = {ts: max(0.0, float(k)) for ts, k in hours if month_start <= ts < current_hour}
+    op = {ts: max(0.0, float(k)) for ts, k in (operator or {}).items() if month_start <= ts < current_hour}
+    op_until = max(op) if op else None
+    meter_raw = {ts: max(0.0, float(k)) for ts, k in hours if month_start <= ts < current_hour}
+    stats = {ts: k for ts, k in meter_raw.items() if op_until is None or ts > op_until}
     for ts, k in trusted.items():
-        if month_start <= ts < current_hour and ts not in stats:
+        if month_start <= ts < current_hour and ts not in stats and (op_until is None or ts > op_until):
             stats[ts] = max(0.0, float(k))
-    report = {"replaced_by_measured": [], "spread_hours": 0, "spread_from": [], "excluded_from_peaks": []}
-    out: list[tuple[datetime, float, bool]] = []
+    report = {"replaced_by_measured": [], "spread_hours": 0, "spread_from": [], "excluded_from_peaks": [],
+              "operator_hours": len(op), "operator_until": op_until.isoformat() if op_until else None,
+              "operator_diffs": []}
+    out: list[tuple[datetime, float, bool]] = [(ts, k, True) for ts, k in sorted(op.items())]
+    for ts, k in sorted(op.items()):
+        m = meter_raw.get(ts, trusted.get(ts))
+        if m is None or abs(m - k) > max(OPERATOR_DIFF_KWH, OPERATOR_DIFF_REL * k):
+            report["operator_diffs"].append({"hour": ts.isoformat(), "meter_kwh": None if m is None else round(m, 3),
+                                             "operator_kwh": round(k, 3)})
     limit = max_hour_kwh if max_hour_kwh else float("inf")
-    prev = month_start - timedelta(hours=1)                 # last hour with energy
+    prev = op_until if op_until is not None else month_start - timedelta(hours=1)   # last hour with energy
     zeros: list[datetime] = []                              # hours without change since then
     for ts in sorted(stats):
         kwh = stats[ts]
@@ -224,7 +243,8 @@ def clean_hours(hours: list[tuple[datetime, float]], month_start: datetime, curr
 
 def rebuild_month(engine, hours: list[tuple[datetime, float]], price_for_hour: Callable[[datetime, float], float],
                   now: datetime, max_hour_kwh: float | None = None,
-                  trusted: dict[datetime, float] | None = None) -> dict:
+                  trusted: dict[datetime, float] | None = None,
+                  operator: dict[datetime, float] | None = None) -> dict:
     """Re-create the month on ``engine`` from finished hours [(hour_start, kWh)] of this month.
 
     ``price_for_hour(ts, month_kwh_before)`` returns the all-in price incl. VAT for that hour.
@@ -233,7 +253,7 @@ def rebuild_month(engine, hours: list[tuple[datetime, float]], price_for_hour: C
     """
     month_start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
     current_hour = now.replace(minute=0, second=0, microsecond=0)
-    rows, report = clean_hours(hours, month_start, current_hour, max_hour_kwh, trusted)
+    rows, report = clean_hours(hours, month_start, current_hour, max_hour_kwh, trusted, operator)
     approved = float(getattr(engine, "approved_tariff_kw", 0.0))
     engine.reset_monthly_counters()
     for ts, kwh, count_peak in rows:

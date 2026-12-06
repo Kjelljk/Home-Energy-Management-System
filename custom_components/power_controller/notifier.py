@@ -48,6 +48,7 @@ EVENTS: dict[str, tuple[str, str]] = {
     "phase_limiting": (LEVEL_WARNING, "Phase overload – power is being limited"),
     "norgespris_volume": (LEVEL_WARNING, "Norgespris volume runs out this month"),
     "ev_pause_failed": (LEVEL_ERROR, "EV charger did not pause – Charge Control switched off"),
+    "operator_diff": (LEVEL_WARNING, "Meter corrected from the grid operator's values"),
 }
 
 # 2.23.0: kinds that get a "back to normal" message when they clear -> (title, message)
@@ -101,6 +102,7 @@ EVENT_STYLE: dict[str, tuple[str, str]] = {      # kind -> (category, icon overr
     "step_pending": (CAT_DECISION, "mdi:stairs-up"),
     "step_advice": (CAT_DECISION, "mdi:stairs-up"),
     "ev_pause_failed": (CAT_ALARM, "mdi:ev-station"),
+    "operator_diff": (CAT_IRREGULAR, "mdi:meter-electric-outline"),
 }
 
 
@@ -117,7 +119,7 @@ def event_style(kind: str, level: str = LEVEL_WARNING) -> dict[str, str]:
 
 
 # minimum minutes between two messages for the same key (default: settings.repeat_minutes)
-EVENT_REPEAT_MIN: dict[str, float] = {"norgespris_volume": 24 * 60, "step_pending": 24 * 60, "step_advice": 24 * 60, "prices_missing": 180}
+EVENT_REPEAT_MIN: dict[str, float] = {"operator_diff": 7 * 24 * 60, "norgespris_volume": 24 * 60, "step_pending": 24 * 60, "step_advice": 24 * 60, "prices_missing": 180}
 
 
 def parse_hhmm(value: str | None, default: time) -> time:

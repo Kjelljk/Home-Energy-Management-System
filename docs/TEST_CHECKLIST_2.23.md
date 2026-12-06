@@ -42,6 +42,12 @@ and copy the log lines (*Settings → System → Logs*, filter `power_controller
       corrected … spread_from …"): today's peak in *Daily peaks this month* is the real one (≈ 4.2, not
       5.42), *This hour* shows "of 4.85 kWh allowed", the top-3 average drops (compare with the grid operator).
 
+## Grid operator's hourly values (only with an operator integration, e.g. Elvia)
+- [ ] Hub settings → *Grid operator's hourly values*: the dropdown lists `elvia:…`; choose it, save.
+- [ ] A few minutes after the next hour: Month to date tile "grid operator's values to … , meter after";
+      daily peaks / top-3 equal Elvia's Min side up to that hour.
+- [ ] A day with a meter outage: notification *Meter corrected from the grid operator's values* listing the hours.
+
 ## Daily peaks (top-3)
 - [ ] Settings → Prices → Grid prices → *Daily peaks this month*: every day so far, top-3 marked, the
       top-3 average equals the Overview's Capacity step tile.

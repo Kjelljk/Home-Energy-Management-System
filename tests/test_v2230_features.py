@@ -141,3 +141,36 @@ def test_catch_up_hour_after_a_short_meter_outage_is_spread():
     late = [(ts, k) for ts, k in month() if ts >= datetime(2026, 12, 3, tzinfo=timezone.utc)]
     out, rep = clean_hours(late, ms, now.replace(minute=0), 14.0)
     assert rep["spread_from"] == [] and out[0] == (datetime(2026, 12, 3, tzinfo=timezone.utc), 1.8, True)
+
+
+def test_grid_operator_values_win_up_to_their_last_hour():
+    """Elvia-style operator statistics: the bill's values. Up to the operator's last published hour
+    they replace the meter; after it the meter (cleaned) fills in; differences are reported."""
+    import pytest
+    from custom_components.power_controller.energy_meter import clean_hours, rebuild_month
+    from custom_components.power_controller.price_engine import EnergyPriceEngine
+    now = datetime(2026, 12, 6, 11, 20, tzinfo=timezone.utc)
+    ms = now.replace(day=1, hour=0, minute=0)
+    meter, t = [], ms
+    while t < now.replace(minute=0):
+        meter.append((t, 2.0))
+        t += timedelta(hours=1)
+    bad = datetime(2026, 12, 5, 22, tzinfo=timezone.utc)
+    meter = [(ts, 0.0 if ts == bad else (6.0 if ts == bad + timedelta(hours=1) else k)) for ts, k in meter]
+    until = datetime(2026, 12, 5, 23, tzinfo=timezone.utc)            # published up to 5 Dec 23:00
+    op = {ts: 2.1 for ts, _ in meter if ts <= until}
+    out, rep = clean_hours(meter, ms, now.replace(minute=0), 14.0, operator=op)
+    d = {ts: k for ts, k, _ in out}
+    assert d[bad] == 2.1 and d[bad + timedelta(hours=1)] == 2.1         # the outage and its catch-up: operator
+    assert d[datetime(2026, 12, 6, 5, tzinfo=timezone.utc)] == 2.0       # after the operator: meter
+    assert rep["operator_hours"] == len(op) and rep["operator_until"] == until.isoformat()
+    assert [x["hour"] for x in rep["operator_diffs"]] == [bad.isoformat(), (bad + timedelta(hours=1)).isoformat()]
+    assert len(out) == len(meter)                                        # every hour exactly once
+    e = EnergyPriceEngine()
+    s = rebuild_month(e, meter, lambda ts, kwh: 1.0, now, 14.0, operator=op)
+    assert e.daily_peaks["2026-12-05"] == pytest.approx(2.1) and s["operator_hours"] == len(op)
+    # a meter outage after the operator's last hour is still spread
+    late_bad = datetime(2026, 12, 6, 3, tzinfo=timezone.utc)
+    meter2 = [(ts, 0.0 if ts == late_bad else (4.0 if ts == late_bad + timedelta(hours=1) else k)) for ts, k in meter]
+    out2, rep2 = clean_hours(meter2, ms, now.replace(minute=0), 14.0, operator=op)
+    assert {ts: k for ts, k, _ in out2}[late_bad + timedelta(hours=1)] == pytest.approx(2.0)
