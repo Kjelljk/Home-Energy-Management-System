@@ -225,7 +225,7 @@ def test_status_text_tells_what_the_household_notices():
     from custom_components.power_controller.status_text import build_status, fmt_duration, summarize
     now = datetime(2026, 11, 29, 4, 30, tzinfo=timezone.utc)
     assert fmt_duration(0.04) == "2 min" and fmt_duration(2 + 10 / 60) == "2 t 10 min" and fmt_duration(1) == "1 t"
-    assert summarize(build_status({"mode": "Home"}, now)) == "Alt normalt."
+    assert summarize(build_status({"mode": "Home"}, now)) == ""
     lines = build_status({
         "mode": "Home", "step_pending_kw": 10.0,
         "evs": [{"name": "Elbil", "plugged": True, "charging": True, "kw": 7.2,

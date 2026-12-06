@@ -12,7 +12,7 @@ from __future__ import annotations
 from datetime import datetime
 
 STATE_MAX = 255           # Home Assistant limit for a state
-ALL_NORMAL = "Alt normalt."
+ALL_NORMAL = ""          # 2.23.1: nothing to tell → empty state (was "Alt normalt.")
 WEEKDAYS_NN = ("mån.", "tys.", "ons.", "tor.", "fre.", "lau.", "sun.")
 
 
