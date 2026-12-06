@@ -307,6 +307,10 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.plans_72h: dict[str, list[float | None]] = {}
         self.total_plan_72h: list[float] = [0.0] * PLANNING_HORIZON_HOURS
         self.baseload_72h: list[float] = [0.0] * PLANNING_HORIZON_HOURS
+        # 2.23.0: the baseload the last plan was made with, aligned with plan_start. baseload_72h is
+        # rebuilt at every hour rollover (starting at the new hour) while the plan keeps its start
+        # until the next replan – charts and plan history used it one hour shifted.
+        self.plan_baseload_72h: list[float] = [0.0] * PLANNING_HORIZON_HOURS
         self.allocations: dict[str, DeviceAllocation] = {}
         self.commanded_setpoint: dict[str, float] = {}
 
@@ -1930,8 +1934,12 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             ),
             occupied_mask_72h=OccupancyProfile.occupied_mask(self.occ_hour_states),
         )
+        # expected house load per hour from now: the plan's total (it already holds the baseload),
+        # aligned with the plan's start; the baseload alone beyond the plan (2.23.0: was counted twice)
+        off = int((now - self.plan_start).total_seconds() // 3600) if self.plan_start else None
         expected = [
-            self.baseload_72h[t] + (self.total_plan_72h[t] if t < len(self.total_plan_72h) else 0.0)
+            self.total_plan_72h[t + off] if off is not None and 0 <= t + off < len(self.total_plan_72h)
+            else self.baseload_72h[t]
             for t in range(PLANNING_HORIZON_HOURS)
         ]
         # 2.19.0: inputs for the spot forecast (outdoor forecast, optional external forecast entity)
@@ -2002,6 +2010,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._apply_plan_result(self.planner.last_result, result_plans)
         self.plan_start = now
         self.last_plan_ts = dt_util.now()
+        self.plan_baseload_72h = list(self.baseload_72h)
         self.total_plan_72h = [
             round(self.baseload_72h[t] + sum(float(p[t]) for p in self.plans_72h.values() if t < len(p) and p[t] is not None), 3)
             for t in range(PLANNING_HORIZON_HOURS)
@@ -2506,7 +2515,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self.plan_history.append({
                 "ts": hour_ts.isoformat(),
                 "planned_kwh": round(sum(float(v or 0.0) for v in planned.values())
-                                     + float(value_at(self.baseload_72h, idx or 0) or 0.0), 3),
+                                     + float(value_at(self.plan_baseload_72h, idx or 0) or 0.0), 3),
                 "actual_kwh": round(self.energy_this_hour_kwh, 3),
                 "devices": {eid: [round(float(planned.get(eid) or 0.0), 3), round(self._hour_dev_kwh.get(eid, 0.0), 3)]
                             for eid in self.device_entries},
@@ -4399,7 +4408,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "solved": self.last_plan_ts.isoformat() if self.last_plan_ts else None,
                 "solver": self.plan_result.solver,
                 "solve_ms": self.plan_result.solve_ms,
-                "baseload_72h": self.baseload_72h,
+                "baseload_72h": self.plan_baseload_72h,
                 "price_72h": prices_72h,
                 "spot_72h": spot_72h,
                 "spot_forecast_72h": spot_fc_72h,

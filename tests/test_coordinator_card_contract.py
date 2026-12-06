@@ -1888,3 +1888,13 @@ def test_v2230_manual_control_while_uncommitted(coordinator):
     calls.clear()
     asyncio.run(c.async_release_device("EV"))                   # handed back at the manual current, not paused
     assert _limit(calls[-1]) == ("TxDefaultProfile", 13)
+
+
+def test_v2230_chart_baseload_follows_the_plan_not_the_hourly_rebuild(coordinator):
+    """Owner's chart: Mon 05:00 showed 5.05 kWh against a 4.85 kWh allowance. The plan used 0.41
+    (sleeping), the chart drew 0.60 – baseload_72h had been rebuilt from the next hour at the
+    rollover while the plan still started an hour earlier."""
+    c = coordinator
+    c.plan_baseload_72h = [0.41] + [0.6] * 71                  # what the plan was made with
+    c.baseload_72h = [0.6] * 72                                 # rebuilt one hour later
+    assert c.overview_payload()["plan"]["baseload_72h"][0] == 0.41

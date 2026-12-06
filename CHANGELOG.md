@@ -28,6 +28,13 @@
   Charge Control off. New service `power_controller.ev_manual` (`device_id`, `action`: start, stop, pause,
   resume, set_current; `current_a`). Refused while the charger is committed.
 
+### Energy plan chart: baseload one hour off
+- Fix: for most of each hour the chart drew each hour's baseload from the **next** hour (the baseload
+  forecast is rebuilt at every hour change, the plan only at :59). An hour could then look above the
+  hour allowance although the plan kept it (e.g. 05:00 drawn with the awake baseload of 06:00). The
+  chart and the plan-vs-actual history now use the baseload the plan was made with. The expected load
+  used for the Norgespris volume in the price series no longer counts the baseload twice.
+
 ### Notifications: back to normal
 - When **safe mode**, **water-heater safe mode**, a water-heater sensor, a dead device, the planner
   fallback or a phase overload is over, a *back to normal* message follows – to the same receivers, with

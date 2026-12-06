@@ -33,6 +33,10 @@ and copy the log lines (*Settings → System → Logs*, filter `power_controller
 - [ ] Set the charger back to **Committed**: the buttons disappear, Power Controller controls it again.
 - [ ] Developer tools → Actions → `power_controller.ev_manual` on a committed charger: refused with a message.
 
+## Energy plan chart
+- [ ] Overview → Energy plan: no planned hour (bars incl. baseload) above the red hour-allowance line,
+      also between :00 and :59. Tooltip *Total* ≤ *Hour allowance* for future days.
+
 ## Back to normal
 - [ ] Disable the grid power sensor until safe mode is reported, enable it again: at the end of safe mode
       (end of the hour, or at once with an hourly energy sensor) the phone gets *Safe mode ended – back to
