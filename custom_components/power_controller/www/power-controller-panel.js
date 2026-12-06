@@ -14,7 +14,7 @@
  * Data: websocket "power_controller/overview" every 10 s; recorder history/statistics every 60 s.
  * Styling: Home Assistant theme variables only. No external dependencies.
  */
-const PCP_VERSION = "2.23.0";
+const PCP_VERSION = "2.23.1";
 const PCP_IMG = "/power_controller_frontend/img";
 const PCP_COLORS = ["#f97316", "#8b5cf6", "#06b6d4", "#22c55e", "#ec4899", "#eab308", "#3b82f6", "#14b8a6", "#ef4444", "#a855f7"];
 const PCP_STATUS = {
@@ -649,7 +649,33 @@ class PowerControllerPanel extends HTMLElement {
   }
 
   // ------------------------------------------------------------------ update
+  /* 2.23.1: a re-render replaces sections with innerHTML; for a moment the page got shorter and
+     the browser pulled the scroll position up. Hold the panel's height and the scroll position
+     of the scrolling ancestor across the update. */
+  _scroller() {
+    let n = this;
+    while (n) {
+      n = n.parentNode || n.host;
+      if (!n || n === document) break;
+      if (n instanceof Element) {
+        const oy = getComputedStyle(n).overflowY;
+        if ((oy === "auto" || oy === "scroll") && n.scrollHeight > n.clientHeight) return n;
+      }
+    }
+    return document.scrollingElement || document.documentElement;
+  }
+
   _update() {
+    const sc = this._scroller(), top = sc ? sc.scrollTop : 0;
+    this.style.minHeight = `${this.offsetHeight}px`;
+    try { this._updateNow(); } finally {
+      if (sc && Math.abs(sc.scrollTop - top) > 1) sc.scrollTop = top;
+      cancelAnimationFrame(this._mhRaf);
+      this._mhRaf = requestAnimationFrame(() => { this.style.minHeight = ""; });
+    }
+  }
+
+  _updateNow() {
     const r = this.shadowRoot;
     if (!r.getElementById("kpis")) return;
     r.getElementById("err").textContent = this._error ? `Could not load data: ${this._error}` : "";
@@ -2186,6 +2212,10 @@ class PowerControllerPanel extends HTMLElement {
     const ST = { learning: ["Learning", "info"], settling: ["Settling", "warn"], stable: ["Stable", "ok"], manual: ["Manual values", "mut"], unreliable: ["Unreliable", "warn"] };
     const H = PCP_THERMAL_HELP;
     const fact = (lbl, help, val, sub = "") => `<div class="tf"><span>${lbl}${this._help(help)}</span><b>${val}</b>${sub ? `<small>${sub}</small>` : ""}</div>`;
+    // 2.23.1: draw again only when something changed (a redraw every 10 s moved the page and closed open sections)
+    const sig = JSON.stringify([zones, box.clientWidth, Math.floor(Date.now() / 900e3)]);
+    if (sig === this._tzSig && box.isConnected && box.firstElementChild) return;
+    this._tzSig = sig;
     box.innerHTML = zones.map((z, zi) => {
       const st = ST[z.status] || ST.learning;
       const devs = z.devices.length ? z.devices.map((x) => `${pE(x.name)} <small>(${x.heater_kind === "stepless" ? "stepless" : "on/off"}, ×${pF(x.heating_coefficient, 1)})</small>`).join(" · ") + (z.floor ? ` · <b>floor heating</b> <small>(model of the floor; it gives its heat to the room air)</small>` : "") : `<span class="hint">no heating devices in this zone</span>`;

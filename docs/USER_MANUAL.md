@@ -401,7 +401,7 @@ the **status text** are enough:
 
 **Status text:** `sensor.power_controller_status` says in plain Nynorsk what the household notices,
 e.g. *"Elbil ladar med 7,2 kW, ferdig om 2 t 10 min (kl. 06:40). Oppvaskmaskin går (Eco 50) – ferdig
-om 1 t 5 min (kl. 14:25)."* or *"Alt normalt."* Put it on the family dashboard.
+om 1 t 5 min (kl. 14:25)."* When there is nothing to tell, the sensor is empty (since 2.23.1). Put it on the family dashboard.
 
 ---
 

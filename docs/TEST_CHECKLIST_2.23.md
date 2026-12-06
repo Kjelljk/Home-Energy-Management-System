@@ -1,3 +1,9 @@
+# 2.23.1 – checklist
+
+- [ ] Scroll far down on the Overview, Devices and Settings pages and wait 30 s: the page stays where it is.
+- [ ] Settings → Learned models: open a zone's section and wait 30 s – it stays open.
+- [ ] With nothing going on, `sensor.power_controller_status` is empty (no "Alt normalt.").
+
 # 2.23.0 – checklist for the first run in Home Assistant
 
 Restart Home Assistant after the update and hard-refresh the browser. If something fails: note the item

@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.23.1
+
+### Panel: the page no longer jumps up
+- Every 10 s the panel re-renders its sections. For a moment the page got shorter and the browser
+  moved a scrolled-down page back up. The panel now holds its height and the scroll position across
+  each update. Thermal zones are redrawn only when something changed, so an open section stays open.
+
+### Status text: empty when all is normal
+- `sensor.power_controller_status` no longer says "Alt normalt." – when there is nothing to tell, the
+  state (and the `text` attribute) is empty.
+
 ## 2.23.0
 
 ### EV charger: a pause keeps the session
