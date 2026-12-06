@@ -196,7 +196,7 @@ something else*). Only one controller should switch a relay.
 |---|---|
 | Charge Control Switch | the OCPP *Charge Control* switch (starts and stops a session) |
 | EV Connected Binary Sensor | plugged in or not |
-| OCPP Transaction ID Sensor (recommended) | the running session's id – needed for the charging current commands |
+| OCPP Transaction ID Sensor (recommended) | the running session's id – used to recognise a running session |
 | OCPP Connector ID | usually 1 |
 | Charger Availability Switch (optional) | the OCPP availability switch |
 | Minimum Charging Current | usually 6 A |
@@ -205,9 +205,19 @@ something else*). Only one controller should switch a relay.
 | Car's target SoC (optional) | the car's own charge limit, used as the target |
 | Connector status / offered current / session energy / measured current / car's current limiter (optional) | shown on the card and used for checks |
 
-Power Controller switches *Charge Control* on to start a session, sends the current as a charging
-profile on the running session, sends 0 A when the plan pauses, and switches *Charge Control* off when
-the charging for this plug-in is done.
+Power Controller sends the current as a charging profile (OCPP *TxDefaultProfile*, in amps), switches
+*Charge Control* on to start a session, sends 0 A when the plan pauses, and switches *Charge Control*
+off when the charging for this plug-in is done.
+
+A **pause** (0 A) keeps the session: the charger waits (*SuspendedEVSE*), and the transaction id and the
+session energy continue when charging resumes. If the car still charges after 0 A, Power Controller
+switches *Charge Control* off – after 1 minute in safe mode or when the hour or a phase is at risk,
+otherwise after 5 minutes – and sends the notification *EV charger did not pause*. That ends the
+session; a new one starts when charging is planned again.
+
+The profile stays stored on the charger. When you set the charger to *Uncommitted* it is set back to
+the manual current (full current unless you changed it on the card). If you remove Power Controller,
+set the charger to Uncommitted first.
 
 #### Switch
 
@@ -248,7 +258,11 @@ Each device has a **Committed** switch (`switch.pc_<device>_committed`):
   use as a fixed, never-shifted load, so the plan and limits stay correct.
 
 When you set a device to not committed, it is handed back in a sane state (heater at comfort,
-water heater and switches on, the EV charger released).
+water heater and switches on, the EV charger at its manual current).
+
+An uncommitted **EV charger** can be controlled on its card: **Start**, **Pause / Resume**, **Stop**
+and **Current offered** (section 8). Power Controller does not limit it then – not in safe mode and
+not at a phase overload.
 
 ### 5.2 Priorities
 
@@ -463,6 +477,10 @@ manual_modes: [heat, "off"]                  # which of the device's modes are o
 - **Not committed:** the device's own controls (modes, temperature, preset, fan, swing, on/off). In the
   card editor, *Controls shown when not controlled* lists only the controls the device has, and *Modes
   offered on the card* lists its own modes – e.g. only Heat and Off.
+- **Not committed, EV charger:** **Start** (current, then Charge Control on), **Pause** (0 A – the
+  session continues) / **Resume**, **Stop** (Charge Control off – the session ends) and **Current
+  offered** (− / +, from the charger's minimum to its maximum; changing it while paused resumes at the
+  new current). The same as the service `power_controller.ev_manual`.
 
 ---
 
@@ -580,7 +598,8 @@ per hour (once a day for decisions), and each message has an *Ignore today* butt
 | Message | What to do |
 |---|---|
 | **Grid sensor stale – safe mode** | Check the HAN reader / grid power sensor. |
-| **EV charger did not accept the command** | Check the OCPP integration and its log; check the transaction id sensor. |
+| **EV charger did not accept the command** | Check the OCPP integration and its log. |
+| **EV charger did not pause – Charge Control switched off** | The car kept charging at 0 A, or the charger refused 0 A when charging had to stop (e.g. safe mode). Power Controller ended the session. Check the charger and the OCPP integration if it repeats. |
 | **EV charger did not start charging** | Is the car plugged in and ready? Check the charger. |
 | **Planner failed – fallback plan in use** | Look in the Home Assistant log (filter `power_controller`). |
 | **Device does not follow its setpoint** | Something else controls the heater (an app, a schedule, the device itself), or it rejected the value – the message says which. |
@@ -595,6 +614,11 @@ per hour (once a day for decisions), and each message has an *Ignore today* butt
 | **EV will not reach its target in time** | Raise the priority, move the deadline or accept less. |
 | **Phase overload – power is being limited** | Too much on one phase; Power Controller is reducing. |
 | **Norgespris volume runs out this month** | Information: spot price applies above the volume. |
+
+**Back to normal.** When safe mode, water-heater safe mode, a water-heater sensor, a dead device, the
+planner fallback or a phase overload is over, a *back to normal* message follows. It goes to the same
+phones and replaces the alarm there. It is not sent if you pressed *Ignore today* on the alarm, and a
+warning that clears during the quiet hours gives no message.
 
 ---
 
@@ -612,6 +636,7 @@ per hour (once a day for decisions), and each message has an *Ignore today* butt
 | `power_controller.hotwater_model` | the same for a water heater's model |
 | `power_controller.appliance_program` | set a program's energy / duration, give it your own name, delete it or reset the register |
 | `power_controller.test_notification` | send a test message to all receivers |
+| `power_controller.ev_manual` | an **uncommitted** EV charger: `start`, `stop`, `pause`, `resume` or `set_current` (`current_a`) |
 
 **Examples:**
 

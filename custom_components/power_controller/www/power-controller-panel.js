@@ -14,7 +14,7 @@
  * Data: websocket "power_controller/overview" every 10 s; recorder history/statistics every 60 s.
  * Styling: Home Assistant theme variables only. No external dependencies.
  */
-const PCP_VERSION = "2.22.2";
+const PCP_VERSION = "2.23.0";
 const PCP_IMG = "/power_controller_frontend/img";
 const PCP_COLORS = ["#f97316", "#8b5cf6", "#06b6d4", "#22c55e", "#ec4899", "#eab308", "#3b82f6", "#14b8a6", "#ef4444", "#a855f7"];
 const PCP_STATUS = {
@@ -29,7 +29,7 @@ const PCP_TYPE = { climate_heating: "Heating", climate_hotwater: "Hot water", ev
 const PCP_TABS = [["ov", "Overview"], ["pr", "Price"], ["pl", "Plan"], ["di", "Distribution"], ["dv", "Devices"], ["rp", "Reports"], ["se", "Settings"]];
 // 2.15.0: Settings has its own menu; Schedules and Priorities moved in here
 const PCP_SUBS = [["gen", "General"], ["sch", "Schedules"], ["prs", "Presence"], ["pri", "Priorities"], ["tar", "Prices"], ["mod", "Learned models"], ["not", "Notifications"]];
-const PCP_CAT = { alarm: "Alarm", error: "Error", irregular: "Irregular", prewarning: "Early warning", decision: "Decision", info: "Info" };
+const PCP_CAT = { alarm: "Alarm", error: "Error", irregular: "Irregular", prewarning: "Early warning", decision: "Decision", info: "Info", resolved: "Back to normal" };
 /* ---- help texts for the Settings page (key = entity key) ---- */
 const PCP_HELP = {
   price_model: "Which energy price you pay. Decides the energy part of the hourly/15-minute price the planner optimises against. The grid tariff is added on top in all models.",
@@ -1110,7 +1110,7 @@ class PowerControllerPanel extends HTMLElement {
     if (nr && !(typing && nr.contains(active))) this._renderReceivers(nt, nr);
     if (nl) {
       nl.innerHTML = `<div class="kv"><span>Active conditions</span><b>${pE((nt.active || []).join(", ") || "none")}</b></div>`
-        + ((nt.log || []).slice().reverse().map((m) => `<div class="nrow"><span class="chip c-${m.level === "error" ? "bad" : m.category === "decision" ? "info" : "warn"}">${m.icon ? `<ha-icon icon="${pE(m.icon)}" style="--mdc-icon-size:16px"></ha-icon> ` : ""}${pE(PCP_CAT[m.category] || m.level)}</span><b>${pE(m.title.replace("Power Controller: ", ""))}</b><span class="hint">${pE(m.message)}</span><small class="hint">${pDay(new Date(m.ts))} ${pHH(new Date(m.ts))}</small></div>`).join("")
+        + ((nt.log || []).slice().reverse().map((m) => `<div class="nrow"><span class="chip c-${m.resolved ? "ok" : m.level === "error" ? "bad" : m.category === "decision" ? "info" : "warn"}">${m.icon ? `<ha-icon icon="${pE(m.icon)}" style="--mdc-icon-size:16px"></ha-icon> ` : ""}${pE(PCP_CAT[m.category] || m.level)}</span><b>${pE(m.title.replace("Power Controller: ", ""))}</b><span class="hint">${pE(m.message)}</span><small class="hint">${pDay(new Date(m.ts))} ${pHH(new Date(m.ts))}</small></div>`).join("")
           || `<div class="hint">No messages sent yet.</div>`);
       const nb = this.shadowRoot.getElementById("ntest");
       if (nb && !nb._b) { nb._b = true; nb.addEventListener("click", () => { this._call("power_controller", "test_notification", {}); this._say("Test notification sent"); }); }

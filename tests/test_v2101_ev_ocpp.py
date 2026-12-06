@@ -1,4 +1,4 @@
-"""2.10.1/2.10.2: OCPP TxProfile on the active transaction, EV start at minimum current."""
+"""2.10.1/2.10.2: EV start at minimum current. 2.23.0: OCPP TxDefaultProfile (pause keeps the session)."""
 import json
 
 from custom_components.power_controller.actuation import ocpp_charge_rate_data, parse_transaction_id
@@ -13,20 +13,20 @@ def test_transaction_id_parsing():
         assert parse_transaction_id(s) is None
 
 
-def test_tx_profile_matches_owner_automation():
+def test_tx_default_profile_2230():
     data = ocpp_charge_rate_data(16, 1, 4711)
     assert data["conn_id"] == 1 and "limit_amps" not in data
     assert json.loads(data["custom_profile"]) == {
-        "transactionId": 4711, "chargingProfileId": 1, "stackLevel": 0,
-        "chargingProfilePurpose": "TxProfile", "chargingProfileKind": "Relative",
+        "chargingProfileId": 1, "stackLevel": 0,
+        "chargingProfilePurpose": "TxDefaultProfile", "chargingProfileKind": "Absolute",
         "chargingSchedule": {"chargingRateUnit": "A", "chargingSchedulePeriod": [{"startPeriod": 0, "limit": 16}]},
     }
 
 
-def test_fallback_without_transaction_and_stop():
-    assert ocpp_charge_rate_data(10, 2, None) is None              # nothing without a transaction (2.14.4)
-    stop = json.loads(ocpp_charge_rate_data(0, 1, 9)["custom_profile"])
-    assert stop["chargingSchedule"]["chargingSchedulePeriod"][0]["limit"] == 0
+def test_no_transaction_needed_and_pause():
+    assert json.loads(ocpp_charge_rate_data(10, 2)["custom_profile"])["chargingProfilePurpose"] == "TxDefaultProfile"
+    pause = json.loads(ocpp_charge_rate_data(0, 1)["custom_profile"])
+    assert pause["chargingSchedule"]["chargingSchedulePeriod"][0]["limit"] == 0 and "transactionId" not in pause
 
 
 def _ff(prev, ramp=True, max_a=21):

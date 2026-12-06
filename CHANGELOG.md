@@ -1,5 +1,40 @@
 # Changelog
 
+## 2.23.0
+
+### EV charger: a pause keeps the session
+- Charging currents are now sent as a **TxDefaultProfile** (one profile id, replaced each time) instead
+  of a TxProfile on the running transaction. A TxProfile at 0 A made the Wallbox Pulsar Plus **end the
+  OCPP transaction** (transaction id 0, the session energy restarted, and later currents were refused
+  because the transaction was gone). At 0 A the charger now pauses (SuspendedEVSE) with the session,
+  its transaction id and its energy counter kept; a higher current resumes the same session.
+- The current no longer needs a transaction id: it is also sent while the sensor shows 0, and **before**
+  Charge Control is switched on, so a session starts at the planned current. A charger that refuses a
+  current before the session is not reported as an error; the current is sent again once it runs.
+- Never `limit_amps` / the charger's *Maximum Current* (ChargePointMaxProfile) – unchanged.
+- When a charger is set to *Uncommitted* it is handed back at the manual current (full current unless
+  set on the card), so a stored 0 A never leaves it paused.
+
+### EV charger: Charge Control off when the charger does not pause
+- If the car still charges after 0 A – measured power above 1 kW (else measured current above 2 A, else
+  status *Charging*) – Power Controller switches **Charge Control off**: after **1 minute** in safe mode
+  or when the hour or a phase is at risk, after 5 minutes after a planned pause. If the charger refuses
+  0 A while it is urgent, Charge Control goes off at once. New notification *EV charger did not pause –
+  Charge Control switched off*. Safe mode now also skips the 10-minute restart pause for a pause.
+
+### EV charger: manual control while uncommitted
+- The object card of an uncommitted charger has **Start**, **Pause / Resume** and **Stop** buttons and a
+  **Current offered** stepper (minimum … maximum A). Pause and the current keep the session; Stop switches
+  Charge Control off. New service `power_controller.ev_manual` (`device_id`, `action`: start, stop, pause,
+  resume, set_current; `current_a`). Refused while the charger is committed.
+
+### Notifications: back to normal
+- When **safe mode**, **water-heater safe mode**, a water-heater sensor, a dead device, the planner
+  fallback or a phase overload is over, a *back to normal* message follows – to the same receivers, with
+  the same tag, so it replaces the alarm on the phone. Only after the alarm itself was sent (not when it
+  was ignored today); a cleared warning in the quiet hours gives no message. Shown in the panel's message
+  log as *Back to normal*.
+
 ## 2.22.2
 
 ### Relays are switched gently

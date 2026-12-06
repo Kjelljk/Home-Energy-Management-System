@@ -10,6 +10,8 @@ Rules
   period ends if the condition still holds
 * "Ignore today" snoozes the key until midnight
 * when a condition clears, the key is re-armed (the next occurrence is sent at once)
+* 2.23.0: when a condition in RECOVERY_TEXT clears after its message was sent, a "back to normal"
+  message follows – to the same receivers, with the same tag (it replaces the alarm on the phone)
 """
 from __future__ import annotations
 
@@ -45,6 +47,20 @@ EVENTS: dict[str, tuple[str, str]] = {
     "ev_unmet": (LEVEL_WARNING, "EV will not reach its target in time"),
     "phase_limiting": (LEVEL_WARNING, "Phase overload – power is being limited"),
     "norgespris_volume": (LEVEL_WARNING, "Norgespris volume runs out this month"),
+    "ev_pause_failed": (LEVEL_ERROR, "EV charger did not pause – Charge Control switched off"),
+}
+
+# 2.23.0: kinds that get a "back to normal" message when they clear -> (title, message)
+RECOVERY_TEXT: dict[str, tuple[str, str]] = {
+    "safe_mode": ("Safe mode ended – back to normal",
+                  "The grid power sensor reports again. Power Controller is back to normal control with the full budget."),
+    "hw_safe_mode": ("Water heater back to normal",
+                     "The tank temperature is reported again. The water heater is back to normal control."),
+    "hw_sensor_dead": ("Water heater sensor back",
+                       "The water heater's sensor reports again."),
+    "device_dead": ("Device reporting again", "The device reports again."),
+    "plan_fallback": ("Planner back to normal", "The optimiser works again; the normal plan is in use."),
+    "phase_limiting": ("Phase overload over", "No phase is overloaded any more; power is no longer limited."),
 }
 
 
@@ -56,6 +72,7 @@ CAT_IRREGULAR = "irregular"    # unusual situation that needs a look (sensors, m
 CAT_PREWARNING = "prewarning"  # early warning about something coming
 CAT_DECISION = "decision"      # your decision is needed
 CAT_INFO = "info"
+CAT_RESOLVED = "resolved"      # 2.23.0: a problem is over
 CATEGORY_STYLE: dict[str, tuple[str, str]] = {
     CAT_ALARM: ("mdi:alarm-light", "#db4437"),
     CAT_ERROR: ("mdi:alert-circle", "#db4437"),
@@ -63,6 +80,7 @@ CATEGORY_STYLE: dict[str, tuple[str, str]] = {
     CAT_PREWARNING: ("mdi:clock-alert-outline", "#ffa600"),
     CAT_DECISION: ("mdi:account-question", "#039be5"),
     CAT_INFO: ("mdi:information-outline", "#039be5"),
+    CAT_RESOLVED: ("mdi:check-circle", "#43a047"),
 }
 EVENT_STYLE: dict[str, tuple[str, str]] = {      # kind -> (category, icon override or "")
     "safe_mode": (CAT_ALARM, "mdi:transmission-tower-off"),
@@ -82,6 +100,7 @@ EVENT_STYLE: dict[str, tuple[str, str]] = {      # kind -> (category, icon overr
     "norgespris_volume": (CAT_PREWARNING, "mdi:cash-clock"),
     "step_pending": (CAT_DECISION, "mdi:stairs-up"),
     "step_advice": (CAT_DECISION, "mdi:stairs-up"),
+    "ev_pause_failed": (CAT_ALARM, "mdi:ev-station"),
 }
 
 
@@ -153,7 +172,11 @@ class Notifier:
         for key in list(self.active):
             if key not in conditions:              # cleared -> re-arm
                 self.active.discard(key)
-                self.last_sent.pop(key, None)
+                sent = self.last_sent.pop(key, None)
+                rec = self._recovery(key, sent, now)
+                if rec:
+                    self.log = (self.log + [rec])[-30:]
+                    out.append(rec)
         for key, cond in conditions.items():
             self.active.add(key)
             if not self.should_send(key, now):
@@ -170,6 +193,24 @@ class Notifier:
             self.log = (self.log + [msg])[-30:]
             out.append(msg)
         return out
+
+    def _recovery(self, key: str, sent: datetime | None, now: datetime) -> dict | None:
+        """The "back to normal" message for a cleared condition – only when its alarm was sent and
+        not ignored today. Delivered like the alarm (an error also in quiet hours; a warning not)."""
+        kind, _, rest = key.partition(":")
+        text = RECOVERY_TEXT.get(kind)
+        if text is None or sent is None:
+            return None
+        until = self.snoozed_until.get(key)
+        if until and now < until:
+            return None
+        level = EVENTS.get(kind, (LEVEL_WARNING, ""))[0]
+        if level != LEVEL_ERROR and in_quiet(now, self.settings.quiet_start, self.settings.quiet_end):
+            return None
+        base_icon, color = CATEGORY_STYLE[CAT_RESOLVED]
+        return {"key": key, "level": level, "resolved": True, "title": f"Power Controller: {text[0]}",
+                "message": text[1], "actions": [], "ts": now.isoformat(),
+                "category": CAT_RESOLVED, "icon": base_icon, "color": color}
 
     def snooze_today(self, key: str, now: datetime) -> None:
         midnight = (now + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
@@ -214,7 +255,7 @@ class Notifier:
             data["data"].update(notification_icon=msg["icon"], color=msg.get("color", ""))
         if msg.get("category") in CATEGORY_STYLE:
             data["data"]["icon_url"] = ICON_URL.format(category=msg["category"])
-        if msg["level"] == LEVEL_ERROR:
+        if msg["level"] == LEVEL_ERROR and not msg.get("resolved"):
             data["data"].update(ttl=0, priority="high", importance="high")
         return domain, name, data
 

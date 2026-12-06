@@ -123,6 +123,8 @@ from .const import (
     HOTWATER_LEGIONELLA_C,
     InsulationClass,
     MIN_EV_PAUSE_SECONDS,
+    EV_PAUSE_VERIFY_S,
+    EV_PAUSE_VERIFY_URGENT_S,
     EV_START_MAX_TRIES,
     EV_START_RETRY_S,
     MIN_OCPP_COMMAND_INTERVAL_S,
@@ -150,6 +152,7 @@ from .actuation import (
     ev_min_soc_deadline,
     climate_valid_temp,
     ocpp_charge_rate_data,
+    ev_pause_ignored,
     parse_transaction_id,
     should_send_command,
 )
@@ -386,6 +389,9 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._temp_changed_at: datetime | None = None
         self._user_change_ts: datetime | None = None         # occupancy / bedroom / mode changed (2.14.5)             # eid -> "HH:MM error" of the last rejected setpoint
         self._ocpp_rejected: dict[str, datetime] = {}
+        self._ev_pause_since: dict[str, datetime] = {}        # 2.23.0: 0 A sent, pause being checked
+        self._ev_pause_failed: dict[str, tuple[datetime, str]] = {}   # Charge Control switched off as last resort
+        self.ev_manual_a: dict[str, int] = {}                 # current for manual start/resume while uncommitted
         # 2.18.0: heater mode / fan – too cold since, last nightly reset (date), last set-back (ts, text)
         self._mode_short_since: dict[str, datetime] = {}
         self._outdoor_day: tuple[Any, float, int] = (None, 0.0, 0)
@@ -782,6 +788,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.arrival_time = _dt(rt.get("arrival_time"))
         self.departure_time = _dt(rt.get("departure_time"))
         self.committed.update({k: bool(v) for k, v in rt.get("committed", {}).items()})
+        self.ev_manual_a.update({k: int(v) for k, v in (rt.get("ev_manual_a") or {}).items() if v})
         self.priority_now.update({k: bool(v) for k, v in rt.get("priority_now", {}).items()})
         self.target_soc.update({k: float(v) for k, v in rt.get("target_soc", {}).items()})
         self.finish_by.update({k: _dt(v) for k, v in rt.get("finish_by", {}).items()})
@@ -851,6 +858,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "arrival_time": iso(self.arrival_time),
             "departure_time": iso(self.departure_time),
             "committed": dict(self.committed),
+            "ev_manual_a": dict(self.ev_manual_a),
             "priority_now": dict(self.priority_now),
             "target_soc": dict(self.target_soc),
             "finish_by": {k: iso(v) for k, v in self.finish_by.items()},
@@ -1624,6 +1632,13 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     "Thermostat) or the device itself. Two controllers on one relay wear it out, so Power Controller "
                     f"leaves it alone until {dt_util.as_local(until):%H:%M}. Remove the other control, or set the "
                     "device to Uncommitted.")}
+        for eid, (ts, why) in list(self._ev_pause_failed.items()):
+            if (now - ts).total_seconds() < 1800:
+                c[f"ev_pause_failed:{eid}"] = {"message": (
+                    f"{name(eid)}: the charger {why} when charging had to pause"
+                    f"{' (safe mode)' if self.safe_mode_active else ''}. Power Controller switched Charge Control "
+                    "off at " f"{dt_util.as_local(ts):%H:%M} – the session ended. It starts a new one when charging "
+                    "is planned again. Check the charger and the OCPP integration if this repeats.")}
         for eid, ts in list(self._ev_start_failed.items()):
             if (now - ts).total_seconds() < 1800:
                 c[f"ev_start_failed:{eid}"] = {"message": f"{name(eid)}: Charge Control was switched on {EV_START_MAX_TRIES} times, "
@@ -1719,6 +1734,9 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             _LOGGER.exception("Notification evaluation failed")
             return
         for msg in msgs:
+            dev = msg["key"].partition(":")[2]
+            if msg.get("resolved") and dev in self.device_entries:      # 2.23.0: name the device
+                msg["message"] = f"{self.device_entries[dev].title}: {msg['message']}"
             _LOGGER.info("Power Controller %s: %s – %s", msg["level"], msg["title"], msg["message"])
             for call in self.notifier.service_calls(msg):
                 await self._safe_call(*call)
@@ -3405,29 +3423,39 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         pnow = self.priority_now.get(eid, False)
         if target_a == 0:
             self._ev_start.pop(eid, None)
-            may = self._can_switch(eid, now, MIN_EV_PAUSE_SECONDS) or self.urgent_now()
-            # pause (2.14.5): more charging is planned for this plug-in -> 0 A on the running session,
-            # Charge Control stays on (the session and its energy counter continue). Only when no
-            # more charging is planned is the session ended. Without a transaction id 0 A cannot be
-            # sent, so the session is ended instead (the car must not keep charging).
+            # 2.23.0: safe mode counts as urgent too – the house must come down now
+            urgent = self.urgent_now() or self.safe_mode_active
+            may = self._can_switch(eid, now, MIN_EV_PAUSE_SECONDS) or urgent
+            # pause (2.14.5, TxDefaultProfile since 2.23.0): more charging is planned for this plug-in ->
+            # 0 A, Charge Control stays on – the OCPP session, its transaction id and its energy counter
+            # continue (SuspendedEVSE). Only when no more charging is planned is the session ended.
             more = self.ev_plugged_in(d) and self.planned_next_start(eid, now) is not None
-            if active and more and self.ev_transaction_id(d, eid) is not None:
+            if active and more:
                 if self._last_ev_target_a.get(eid) != 0 and may:
+                    self._ev_pause_since.setdefault(eid, now)
                     if await self._send_ev_limit(eid, d, 0, now):
                         self._last_switch_ts[eid] = now
                         nxt = self.planned_next_start(eid, now)
                         self._ev_last_action[eid] = f"pause {now:%H:%M} (0 A, Charge Control stays on" + (
                             f", next {nxt:%H:%M})" if nxt else ")")
+                    elif urgent:
+                        # the charger refused 0 A while the house must come down: end the session
+                        await self._ev_force_stop(now, eid, d, "did not accept 0 A")
+                        return
+                if eid in self._ev_pause_since:
+                    await self._ev_check_pause(now, eid, d, urgent)
                 return
-            # done (or no session to pause): 0 A on the running transaction first, then Charge Control off
+            # done (or no session to pause): 0 A first, then Charge Control off
             if (active or switch_on) and may:
-                if self._last_ev_target_a.get(eid) != 0 and self.ev_transaction_id(d, eid) is not None:
+                if self._last_ev_target_a.get(eid) != 0:
                     await self._send_ev_limit(eid, d, 0, now)
                 if charge_sw and await self._safe_call("switch", "turn_off", {"entity_id": charge_sw}, blocking=True):
                     self._last_switch_ts[eid] = now
                     self._ev_last_action[eid] = f"stop {now:%H:%M}"
+            self._ev_pause_since.pop(eid, None)
             self._last_ev_target_a[eid] = 0
             return
+        self._ev_pause_since.pop(eid, None)
 
         if not active:
             if not charge_sw:
@@ -3462,9 +3490,8 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._ev_last_action[eid] = f"charging since {now:%H:%M}"
         prev = self._last_ev_target_a.get(eid)
         last_cmd = self._last_ocpp_cmd_ts.get(eid)
-        # a transaction appeared since the last command (charging just started): bind the
-        # current to it at once with a TxProfile
-        tx_new = self.ev_transaction_id(d, eid) is not None and self._last_ev_cmd_kind.get(eid) != "tx_profile"
+        # no TxDefaultProfile sent yet (first cycle, or a TxProfile from before 2.23.0): send at once
+        tx_new = self._last_ev_cmd_kind.get(eid) != "tx_default"
         # patient: only meaningful changes, at most every few minutes; reductions go out at
         # once only when the hour allowance or a phase is at risk (never increases)
         if just_started or tx_new or should_send_command(prev, target_a, last_cmd, now, self.control.ev_min_delta_a,
@@ -3474,14 +3501,18 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     async def _ev_begin_start(self, eid: str, d: dict, target_a: int, now: datetime) -> None:
         """Start a charging session: availability on, then Charge Control on (RemoteStartTransaction).
-        The current follows as a TxProfile as soon as the transaction exists (see _actuate_ev_charger).
-        Nothing is sent before the session: limit_amps (= the charger's Maximum Current) and
-        TxDefaultProfile are stored on the charger and are not used as operational settings."""
+        2.23.0: the current (TxDefaultProfile) is sent first, so the session starts at the planned
+        current – a 0 A left from a pause would otherwise start it suspended. Never limit_amps
+        (= the charger's Maximum Current)."""
         avail = d.get(CONF_EV_AVAILABILITY_SWITCH)
         av_state = self.hass.states.get(avail) if avail else None
         if av_state is not None and av_state.state == "off":
             await self._safe_call("switch", "turn_on", {"entity_id": avail}, blocking=True)
-        self._last_ev_cmd_kind.pop(eid, None)          # a new session needs its own TxProfile
+        self._last_ev_cmd_kind.pop(eid, None)
+        # a charger may refuse a current before the session exists: no alarm then – it is sent
+        # again as soon as the session runs
+        await self._send_ev_limit(eid, d, target_a, now, quiet=True)
+        self._last_ev_cmd_kind.pop(eid, None)
         self._ev_start[eid] = {"since": now, "last_try": now, "tries": 0}
         await self._ev_switch_on(eid, d, now)
 
@@ -3592,32 +3623,117 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self.schedule_save()
         return None
 
-    async def _send_ev_limit(self, eid: str, d: dict, limit_a: int, now: datetime) -> bool:
-        """ocpp.set_charge_rate with a TxProfile on the active transaction – nothing without one."""
-        tid = self.ev_transaction_id(d, eid)
-        from_cache = tid is not None and self.ev_transaction_id(d) is None
-        data = ocpp_charge_rate_data(limit_a, int(d.get(CONF_EV_CONN_ID) or 1), tid)
-        if data is None:
-            self._ev_last_action[eid] = ("waiting for the transaction id – no current sent" if d.get(CONF_EV_TRANSACTION_SENSOR)
-                                         else "no transaction sensor configured – the current cannot be set")
-            return False
+    async def _send_ev_limit(self, eid: str, d: dict, limit_a: int, now: datetime, quiet: bool = False) -> bool:
+        """ocpp.set_charge_rate with a TxDefaultProfile (2.23.0) – pauses at 0 A without ending the
+        session, and needs no transaction id."""
+        data = ocpp_charge_rate_data(limit_a, int(d.get(CONF_EV_CONN_ID) or 1))
         ok = await self._safe_call("ocpp", "set_charge_rate", data, blocking=True)
         if ok:
             self._last_ev_target_a[eid] = int(limit_a)
             self._last_ocpp_cmd_ts[eid] = now
-            self._last_ev_cmd_kind[eid] = "tx_profile"
-            if from_cache:
-                self._ev_last_action[eid] = f"{limit_a} A on transaction {tid} (remembered – the sensor shows 0)"
-        elif from_cache:
-            # the remembered transaction is gone: forget it (the charger keeps its last limit)
-            _LOGGER.info("EV %s: remembered transaction %s rejected – forgetting it", eid, tid)
-            self.ev_tx_cache.pop(eid, None)
-            self.schedule_save()
-            self._ev_last_action[eid] = f"remembered transaction {tid} not accepted {now:%H:%M}"
+            self._last_ev_cmd_kind[eid] = "tx_default"
+        elif quiet:
+            _LOGGER.info("EV %s: set_charge_rate %s A before the session was not accepted", eid, limit_a)
         else:
             _LOGGER.warning("EV %s: set_charge_rate %s A was not accepted (data: %s)", eid, limit_a, data)
             self._ocpp_rejected[eid] = now
         return ok
+
+    def _ev_still_charging(self, eid: str, d: dict) -> bool:
+        """0 A was sent but the car still draws power (measured power, else current, else status)."""
+        raw, _ = self.ev_status(d)
+        info = EV_STATUS_TEXT.get(raw.replace(" ", "").replace("_", "").lower()) if raw else None
+        return ev_pause_ignored(0, self._read_float(d.get(CONF_POWER_SENSOR)),
+                                self._read_float(d.get(CONF_EV_CURRENT_SENSOR)), info[1] if info else None)
+
+    async def _ev_check_pause(self, now: datetime, eid: str, d: dict, urgent: bool) -> None:
+        """2.23.0: a pause the charger does not follow. When the car still charges EV_PAUSE_VERIFY_S
+        after 0 A (EV_PAUSE_VERIFY_URGENT_S in safe mode or when the hour / a phase is at risk), or
+        the charger refuses 0 A while it is urgent, Charge Control is switched off. That ends the
+        session – the last resort; a pause the charger follows keeps it."""
+        since = self._ev_pause_since.get(eid)
+        if since is None:
+            return
+        if not self._ev_still_charging(eid, d):
+            return
+        wait = EV_PAUSE_VERIFY_URGENT_S if urgent else EV_PAUSE_VERIFY_S
+        if (now - since).total_seconds() < wait:
+            return
+        await self._ev_force_stop(now, eid, d, "kept charging at 0 A")
+
+    async def _ev_force_stop(self, now: datetime, eid: str, d: dict, why: str) -> None:
+        charge_sw = d.get(CONF_EV_CHARGE_SWITCH)
+        if not charge_sw:
+            self._ev_last_action[eid] = f"charger {why} – no Charge Control switch to stop it"
+            return
+        sw = self.hass.states.get(charge_sw)
+        if sw is not None and sw.state == "off":
+            return
+        _LOGGER.warning("EV %s: the charger %s – switching Charge Control off", eid, why)
+        if await self._safe_call("switch", "turn_off", {"entity_id": charge_sw}, blocking=True):
+            self._last_switch_ts[eid] = now
+            self._ev_pause_failed[eid] = (now, why)
+            self._ev_pause_since.pop(eid, None)
+            self._last_ev_target_a[eid] = 0
+            self._ev_last_action[eid] = f"Charge Control off {now:%H:%M} – the charger {why}"
+
+    # ------------------------------------------------------------------ manual control (2.23.0)
+    def ev_manual_current(self, eid: str) -> int:
+        d = self.device_cfg(eid)
+        return int(self.ev_manual_a.get(eid) or self.ev_max_current_a(d))
+
+    async def async_ev_manual(self, eid: str, action: str, current_a: float | None = None) -> None:
+        """Start / stop / pause / resume an uncommitted EV charger, or set the current offered.
+        Pause and the current use the same TxDefaultProfile as Power Controller does (the session
+        continues); stop switches Charge Control off (the session ends)."""
+        if eid not in self.device_entries or self.device_cfg(eid).get(CONF_DEVICE_TYPE) != DeviceType.EV_CHARGER:
+            raise ValueError("Not a Power Controller EV charger")
+        if self.committed.get(eid):
+            raise ValueError("The charger is committed – Power Controller controls it. Set it to Uncommitted first.")
+        d = self.device_cfg(eid)
+        now = dt_util.now()
+        min_a = int(d.get(CONF_EV_MIN_CURRENT_A) or 6)
+        max_a = int(self.ev_max_current_a(d))
+        charge_sw = d.get(CONF_EV_CHARGE_SWITCH)
+        if action == "set_current":
+            if current_a is None:
+                raise ValueError("current_a is needed")
+            amps = int(round(float(current_a)))
+            amps = 0 if amps <= 0 else max(min_a, min(max_a, amps))
+            if amps > 0:
+                self.ev_manual_a[eid] = amps
+            ok = await self._send_ev_limit(eid, d, amps, now)
+            text = f"{amps} A" if amps else "paused (0 A)"
+        elif action == "pause":
+            ok = await self._send_ev_limit(eid, d, 0, now)
+            text = "paused (0 A, Charge Control stays on)"
+        elif action == "resume":
+            amps = self.ev_manual_current(eid)
+            ok = await self._send_ev_limit(eid, d, amps, now)
+            text = f"resumed at {amps} A"
+        elif action == "start":
+            if not charge_sw:
+                raise ValueError("No Charge Control switch configured for this charger")
+            avail = d.get(CONF_EV_AVAILABILITY_SWITCH)
+            av_state = self.hass.states.get(avail) if avail else None
+            if av_state is not None and av_state.state == "off":
+                await self._safe_call("switch", "turn_on", {"entity_id": avail}, blocking=True)
+            amps = self.ev_manual_current(eid)
+            await self._send_ev_limit(eid, d, amps, now)
+            ok = await self._safe_call("switch", "turn_on", {"entity_id": charge_sw}, blocking=True)
+            text = f"started at {amps} A"
+        elif action == "stop":
+            if not charge_sw:
+                raise ValueError("No Charge Control switch configured for this charger")
+            ok = await self._safe_call("switch", "turn_off", {"entity_id": charge_sw}, blocking=True)
+            text = "stopped (Charge Control off)"
+        else:
+            raise ValueError(f"Unknown action {action}")
+        if not ok:
+            raise ValueError(f"The charger did not accept the command ({action})")
+        self._ev_last_action[eid] = f"manual: {text} {now:%H:%M}"
+        self.schedule_save()
+        await self.async_request_refresh()
 
     # ------------------------------------------------------------------ EV target SoC
     def ev_target_soc(self, eid: str) -> float:
@@ -3653,7 +3769,10 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         elif dtype == DeviceType.SWITCH and target:
             await self._safe_call(target.split(".", 1)[0], "turn_on", {"entity_id": target})
         elif dtype == DeviceType.EV_CHARGER:
-            await self._send_ev_limit(eid, d, int(d.get(CONF_NOMINAL_CURRENT_A) or 32), dt_util.now())
+            # the TxDefaultProfile stays on the charger: hand it back at the manual current
+            # (full current unless set on the card), so the charger is not left paused
+            self._ev_pause_since.pop(eid, None)
+            await self._send_ev_limit(eid, d, self.ev_manual_current(eid), dt_util.now())
         self._last_ev_target_a.pop(eid, None)
 
     # ------------------------------------------------------------------ heater mode / fan (2.18.0)
@@ -3980,7 +4099,9 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                      "max_current_a": self.ev_max_current_a(d),
                      "ev_warnings": list(self.ev_warnings.get(eid, {}).values()),
                      **self._ev_finish_attrs(eid, now),
-                     "commanded_current_a": self._last_ev_target_a.get(eid)}
+                     "commanded_current_a": self._last_ev_target_a.get(eid),
+                     "min_current_a": int(d.get(CONF_EV_MIN_CURRENT_A) or 6),
+                     "manual_current_a": self.ev_manual_current(eid)}
         elif dtype == DeviceType.SIMPLE_APPLIANCE:
             st = self.simple_status(eid, now)
             entities.update(committed=None, priority_now=None, state=d.get(CONF_SA_STATE_ENTITY))

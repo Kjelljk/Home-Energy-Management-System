@@ -95,31 +95,48 @@ def parse_transaction_id(state: str | None) -> int | None:
     return tid if tid > 0 else None
 
 
-TX_PROFILE_ID = 1
+TX_PROFILE_ID = 1   # one profile id for every charging command: each new one replaces the last
 
 
-def ocpp_charge_rate_data(limit_a: int, conn_id: int, transaction_id: int | None) -> dict | None:
-    """Service data for ``ocpp.set_charge_rate``: a TxProfile bound to the active transaction
-    (as in the owner's working automation). None without a transaction – nothing is sent then.
+def ocpp_charge_rate_data(limit_a: int, conn_id: int, transaction_id: int | None = None) -> dict:
+    """Service data for ``ocpp.set_charge_rate``: a TxDefaultProfile on the charger's connector.
 
-    The only OCPP charging command Power Controller uses (2.14.4). A TxProfile lives only as long
-    as its transaction. Never ``limit_amps`` (= the charger's *Maximum Current* number in the OCPP
-    integration: a ChargePointMaxProfile for the whole charger, stored on the charger, not meant as
-    an operational setting) and never a TxDefaultProfile (also stored on the charger)."""
-    if transaction_id is None:
-        return None
+    2.23.0 (owner's decision, see docs/ocpp): a TxProfile at 0 A made the Wallbox Pulsar Plus end the
+    OCPP transaction (StopTransaction – transaction id 0, the session energy restarts, and later
+    TxProfiles were rejected because no transaction existed). A TxDefaultProfile is not tied to a
+    transaction: 0 A puts the charger in SuspendedEVSE with the session kept open, and a higher limit
+    resumes the same session. It can also be sent before a session exists.
+
+    The same ``chargingProfileId`` every time, so a new limit replaces the previous profile – also a
+    TxProfile with that id left from an older version – instead of stacking up. Limits are in amps,
+    whole numbers (0, or the charger's minimum and up). ``transaction_id`` is ignored (kept so older
+    callers work). Never ``limit_amps`` / ChargePointMaxProfile: that is the charger's *Maximum
+    Current* setting, not an operational setting."""
     profile = {
-        "transactionId": int(transaction_id),
         "chargingProfileId": TX_PROFILE_ID,
         "stackLevel": 0,
-        "chargingProfilePurpose": "TxProfile",
-        "chargingProfileKind": "Relative",
+        "chargingProfilePurpose": "TxDefaultProfile",
+        "chargingProfileKind": "Absolute",
         "chargingSchedule": {
             "chargingRateUnit": "A",
             "chargingSchedulePeriod": [{"startPeriod": 0, "limit": max(0, int(limit_a))}],
         },
     }
     return {"custom_profile": json.dumps(profile), "conn_id": int(conn_id or 1)}
+
+
+def ev_pause_ignored(commanded_a: int | None, power_kw: float | None, current_a: float | None,
+                     status_charging: bool | None, threshold_kw: float = 1.0, threshold_a: float = 2.0) -> bool:
+    """2.23.0: 0 A was sent, but the car still charges. The measured power decides (above
+    ``threshold_kw``); without a power sensor the measured charging current (above ``threshold_a``);
+    without either the connector status (Charging)."""
+    if commanded_a != 0:
+        return False
+    if power_kw is not None:
+        return power_kw > threshold_kw
+    if current_a is not None:
+        return current_a > threshold_a
+    return bool(status_charging)
 
 
 def climate_valid_temp(temp: float, min_t, max_t, step) -> float:

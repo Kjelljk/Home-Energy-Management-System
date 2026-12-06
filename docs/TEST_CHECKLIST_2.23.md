@@ -1,0 +1,42 @@
+# 2.23.0 – checklist for the first run in Home Assistant
+
+Restart Home Assistant after the update and hard-refresh the browser. If something fails: note the item
+and copy the log lines (*Settings → System → Logs*, filter `power_controller` and `ocpp`).
+
+## EV pause keeps the session (TxDefaultProfile)
+- [ ] During a running session, note `sensor.<charger>_transaction_id` and the session energy.
+- [ ] Wait for (or force with a plan change) a pause: the OCPP log shows `SetChargingProfile` with
+      `chargingProfilePurpose: TxDefaultProfile`, limit 0 – **accepted**.
+- [ ] The connector goes to *SuspendedEVSE*, Charge Control stays **on**, the transaction id is **unchanged**
+      (not 0), the card says "pause hh:mm (0 A, Charge Control stays on …)".
+- [ ] At the next planned hour the current goes up and charging resumes **in the same session** (same
+      transaction id, the session energy continues).
+- [ ] An hour boundary during charging (e.g. 08:00) no longer drops the transaction id to 0.
+- [ ] A new plug-in: the log shows the current (TxDefaultProfile) just before Charge Control on; the session
+      starts at that current. If the charger refuses it before the session: no *did not accept* message,
+      the current follows once the session runs.
+
+## Charger that does not pause
+- [ ] (If it can be tested safely) safe mode or an hour at risk with the charger ignoring 0 A: after about
+      1 minute Charge Control goes **off**, notification *EV charger did not pause – Charge Control switched
+      off*, log "the charger kept charging at 0 A – switching Charge Control off".
+- [ ] A pause the charger follows never switches Charge Control off.
+
+## Manual control (uncommitted charger)
+- [ ] Set the charger to **Uncommitted**: the card shows Start / Pause / Stop and *Current offered*.
+      Log: a TxDefaultProfile at the manual current (full current the first time) – the charger is not
+      left at 0 A.
+- [ ] **Start**: Charge Control on, charging at the shown current.
+- [ ] **− / +** on *Current offered*: the charger's offered current follows (OCPP log / offered current sensor).
+- [ ] **Pause**: 0 A, the session (transaction id) continues; the button becomes **Resume** → charging again.
+- [ ] **Stop**: Charge Control off.
+- [ ] Set the charger back to **Committed**: the buttons disappear, Power Controller controls it again.
+- [ ] Developer tools → Actions → `power_controller.ev_manual` on a committed charger: refused with a message.
+
+## Back to normal
+- [ ] Disable the grid power sensor until safe mode is reported, enable it again: at the end of safe mode
+      (end of the hour, or at once with an hourly energy sensor) the phone gets *Safe mode ended – back to
+      normal*, replacing the alarm. Panel → Settings → Notifications log: a green *Back to normal* row.
+- [ ] Water heater: tank sensor silent → *Water heater sensor not reporting* (and after 2 h safe mode);
+      when it reports again: *Water heater back to normal* / *Water heater sensor back* with the heater's name.
+- [ ] An alarm with *Ignore today* pressed gives no back-to-normal message.

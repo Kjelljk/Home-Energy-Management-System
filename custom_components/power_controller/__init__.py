@@ -29,6 +29,7 @@ from .const import (
     SERVICE_RESET_SHADOW,
     SERVICE_CLEAR_TIME,
     SERVICE_SET_HOME_OFFICE,
+    SERVICE_EV_MANUAL,
     SERVICE_THERMAL_MODEL,
     SERVICE_TEST_NOTIFICATION,
     SERVICE_HOTWATER_MODEL,
@@ -537,6 +538,25 @@ def _register_services(hass: HomeAssistant) -> None:
             vol.Optional("name"): vol.Any(cv.string, None),
             vol.Optional("kwh"): vol.All(vol.Coerce(float), vol.Range(min=0, max=50)),
             vol.Optional("duration_h"): vol.All(vol.Coerce(float), vol.Range(min=0.05, max=24)),
+        }),
+    )
+
+    async def handle_ev_manual(call: ServiceCall) -> None:
+        """2.23.0: manual start / stop / pause / resume / current for an uncommitted EV charger."""
+        coordinator = get_hub_coordinator(hass)
+        if coordinator is None:
+            raise ServiceValidationError("Power Controller hub is not loaded")
+        try:
+            await coordinator.async_ev_manual(call.data["device_id"], call.data["action"], call.data.get("current_a"))
+        except ValueError as err:
+            raise ServiceValidationError(str(err)) from err
+
+    hass.services.async_register(
+        DOMAIN, SERVICE_EV_MANUAL, handle_ev_manual,
+        schema=vol.Schema({
+            vol.Required("device_id"): cv.string,
+            vol.Required("action"): vol.In(["start", "stop", "pause", "resume", "set_current"]),
+            vol.Optional("current_a"): vol.All(vol.Coerce(float), vol.Range(min=0, max=80)),
         }),
     )
 

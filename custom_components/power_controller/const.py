@@ -12,7 +12,7 @@ except ImportError:
 
 DOMAIN = "power_controller"
 
-VERSION = "2.22.2"  # keep in sync with manifest.json (used for frontend cache busting)
+VERSION = "2.23.0"  # keep in sync with manifest.json (used for frontend cache busting)
 
 
 PLATFORMS: list[str] = [
@@ -48,6 +48,8 @@ RELAY_FOREIGN_WINDOW_S = 3600
 RELAY_BACKOFF_S = 3600
 MIN_EV_PAUSE_SECONDS = 600         # 10 minutes
 EV_START_RETRY_S = 60              # Charge Control on: wait this long for the session before trying again
+EV_PAUSE_VERIFY_URGENT_S = 60      # 2.23.0: still charging this long after 0 A in safe mode / at risk -> Charge Control off
+EV_PAUSE_VERIFY_S = 300            # ... after a planned pause
 EV_START_MAX_TRIES = 3             # ... then give up (notification) until the restart pause has passed
 MIN_OCPP_COMMAND_INTERVAL_S = 15   # 15 seconds between set_charge_rate calls
 SENSOR_STALE_DEFAULT_S = 120       # 2 minutes stale sensor fallback
@@ -261,6 +263,7 @@ SERVICE_CAPACITY_STEP = "capacity_step"
 SERVICE_RESET_SHADOW = "reset_shadow_evaluation"
 SERVICE_CLEAR_TIME = "clear_time"          # 2.20.1: clear arrival / departure (datetime entities cannot be emptied)
 SERVICE_SET_HOME_OFFICE = "set_home_office"
+SERVICE_EV_MANUAL = "ev_manual"
 SERVICE_THERMAL_MODEL = "thermal_model"
 SERVICE_TEST_NOTIFICATION = "test_notification"
 SERVICE_HOTWATER_MODEL = "hotwater_model"

@@ -103,7 +103,8 @@ def test_notifier_dedupe_quiet_hours_snooze_and_rearm():
     assert n.evaluate({"phase_limiting": {"message": "x"}}, night) == []            # warning: quiet
     assert len(n.evaluate({"phase_limiting": {"message": "x"}, "safe_mode": {"message": "y"}}, night)) == 1  # error passes
     n.snooze_today("phase_limiting", day)
-    assert n.evaluate({"phase_limiting": {"message": "x"}}, day + timedelta(hours=2)) == []
+    out2 = n.evaluate({"phase_limiting": {"message": "x"}}, day + timedelta(hours=2))
+    assert [m["key"] for m in out2] == ["safe_mode"] and out2[0]["resolved"]      # 2.23.0: back to normal
     dom, svc, data = n.service_call(out[0])
     assert (dom, svc) == ("notify", "mobile_app_x") and data["data"]["actions"][-1]["action"] == f"{ACTION_IGNORE}|ev_unmet:EV"
     assert in_quiet(datetime(2026, 1, 1, 6, 59), time(23), time(7)) and not in_quiet(datetime(2026, 1, 1, 7, 0), time(23), time(7))
