@@ -75,3 +75,32 @@ def test_peak_correction_survives_the_statistics_rebuild():
     e.set_peak_override("2026-12-05", 4.13, "2026-12")
     e.apply_peak_overrides("2027-01")                              # a new month: corrections dropped
     assert e.peak_overrides == {}
+
+
+# ---------------------------------------------------------------- outdoor openings and inner doors
+def test_inner_doors_parse_and_validate():
+    import pytest
+    from custom_components.power_controller import zone_doors as zd
+    zones = {"living", "bed", "hall"}
+    ok = zd.parse_doors([{"sensor": "binary_sensor.bed_door", "zones": ["bed", "hall"]}], zones)
+    assert ok == [{"sensor": "binary_sensor.bed_door", "zones": ["bed", "hall"]}]
+    for bad in ([{"sensor": "binary_sensor.x", "zones": ["bed", "bed"]}],          # same zone twice
+                [{"sensor": "sensor.x", "zones": ["bed", "hall"]}],                  # not a binary sensor
+                [{"sensor": "binary_sensor.x", "zones": ["bed", "attic"]}],          # unknown zone
+                [{"sensor": "binary_sensor.x", "zones": ["bed", "hall"]}] * 2):       # listed twice
+        with pytest.raises(ValueError):
+            zd.parse_doors(bad, zones)
+    assert zd.parse_doors([{"sensor": "binary_sensor.x", "zones": ["bed"]}]) == []   # restore: skip bad ones
+    # a door listed as a zone's window sensor too: it is an inner door, not an outdoor opening
+    assert zd.outer_sensors(["binary_sensor.win", "binary_sensor.bed_door"], ok) == ["binary_sensor.win"]
+    assert zd.zone_doors("hall", ok) == [("binary_sensor.bed_door", "bed")]
+
+
+def test_learning_block_and_window_hold():
+    from custom_components.power_controller import zone_doors as zd
+    assert zd.learning_block(["Window"], [], 21.0) == "Window open"
+    assert zd.learning_block([], [("Bedroom door", "Hall", 20.4)], 21.0) is None          # 0.6 °C: learn on
+    assert "2.5 °C" in zd.learning_block([], [("Bedroom door", "Hall", 18.5)], 21.0)
+    assert "unknown" in zd.learning_block([], [("Bedroom door", "Hall", None)], 21.0)
+    assert zd.window_hold([299.0], 300.0) is False and zd.window_hold([10.0, 301.0], 300.0) is True
+    assert zd.window_hold([9999.0], 0.0) is False                                          # 0 = off

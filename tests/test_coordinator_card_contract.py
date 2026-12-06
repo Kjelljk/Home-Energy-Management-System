@@ -1917,3 +1917,59 @@ def test_v2230_peak_correction_only_for_finished_days_this_month(coordinator):
     assert tbl["top3_mean_kw"] == round((4.13 + 4.0 + 4.2) / 3, 3)
     assert c._collect_store_data()["peak_overrides"] == {"2026-11-25": 4.13}
     assert c.overview_payload()["daily_peaks"]["top3_mean_kw"] == tbl["top3_mean_kw"]
+
+
+def test_v2230_inner_door_and_window_eco_hold(coordinator):
+    import asyncio
+    from custom_components.power_controller.const import DeviceType, PhasePair
+    from custom_components.power_controller.thermodynamics import ThermalZoneModel
+    c = coordinator
+    c.schedule_save = lambda: None
+    c.hass.async_create_task = lambda co: co.close()
+
+    class _St:
+        def __init__(self, s, changed=NOW, attrs=None):
+            self.state, self.attributes, self.last_changed, self.last_updated = str(s), attrs or {}, changed, changed
+    st = {"binary_sensor.win": _St("off"), "binary_sensor.door": _St("off"), "sensor.hall": _St(20.5, attrs={"unit_of_measurement": "°C"})}
+    old_get = c.hass.states.get
+    c.hass.states = type("S", (), {"get": staticmethod(lambda e: st.get(e) or old_get(e))})()
+    # zone z1 (heat pump, room 20.6 °C) has a window and the hall door; zone z2 = hall
+    c.zone_windows["z1"] = ["binary_sensor.win", "binary_sensor.door"]
+    c.zones["z2"] = ThermalZoneModel(zone_id="z2", alpha=1.4, beta=0.08)
+    c.zone_cfg["z2"] = {"name": "Hall"}
+
+    class _E:
+        entry_id, title, options, version = "HALL", "Hall heater", {}, 1
+        data = {"entry_type": "device", "device_type": DeviceType.CLIMATE_HEATING, "phase_pair": PhasePair.L1_L2,
+                "nominal_power_kw": 1.0, "zone_id": "z2", "target_entity": "climate.hall", "room_temp_sensor": "sensor.hall"}
+    c.register_subentry(_E())
+    asyncio.run(c.async_set_inner_doors([{"sensor": "binary_sensor.door", "zones": ["z1", "z2"]}]))
+    assert c.zone_outer_sensors("z1") == ["binary_sensor.win"]
+    st["binary_sensor.door"] = _St("on")
+    assert c.zone_opening_block("z1") is None                        # 20.6 vs 20.5 °C: learning goes on
+    st["sensor.hall"] = _St(18.0, attrs={"unit_of_measurement": "°C"})
+    assert "Hall" in c.zone_opening_block("z1") and c.zone_opening_block("z2")   # both zones pause
+    assert c.zone_window_hold("z1", NOW) is False                    # an inner door never holds at eco
+    # outdoor window: open 2 min -> no hold yet; 6 min -> eco
+    st["binary_sensor.win"] = _St("on", changed=NOW - timedelta(minutes=2))
+    assert c.zone_window_hold("z1", NOW) is False
+    st["binary_sensor.win"] = _St("on", changed=NOW - timedelta(minutes=6))
+    assert c.zone_window_hold("z1", NOW) is True
+    sent = []
+
+    async def _set(now, eid, entity, temp, force):
+        sent.append(temp)
+    c._set_climate = _set
+    c.plan_result.setpoints["HP"] = [22.0] * 72                      # the plan wants 22 °C now
+    c._last_switch_ts["HP"] = NOW                                    # a command just went out – still sent at once
+    asyncio.run(c._actuate_climate_heating(NOW, "HP", c.device_cfg("HP"), "climate.heat_pump", False))
+    assert sent == [18.0] and "HP" not in c._last_switch_ts            # eco (input_number.eco)
+    assert c.device_attributes("HP")["window_hold"] is True
+    st["binary_sensor.win"] = _St("off")
+    c._last_switch_ts["HP"] = NOW
+    asyncio.run(c._actuate_climate_heating(NOW, "HP", c.device_cfg("HP"), "climate.heat_pump", False))
+    assert sent[-1] == 22.0 and "HP" not in c._last_switch_ts        # closed: back to the plan at once
+    assert c._window_hold_dev["HP"] is False
+    assert c._collect_store_data()["settings"]["inner_doors"] == [{"sensor": "binary_sensor.door", "zones": ["z1", "z2"]}]
+    z1 = next(z for z in c.thermal_zones_payload() if z["zone_id"] == "z1")
+    assert z1["outer_sensors"] == ["binary_sensor.win"] and z1["inner_doors"][0]["neighbour_name"] == "Hall"

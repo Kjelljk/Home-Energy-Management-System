@@ -31,6 +31,7 @@ class ControlSettings:
     ev_delay_penalty_nok: float = 0.02  # NOK per kWh per hour of delay (EV without deadline)
     climate_reset_hour: float = 3.0     # 2.18.0: every night heaters get their normal mode / fan again
     climate_shortfall_c: float = 0.5    # 2.18.0: this far below target in another mode / fan -> set back
+    window_eco_hold_min: float = 5.0    # 2.23.0: outdoor window/door open this long -> heaters held at eco (0 = off)
 
     def to_dict(self) -> dict:
         return asdict(self)

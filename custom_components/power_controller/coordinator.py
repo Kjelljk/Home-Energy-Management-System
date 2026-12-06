@@ -147,6 +147,7 @@ from .distributor import PowerDistributor
 from .limiters import GridAndTariffLimiters
 from .overload import OAParams
 from .planner import EnergyPlanner, PlanResult, aggregate_hourly
+from . import zone_doors
 from .actuation import (
     ControlSettings,
     ev_min_soc_deadline,
@@ -267,6 +268,9 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.zone_cfg: dict[str, dict] = {}            # name, area, insulation, window sensor
         self._zones_without_seed: set[str] = set()
         self.zone_windows: dict[str, list[str]] = {}
+        # 2.23.0: doors between two zones [{"sensor", "zones": [a, b]}] (panel: Settings → Learned models)
+        self.inner_doors: list[dict] = []
+        self._window_hold_dev: dict[str, bool] = {}
         self.device_entries: dict[str, ConfigEntry] = {}
 
         # user/runtime state (persisted)
@@ -786,6 +790,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._notify_migrated = bool(settings.get("notify_migrated"))
         self.presence = PresenceSettings.from_dict(settings.get("presence"))
         self.control = ControlSettings.from_dict(settings.get("control"))
+        self.inner_doors = zone_doors.parse_doors(settings.get("inner_doors"))
 
     def _restore_runtime(self, rt: dict[str, Any]) -> None:
         def _dt(val: str | None) -> datetime | None:
@@ -860,6 +865,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "notify_receivers": [dict(r) for r in self.notify_receivers],
             "notify_migrated": True,
             "presence": self.presence.to_dict(),
+            "inner_doors": [dict(x) for x in self.inner_doors],
         }
         iso = lambda v: v.isoformat() if v else None  # noqa: E731
         d["runtime"] = {
@@ -2857,7 +2863,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             zid = d.get(CONF_ZONE_ID) or "default_zone"
             if self._warmup_seen.get(zid) == hour.isoformat():
                 continue
-            if self.open_windows(self.zone_windows.get(zid)) or self.zone_modes_off_normal(zid):
+            if self.zone_opening_block(zid) or self.zone_modes_off_normal(zid):
                 continue                       # 2.18.0: also not while a heater is in another mode / fan
             comfort = self._read_float(d.get(CONF_COMFORT_TEMP_ENTITY))
             comfort = comfort + self.temp_offset.get(eid, 0.0) if comfort is not None else None
@@ -2974,6 +2980,55 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         devs = self.zone_devices(zid)
         return bool(devs) and any(self.is_floor(e) for e in devs)
 
+    # ------------------------------------------------------------------ doors & windows (2.23.0)
+    def zone_outer_sensors(self, zid: str) -> list[str]:
+        """The zone's outdoor windows/doors (its sensors, without those defined as inner doors)."""
+        return zone_doors.outer_sensors(self.zone_windows.get(zid) or [], self.inner_doors)
+
+    def zone_name(self, zid: str) -> str:
+        return str((self.zone_cfg.get(zid) or {}).get("name") or zid)
+
+    def zone_air_temp(self, zid: str) -> float | None:
+        """The zone's air temperature for comparing with a neighbour: the room sensors' mean; for a
+        floor-heating zone its air sensor (the floor is warmer than any room)."""
+        devs = self.zone_devices(zid)
+        if self.zone_is_floor(zid):
+            return next((t for t in (self.air_temp_c(e) for e in devs) if t is not None), None)
+        temps = [t for t in (self._read_float(self.device_cfg(e).get(CONF_ROOM_TEMP_SENSOR)) for e in devs) if t is not None]
+        return sum(temps) / len(temps) if temps else None
+
+    def _sensor_name(self, ent: str) -> str:
+        st = self.hass.states.get(ent)
+        return str(st.attributes.get("friendly_name") or ent) if st is not None else ent
+
+    def zone_opening_block(self, zid: str) -> str | None:
+        """Why the zone must not learn now (an outdoor opening open, or an inner door open to a
+        zone with another temperature), None when nothing is open that matters."""
+        inner = []
+        for sensor, other in zone_doors.zone_doors(zid, self.inner_doors):
+            st = self.hass.states.get(sensor)
+            if st is not None and st.state == "on":
+                inner.append((self._sensor_name(sensor), self.zone_name(other), self.zone_air_temp(other)))
+        return zone_doors.learning_block(self.open_windows(self.zone_outer_sensors(zid)), inner,
+                                         self.zone_air_temp(zid))
+
+    def zone_window_hold(self, zid: str, now: datetime) -> bool:
+        """Heaters held at eco: an outdoor window/door open at least the eco-hold delay."""
+        open_for = []
+        for ent in self.zone_outer_sensors(zid):
+            st = self.hass.states.get(ent)
+            changed = getattr(st, "last_changed", None) if st is not None else None
+            if st is not None and st.state == "on" and changed is not None:
+                open_for.append((now - changed).total_seconds())
+        return zone_doors.window_hold(open_for, float(self.control.window_eco_hold_min) * 60.0)
+
+    async def async_set_inner_doors(self, doors: list) -> list[dict]:
+        self.inner_doors = zone_doors.parse_doors(doors, set(self.zones))
+        _LOGGER.info("Inner doors: %s", self.inner_doors)
+        self.schedule_save()
+        self.async_set_updated_data(self._build_state_snapshot())
+        return self.inner_doors
+
     def air_temp_c(self, eid: str) -> float | None:
         """The room air around a heated floor (its own air sensor), None when missing / silent 3 h."""
         ent = self.device_cfg(eid).get(CONF_AIR_TEMP_SENSOR)
@@ -3028,7 +3083,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             temps = [self._read_float(self.device_cfg(e).get(CONF_ROOM_TEMP_SENSOR)) for e in devs]
             temps = [t for t in temps if t is not None]
             wins = window_list(cfg.get("window"))
-            open_wins = self.open_windows(wins)
+            open_wins = self.open_windows(self.zone_outer_sensors(zid))
             pred = None
             for e in devs:
                 p = self.plan_result.predicted_temps.get(e)
@@ -3047,6 +3102,14 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     next((self.air_temp_c(e) for e in self.zone_devices(zid) if self.air_temp_c(e) is not None), None)),
                 "window_sensor": wins[0] if wins else None, "window_sensors": wins,
                 "window_open": bool(open_wins), "windows_open": open_wins,
+                # 2.23.0
+                "outer_sensors": self.zone_outer_sensors(zid),
+                "inner_doors": [{"sensor": s_, "name": self._sensor_name(s_), "neighbour": o_,
+                                 "neighbour_name": self.zone_name(o_),
+                                 "open": bool(self.hass.states.get(s_) and self.hass.states.get(s_).state == "on")}
+                                for s_, o_ in zone_doors.zone_doors(zid, self.inner_doors)],
+                "learning_block": self.zone_opening_block(zid),
+                "window_hold": self.zone_window_hold(zid, dt_util.now()),
                 "predicted_24h": pred,
                 "warmup_margin_min": self.warmup_margin.get(zid, 0),
                 **zone.summary(),
@@ -3368,6 +3431,17 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 desired = max(desired, comfort + off)
         if self.room_type(eid) == ROOM_BEDROOM and self.mode != GridMode.AWAY and self.room_state_now(eid) == STATE_SLEEP:
             desired = min(desired, eco)   # a sleeping bedroom is not heated above eco (2.14.5)
+        # 2.23.0: an outdoor window/door open for a while -> eco until it is closed. The change goes
+        # out at once both ways (command patience counts from the last command).
+        hold = self.zone_window_hold(d.get(CONF_ZONE_ID) or "default_zone", now)
+        if hold != self._window_hold_dev.get(eid, False):
+            self._window_hold_dev[eid] = hold
+            self._last_switch_ts.pop(eid, None)
+            _LOGGER.info("%s: %s", self.device_entries[eid].title,
+                         "window open – held at eco" if hold else "window closed – back to the plan")
+        if hold:
+            desired = min(desired, eco)
+            setback = True                # no regulator correction while the window is open
         if setback:
             desired = min(desired, eco)   # capacity/phase protection still wins
         elif d.get(CONF_ENABLE_PI_GOVERNOR):
@@ -3911,7 +3985,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             alloc = self.allocations.get(eid)
             limited = self.warning_active or self.safe_mode_active or (alloc is not None and alloc.allowed_kw <= 0.01)
             too_cold = (target is not None and room is not None and not limited
-                        and not self.open_windows(self.zone_windows.get(zid))
+                        and not self.zone_opening_block(zid)
                         and room < float(target) - self.control.climate_shortfall_c)
             if not too_cold:
                 self._mode_short_since.pop(eid, None)
@@ -3971,7 +4045,8 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 self._zone_power_acc.pop(zid, None)
             self.zone_sensors[zid] = sensors
             # 2.18.0: a heater in another mode / fan delivers other heat than the model assumes -> no learning
-            window_open = bool(self.open_windows(self.zone_windows.get(zid))) or self.zone_modes_off_normal(zid)
+            # 2.23.0: outdoor openings, and inner doors open to a zone with another temperature
+            window_open = bool(self.zone_opening_block(zid)) or self.zone_modes_off_normal(zid)
             prev = self._last_zone_sample.get(zid)
             # 2.22.0: the heat over the step is the AVERAGE of the power read every minute – an on/off
             # heater read once per step is 0 or full power by chance, which teaches the model nonsense
@@ -4095,7 +4170,8 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                      "eco_temp": cfg_value(CONF_ECO_TEMP_ENTITY), "comfort_during": d.get(CONF_COMFORT_DURING),
                      "temp_offset": self.temp_offset.get(eid, 0.0),
                      "heater_kind": d.get(CONF_HEATER_KIND, HEATER_ON_OFF),
-                     "floor_sensor_mode": self.is_floor(eid), "air_temp": self.air_temp_c(eid) if self.is_floor(eid) else None}
+                     "floor_sensor_mode": self.is_floor(eid), "air_temp": self.air_temp_c(eid) if self.is_floor(eid) else None,
+                     "window_hold": bool(self._window_hold_dev.get(eid)) and bool(committed)}
         elif dtype == DeviceType.CLIMATE_HOTWATER:
             extra = {"current_temp": cfg_value(CONF_WATER_TEMP_SENSOR), "nominal_temp": cfg_value(CONF_NOMINAL_TEMP_ENTITY),
                      "min_temp": cfg_value(CONF_MIN_TEMP_ENTITY),
@@ -4249,7 +4325,8 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             ("House", [("select", "mode"), ("select", "occupancy_select"), ("select", "priority_profile"),
                        ("datetime", "departure_time"), ("datetime", "arrival_time"),
                        ("number", "baseload_24h"), ("number", "baseload_daytime")]),
-            ("Heater mode & fan", [("number", "climate_shortfall"), ("number", "climate_reset_hour")]),
+            ("Heater mode & fan", [("number", "climate_shortfall"), ("number", "climate_reset_hour"),
+                                   ("number", "window_eco_hold")]),
             ("Limits & command patience", [("number", "internal_limit"), ("number", "cmd_interval"), ("number", "regulated_interval"),
                                            ("number", "ev_min_step"), ("number", "setpoint_min_step"),
                                            ("number", "ev_delay_penalty")]),
@@ -4464,6 +4541,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "urgent": self.urgent_now(),
             "settings": self._settings_entities(),
             "thermal_zones": self.thermal_zones_payload(),
+            "inner_doors": [dict(x) for x in self.inner_doors],
             "hotwater_models": self.hotwater_models_payload(),
             "appliances": self.appliances_payload(),
             "tariff_editor": self.tariff_editor_payload(),

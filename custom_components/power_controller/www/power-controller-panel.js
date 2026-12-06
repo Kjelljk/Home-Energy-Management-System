@@ -523,6 +523,7 @@ class PowerControllerPanel extends HTMLElement {
           </div>
           <div data-subv="mod" hidden>
           <div class="hd" style="margin:0 0 10px"><div><h2>Thermal models</h2><div class="hint">What Power Controller has learned about each zone (room). The planner uses this to pre-heat at the right time. Values improve over days to weeks.</div></div></div>
+          <div class="card mb" id="doors"></div>
           <div class="setg tzg" id="thz"></div>
           <div class="hd" style="margin:18px 0 10px"><div><h2>Hot-water models</h2><div class="hint">Learned per water heater from the tank temperature and the element's power: standby loss and when hot water is used. The planner uses these instead of fixed defaults.</div></div></div>
           <div class="setg tzg" id="hwm"></div>
@@ -1130,6 +1131,8 @@ class PowerControllerPanel extends HTMLElement {
     if (hw && !(typing && hw.contains(active))) this._renderHotwater(d, hw);
     const tz = this.shadowRoot.getElementById("thz");
     if (tz && !(typing && tz.contains(active))) this._renderThermal(d, tz);
+    const dr = this.shadowRoot.getElementById("doors");
+    if (dr && !(typing && dr.contains(active))) this._renderDoors(d, dr);
   }
 
   // 2.15.0: notification receivers – any number of notify services, chosen here (none hard-coded)
@@ -2124,6 +2127,46 @@ class PowerControllerPanel extends HTMLElement {
     this._bindHelp(box);
   }
 
+  // ------------------------------------------------------------------ DOORS BETWEEN ZONES (2.23.0)
+  _renderDoors(d, box) {
+    const zones = d.thermal_zones || [];
+    const sig = JSON.stringify([d.inner_doors, zones.map((z) => [z.zone_id, z.name])]);
+    if (sig === this._drSig) return;
+    this._drSig = sig;
+    const doors = (d.inner_doors || []).map((x) => ({ sensor: x.sensor, zones: [...x.zones] }));
+    const sensors = Object.keys(this._hass.states).filter((e) => e.startsWith("binary_sensor.")
+      && ["door", "window", "opening", "garage_door"].includes(this._hass.states[e].attributes.device_class)).sort();
+    const nm = (e) => this._hass.states[e]?.attributes?.friendly_name || e;
+    const zsel = (i, k, v) => `<select data-dz="${i}" data-k="${k}" aria-label="Zone ${k + 1}"><option value="">– zone –</option>${zones.map((z) =>
+      `<option value="${pE(z.zone_id)}" ${z.zone_id === v ? "selected" : ""}>${pE(z.name)}</option>`).join("")}</select>`;
+    const row = (x, i) => `<div class="tzr dr"><label class="sf"><span>Door sensor</span><input list="dr-sens" data-ds="${i}" value="${pE(x.sensor)}" placeholder="binary_sensor.…" aria-label="Door sensor"></label>
+        <label class="sf"><span>Between</span>${zsel(i, 0, x.zones[0])}</label><label class="sf"><span>and</span>${zsel(i, 1, x.zones[1])}</label>
+        <button type="button" class="btn" data-dx="${i}" aria-label="Remove door">Remove</button></div>`;
+    box.innerHTML = `<div class="hd"><div><h2>Doors between zones</h2><div class="hint">A zone's own window/door sensors (in its zone settings) are its
+        <b>outdoor</b> openings: open → learning pauses, and after the eco-hold delay (Settings → General → Heater mode &amp; fan) the heaters are held at eco.
+        A door listed here joins two zones instead: open with about the same temperature on both sides (within 1 °C), learning goes on; with a larger
+        difference it pauses in both zones. No eco hold for inner doors. A sensor listed here is no longer an outdoor opening, even if a zone lists it.</div></div></div>
+      <datalist id="dr-sens">${sensors.map((e) => `<option value="${pE(e)}">${pE(nm(e))}</option>`).join("")}</datalist>
+      <div id="drl">${doors.map(row).join("") || `<div class="hint">No inner doors yet.</div>`}</div>
+      <div class="tzb"><button type="button" class="btn" id="dradd">Add door</button><button type="button" class="btn pri" id="drsave">Save</button>
+        <span class="hint" role="status" id="drmsg"></span></div>`;
+    const read = () => doors.map((x, i) => ({
+      sensor: (box.querySelector(`[data-ds="${i}"]`)?.value || "").trim(),
+      zones: [0, 1].map((k) => box.querySelector(`[data-dz="${i}"][data-k="${k}"]`)?.value || ""),
+    }));
+    const redraw = (list) => { this._drSig = null; this._renderDoors({ ...d, inner_doors: list }, box); };
+    box.querySelector("#dradd").addEventListener("click", () => redraw([...read(), { sensor: "", zones: ["", ""] }]));
+    box.querySelectorAll("[data-dx]").forEach((b) => b.addEventListener("click", () => redraw(read().filter((_, i) => i !== Number(b.dataset.dx)))));
+    box.querySelector("#drsave").addEventListener("click", async () => {
+      const list = read().filter((x) => x.sensor || x.zones.some(Boolean));
+      try {
+        const res = await this._hass.callWS({ type: "power_controller/doors", doors: list });
+        this._data.inner_doors = res.doors; redraw(res.doors); this._say("Doors between zones saved");
+        box.querySelector("#drmsg").textContent = `Saved: ${res.doors.length} door${res.doors.length === 1 ? "" : "s"}.`;
+      } catch (err) { box.querySelector("#drmsg").textContent = `Not saved: ${err?.message || err}`; }
+    });
+  }
+
   // ------------------------------------------------------------------ THERMAL MODELS
   _renderThermal(d, box) {
     const zones = d.thermal_zones || [];
@@ -2137,7 +2180,11 @@ class PowerControllerPanel extends HTMLElement {
       const seed = z.seed || {};
       const chg = (cur, base) => { const c = pN(cur), b = pN(base); if (c === null || !b) return ""; const p = (c / b - 1) * 100; return Math.abs(p) < 1 ? "= start value" : `${p > 0 ? "+" : ""}${p.toFixed(0)} % vs. start`; };
       return `<div class="card tz" data-zone="${pE(z.zone_id)}">
-        <div class="hd"><div><h2>${pE(z.name)}</h2><div class="hint">${pE(z.zone_id)} · ${pF(z.area_m2, 0)} m² · ${pE(z.insulation)}${(z.window_sensors || []).length ? ` · ${z.window_sensors.length} window/door sensor${z.window_sensors.length > 1 ? "s" : ""}: ${z.window_open ? `<b>${pE((z.windows_open || []).join(", "))} open – learning paused</b>` : "all closed"}` : " · no window sensor"}</div></div>
+        <div class="hd"><div><h2>${pE(z.name)}</h2><div class="hint">${pE(z.zone_id)} · ${pF(z.area_m2, 0)} m² · ${pE(z.insulation)}
+          · ${(z.outer_sensors || []).length ? `${z.outer_sensors.length} outdoor window/door sensor${z.outer_sensors.length > 1 ? "s" : ""}` : "no outdoor window sensor"}
+          · ${(z.inner_doors || []).length ? `inner door${z.inner_doors.length > 1 ? "s" : ""} to ${pE(z.inner_doors.map((x) => x.neighbour_name).join(", "))}` : "no inner doors"}
+          ${z.learning_block ? `<br><b>${pE(z.learning_block)} – learning paused</b>` : (z.inner_doors || []).some((x) => x.open) ? "<br>Inner door open, about the same temperature on both sides – learning goes on" : ""}
+          ${z.window_hold ? "<br><b>Window open – heaters held at eco</b>" : ""}</div></div>
           <span class="chip c-${st[1]}">${st[0]}</span></div>
         <div class="hint" style="margin-bottom:10px">Heating: ${devs}</div>
         ${z.status === "unreliable" ? `<div class="hint" role="alert" style="margin-bottom:10px;color:var(--warning-color,#b45309)"><b>Not trusted:</b> a learned value is stuck at its limit – the room temperature does not follow the heating as the model expects. The plan uses the start values meanwhile. Check that the room sensor measures the air (not a floor sensor held by the thermostat) and that the heater's power is known (power sensor, or heating/idle from the device); then reset.</div>` : ""}
@@ -2730,6 +2777,7 @@ class PowerControllerPanel extends HTMLElement {
     .sc2{display:flex;align-items:center;gap:6px;flex:0 1 auto;max-width:100%;margin-left:auto}.sc2 .u{font-size:12px;color:var(--secondary-text-color);min-width:30px}
     .sf input,.sf select{font:inherit;font-size:13px;color:var(--primary-text-color);background:var(--card-background-color);border:1px solid var(--divider-color);border-radius:8px;padding:5px 8px;max-width:min(190px,100%);min-width:0}
     .sf input[type=number]{width:96px}
+    .tzr.dr{align-items:flex-end;margin-bottom:6px}.tzr.dr input{min-width:220px}
     .pks{display:flex;flex-direction:column;gap:4px;margin-top:6px;max-height:420px;overflow:auto}
     .pkr{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:4px 6px;border-radius:8px}
     .pkr.top{background:color-mix(in srgb, var(--warning-color) 8%, transparent)}

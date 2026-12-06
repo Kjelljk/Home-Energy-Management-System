@@ -129,7 +129,7 @@ A zone is a room, or rooms heated together. Heaters in the same zone share one t
 |---|---|
 | Zone Name | e.g. *Living room* |
 | Floor Area, Insulation Class (Old / Standard / TEK17) | start values for the model; it then learns from the room's real behaviour |
-| Window and door sensors (optional) | while any of them is open, the zone does not learn |
+| Outdoor windows and doors (optional) | the zone's openings to the **outdoors**. While one is open the zone does not learn; open longer than the eco-hold delay (default 5 min) and the zone's heaters are held at **eco** until it is closed |
 
 The learned values are shown on *Settings → Learned models* and can be reset or set by hand.
 

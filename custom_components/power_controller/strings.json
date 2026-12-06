@@ -44,7 +44,7 @@
           "zone_name": "Zone Name",
           "zone_area_m2": "Floor Area [m²]",
           "insulation_class": "Insulation Class",
-          "window_sensor": "Window and door sensors (optional, one or more – learning pauses while any is open)"
+          "window_sensor": "Outdoor windows and doors (optional, one or more – open: learning pauses, and after the eco-hold delay the heaters are held at eco). Doors to other zones: Power Controller panel → Settings → Learned models"
         }
       },
       "device_details": {
@@ -154,7 +154,7 @@
           "zone_name": "Zone Name",
           "zone_area_m2": "Floor Area [m²]",
           "insulation_class": "Insulation Class",
-          "window_sensor": "Window and door sensors (optional, one or more – learning pauses while any is open)",
+          "window_sensor": "Outdoor windows and doors (optional, one or more – open: learning pauses, and after the eco-hold delay the heaters are held at eco). Doors to other zones: Power Controller panel → Settings → Learned models",
           "room_type": "Room type",
           "comfort_during": "Comfort temperature during",
           "heater_kind": "Heater type",

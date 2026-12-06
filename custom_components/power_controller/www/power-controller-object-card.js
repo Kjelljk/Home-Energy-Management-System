@@ -572,7 +572,8 @@ class PowerControllerObjectCard extends HTMLElement {
     const evTxt = t === "ev_charger" && a.last_action ? ` · ${a.last_action}` : "";
     const holdTxt = (hold > 0 ? `Next change allowed in ${Math.floor(hold / 60)}:${String(hold % 60).padStart(2, "0")}` : `Plan #${a.plan_priority ?? "–"}`) + lcTxt + evTxt;
     // 2.18.0: a manual mode / fan is allowed while the room keeps its temperature
-    const man = a.mode_manual ? `<div class="hint mman"><ha-icon icon="mdi:fan-alert"></ha-icon>Manual: ${pcEsc(a.mode_manual)} – kept while the room holds its temperature; set back if it gets too cold, and every night.</div>` : "";
+    const wh = a.window_hold ? `<div class="hint mman"><ha-icon icon="mdi:window-open-variant"></ha-icon>Window open – held at eco until it is closed.</div>` : "";
+    const man = (a.mode_manual ? `<div class="hint mman"><ha-icon icon="mdi:fan-alert"></ha-icon>Manual: ${pcEsc(a.mode_manual)} – kept while the room holds its temperature; set back if it gets too cold, and every night.</div>` : "") + wh;
     return `${this._stripHtml(a)}${man}${this._governorHtml(a)}${f ? `<div class="feat">${f}</div>` : ""}
       <div class="acts"><button type="button" class="pn" data-act="pnow" aria-pressed="${!!a.priority_now}" ${e.priority_now ? "" : "disabled"}>
       <ha-icon icon="mdi:lightning-bolt"></ha-icon>Priority now</button><span class="hint">${holdTxt}</span></div>`;

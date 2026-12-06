@@ -142,6 +142,17 @@ HUB_NUMBERS: tuple[_HubNumberSpec, ...] = (
         triggers_price=False,
     ),
     _HubNumberSpec(
+        "window_eco_hold",
+        "Window Open Eco Hold Delay",
+        "min",
+        0.0,
+        60.0,
+        1.0,
+        lambda c: c.control.window_eco_hold_min,
+        lambda c, v: setattr(c.control, "window_eco_hold_min", v),
+        triggers_price=False,
+    ),
+    _HubNumberSpec(
         "regulated_interval",
         "Regulated Heater Minimum Interval",
         "min",
