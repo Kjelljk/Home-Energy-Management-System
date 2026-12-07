@@ -126,6 +126,7 @@ from .const import (
     MIN_EV_PAUSE_SECONDS,
     EV_PAUSE_VERIFY_S,
     EV_PAUSE_VERIFY_URGENT_S,
+    EV_PAUSE_FRESH_S,
     EV_START_MAX_TRIES,
     EV_START_RETRY_S,
     MIN_OCPP_COMMAND_INTERVAL_S,
@@ -793,6 +794,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._notify_migrated = bool(settings.get("notify_migrated"))
         self.presence = PresenceSettings.from_dict(settings.get("presence"))
         self.control = ControlSettings.from_dict(settings.get("control"))
+        self.price_engine.buffer_kwh = max(0.0, min(1.0, float(self.control.tariff_buffer_kwh)))
         self.inner_doors = zone_doors.parse_doors(settings.get("inner_doors"))
         self.eco_hold_off = {str(x) for x in (settings.get("eco_hold_off") or []) if x}
 
@@ -2073,7 +2075,9 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if self.price_series is None:
             await self.async_run_price_update()
         assert self.price_series is not None
-        now = dt_util.now().replace(minute=0, second=0, microsecond=0)
+        real_now = dt_util.now()
+        now = real_now.replace(minute=0, second=0, microsecond=0)
+        elapsed_min = (real_now - now).total_seconds() / 60.0
         if self.occ_start != now:
             self._update_occupancy(now)
         outdoor = await self._async_outdoor_forecast(now)
@@ -2094,6 +2098,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 min(self.limiters.effective_phase_limits_a().values()),
                 specs, self.arrival_time, self.departure_time, caps, self.priority_profile,
                 ev_delay_penalty=self.control.ev_delay_penalty_nok,
+                elapsed_min=elapsed_min,
             )
         )
         self._apply_plan_result(self.planner.last_result, result_plans)
@@ -2371,8 +2376,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             connected = self.ev_plugged_in(d) and avail is not False
             soc = self._read_float(d.get(CONF_EV_SOC_SENSOR))
             cap_kwh = float((d.get(CONF_EV_BATTERY_KWH) or 75.0))
-            tgt = self.ev_target_soc(eid)
-            need = max(0.0, (tgt - (soc if soc is not None else 50.0)) / 100.0 * cap_kwh)
+            need = self.ev_energy_needed_kwh(eid, d)
             min_soc = self.ev_min_soc.get(eid, 30.0)
             min_need = max(0.0, (min_soc - (soc if soc is not None else 50.0)) / 100.0 * cap_kwh)
             min_dl = ev_min_soc_deadline(self.ev_session_start.get(eid), self.ev_min_since.get(eid)) \
@@ -3601,7 +3605,12 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # pause (2.14.5, TxDefaultProfile since 2.23.0): more charging is planned for this plug-in ->
             # 0 A, Charge Control stays on – the OCPP session, its transaction id and its energy counter
             # continue (SuspendedEVSE). Only when no more charging is planned is the session ended.
-            more = self.ev_plugged_in(d) and self.planned_next_start(eid, now) is not None
+            # 2.23.2: also while the car is still below its target – a plan without a slot right now
+            # must not end the session (the Wallbox goes to Finishing and the charge is not resumed)
+            # (only with a real state-of-charge reading; without one the plan alone decides)
+            below_target = (self._read_float(d.get(CONF_EV_SOC_SENSOR)) is not None
+                            and self.ev_energy_needed_kwh(eid, d) > 0.05)
+            more = self.ev_plugged_in(d) and (self.planned_next_start(eid, now) is not None or below_target)
             if active and more:
                 if self._last_ev_target_a.get(eid) != 0 and may:
                     self._ev_pause_since.setdefault(eid, now)
@@ -3729,6 +3738,12 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         info = EV_STATUS_TEXT.get(raw.replace(" ", "").replace("_", "").lower())
         return raw, (info[0] if info else raw.replace("_", " ").capitalize())
 
+    def ev_energy_needed_kwh(self, eid: str, d: dict) -> float:
+        """Energy up to the target state of charge (50 % assumed without a reading), as the planner sees it."""
+        soc = self._read_float(d.get(CONF_EV_SOC_SENSOR))
+        cap_kwh = float(d.get(CONF_EV_BATTERY_KWH) or 75.0)
+        return max(0.0, (self.ev_target_soc(eid) - (soc if soc is not None else 50.0)) / 100.0 * cap_kwh)
+
     def ev_plugged_in(self, d: dict) -> bool:
         raw, _ = self.ev_status(d)
         if raw is not None:
@@ -3812,11 +3827,25 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return ok
 
     def _ev_still_charging(self, eid: str, d: dict) -> bool:
-        """0 A was sent but the car still draws power (measured power, else current, else status)."""
+        """0 A was sent but the car still draws power (measured power, else current, else status).
+
+        2.23.2: power and current count only when reported after the pause began. A suspended
+        Wallbox stops sending meter values, so its power sensor kept the last reading of the
+        ramp-down (e.g. 1.4 kW) – that looked like "still charging" and ended the session."""
         raw, _ = self.ev_status(d)
         info = EV_STATUS_TEXT.get(raw.replace(" ", "").replace("_", "").lower()) if raw else None
-        return ev_pause_ignored(0, self._read_float(d.get(CONF_POWER_SENSOR)),
-                                self._read_float(d.get(CONF_EV_CURRENT_SENSOR)), info[1] if info else None)
+        since = self._ev_pause_since.get(eid)
+
+        def fresh(ent: str | None) -> float | None:
+            st = self.hass.states.get(ent) if ent else None
+            if st is None:
+                return None
+            if since is not None and self._last_seen(st) < since + timedelta(seconds=EV_PAUSE_FRESH_S):
+                return None
+            return self._read_float(ent)
+
+        return ev_pause_ignored(0, fresh(d.get(CONF_POWER_SENSOR)),
+                                fresh(d.get(CONF_EV_CURRENT_SENSOR)), info[1] if info else None)
 
     async def _ev_check_pause(self, now: datetime, eid: str, d: dict, urgent: bool) -> None:
         """2.23.0: a pause the charger does not follow. When the car still charges EV_PAUSE_VERIFY_S
@@ -4373,7 +4402,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # 2.17.2: shown on Settings → Prices (energy price section / grid prices section)
             ("Price model", [("select", "price_model"), ("number", "vat")]),
             ("Norgespris vs. spot comparison", [("select", "shadow_model"), ("number", "shadow_extra_fee")]),
-            ("Capacity step", [("select", "tariff")]),
+            ("Capacity step", [("select", "tariff"), ("number", "capacity_buffer")]),
             ("House", [("select", "mode"), ("select", "occupancy_select"), ("select", "priority_profile"),
                        ("datetime", "departure_time"), ("datetime", "arrival_time"),
                        ("number", "baseload_24h"), ("number", "baseload_daytime")]),

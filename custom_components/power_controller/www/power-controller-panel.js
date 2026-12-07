@@ -14,7 +14,7 @@
  * Data: websocket "power_controller/overview" every 10 s; recorder history/statistics every 60 s.
  * Styling: Home Assistant theme variables only. No external dependencies.
  */
-const PCP_VERSION = "2.23.1";
+const PCP_VERSION = "2.23.2";
 const PCP_IMG = "/power_controller_frontend/img";
 const PCP_COLORS = ["#f97316", "#8b5cf6", "#06b6d4", "#22c55e", "#ec4899", "#eab308", "#3b82f6", "#14b8a6", "#ef4444", "#a855f7"];
 const PCP_STATUS = {
@@ -51,6 +51,7 @@ const PCP_HELP = {
   departure_time: "When you plan to leave (with Mode Home). Used for planning only – it never switches anything by itself.",
   baseload_24h: "Consumption that Power Controller does not control and that runs all day (fridge, network, standby), kW.",
   baseload_daytime: "Extra uncontrolled consumption while someone is home and awake (cooking, lights, TV), kW.",
+  capacity_buffer: "Margin below the capacity step, kWh per hour. With a 5 kW step and 0.15, Power Controller aims for at most 4.85 kWh in an hour and keeps the average of the month's three highest days at or below 4.85. A larger buffer is safer against meter differences and loads that react slowly; a smaller one gives a little more room.",
   internal_limit: "Your main fuse per phase (A). The grid limiter never plans or distributes above it.",
   cmd_interval: "Minimum time between two commands to the same device (setpoint or charging current). Reductions that protect the tariff step or a phase are sent at once.",
   regulated_interval: "Minimum time between setpoint changes for heaters regulated by an external room sensor (typically heat pumps). Longer than for other devices to avoid wearing the compressor with frequent up/down changes. In the first 30 minutes after a device is committed, up to 3 corrections may follow at the normal interval. Urgent reductions still go out at once.",

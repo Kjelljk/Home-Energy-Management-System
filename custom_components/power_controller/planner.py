@@ -185,6 +185,7 @@ class EnergyPlanner:
         hourly_cap_kwh_72h: list[float] | None = None,
         priority_profile: PriorityProfile | str = PriorityProfile.NORMAL,
         ev_delay_penalty: float = DEFAULT_EV_DELAY_PENALTY,
+        elapsed_min: float = 0.0,
     ) -> dict[str, list[float | None]]:
         """Return {entry_id: plan per slot [kW]}. ``prices_72h`` may be hourly (72) or 15-minute
         (288). All other series are hourly. Details are kept in ``self.last_result``."""
@@ -233,6 +234,9 @@ class EnergyPlanner:
             spp=spp,
             profile=PriorityProfile(priority_profile),
             ev_delay_penalty=max(0.0, float(ev_delay_penalty)),
+            # 2.23.2: the plan starts at the top of the hour; slots of this hour that are over cannot
+            # take energy any more (a small EV need was planned into a past quarter and never charged)
+            past=self.past_slots(elapsed_min, spp),
         )
         t0 = time.perf_counter()
         try:
@@ -253,6 +257,11 @@ class EnergyPlanner:
     # ------------------------------------------------------------------
     # Helpers
     # ------------------------------------------------------------------
+    @staticmethod
+    def past_slots(elapsed_min: float, spp: int) -> int:
+        """Slots of the current hour that have ended, ``elapsed_min`` minutes into the hour."""
+        return max(0, min(spp - 1, int(max(0.0, float(elapsed_min)) // (60.0 / spp))))
+
     @staticmethod
     def _pad(values: list[float], horizon: int, default: float) -> list[float]:
         if not values:
@@ -445,7 +454,7 @@ class EnergyPlanner:
     # LP model
     # ------------------------------------------------------------------
     def _solve_lp(self, result: PlanResult, now, mode, prices, t_out, base, caps, phase_limit_a, devices,
-                  away, spp, profile, ev_delay_penalty) -> None:
+                  away, spp, profile, ev_delay_penalty, past: int = 0) -> None:
         H = len(prices)
         dt = 1.0 / spp
         NH = (H + spp - 1) // spp
@@ -574,6 +583,8 @@ class EnergyPlanner:
                 dl = self._deadline_index(now, dev.get("finish_by"), H, dt)
                 for t in range(dl, H):
                     ub_zero(eid, t)
+                for t in range(min(past, H)):
+                    ub_zero(eid, t)
                 s = V.add(1, cost=w)
                 R.add({**{base_i + t: -dt for t in range(dl)}, s: -1.0}, -need)
                 info = dict(deadline=dl, need=need, slack=s)
@@ -643,7 +654,7 @@ class EnergyPlanner:
                 info = ev_info[eid]
                 raw[eid] = self._postprocess_ev(raw[eid], float(dev.get("min_power_kw", 1.38)),
                                                 float(dev.get("nominal_power_kw", 1.0)), prices,
-                                                info["deadline"], room_h, spp)
+                                                info["deadline"], room_h, spp, first=past)
                 delivered = sum(raw[eid]) * dt
                 result.unmet[eid] = round(max(0.0, info["need"] - delivered), 3)
                 if "min_need" in info:
@@ -757,7 +768,7 @@ class EnergyPlanner:
     # Post processing
     # ------------------------------------------------------------------
     @staticmethod
-    def _postprocess_ev(plan, min_kw, p_nom, prices, deadline, room_h=None, spp: int = 1) -> list[float]:
+    def _postprocess_ev(plan, min_kw, p_nom, prices, deadline, room_h=None, spp: int = 1, first: int = 0) -> list[float]:
         """Remove sub-minimum slots (OCPP cannot charge below ~6 A) without breaking the
         hourly capacity room: top up slots that already charge, else open the cheapest slots
         at minimum power. ``room_h`` is the energy [kWh] left per clock hour for the EV."""
@@ -779,14 +790,14 @@ class EnergyPlanner:
         def free_kw(t: int) -> float:
             return max(0.0, (room[t // spp] - used[t // spp]) / dt)
 
-        for t in sorted((t for t in range(min(deadline, H)) if plan[t] >= min_kw), key=lambda t: prices[t]):
+        for t in sorted((t for t in range(first, min(deadline, H)) if plan[t] >= min_kw), key=lambda t: prices[t]):
             add = max(0.0, min(energy / dt, p_nom - plan[t], free_kw(t)))
             plan[t] += add
             used[t // spp] += add * dt
             energy -= add * dt
             if energy <= 1e-6:
                 return plan
-        for t in sorted((t for t in range(min(deadline, H)) if plan[t] == 0.0), key=lambda t: prices[t]):
+        for t in sorted((t for t in range(first, min(deadline, H)) if plan[t] == 0.0), key=lambda t: prices[t]):
             if energy <= 1e-6:
                 break
             if free_kw(t) < min_kw:
@@ -858,7 +869,7 @@ class EnergyPlanner:
     # Fallback (no solver / solver error)
     # ------------------------------------------------------------------
     def _solve_greedy_fallback(self, result: PlanResult, now, mode, prices, t_out, base, caps, phase_limit_a,
-                               devices, away, spp, profile, ev_delay_penalty) -> None:
+                               devices, away, spp, profile, ev_delay_penalty, past: int = 0) -> None:
         """Deterministic cheapest-slots heuristic covering every device type."""
         H = len(prices)
         dt = 1.0 / spp
@@ -891,7 +902,7 @@ class EnergyPlanner:
             plan = [0.0] * H
             if dtype == DeviceType.EV_CHARGER and dev.get("connected"):
                 dl = self._deadline_index(now, dev.get("finish_by"), H, dt)
-                left = place(dev, plan, [t for t in order if t < dl], float(dev.get("energy_needed_kwh", 0.0)),
+                left = place(dev, plan, [t for t in order if past <= t < dl], float(dev.get("energy_needed_kwh", 0.0)),
                              float(dev.get("min_power_kw", 1.38)))
                 result.unmet[eid] = round(left, 3)
             elif dtype == DeviceType.SWITCH:

@@ -20,6 +20,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from functools import lru_cache
+import calendar
 import statistics
 
 from . import spot_forecast
@@ -164,6 +165,8 @@ class EnergyPriceEngine:
 
         self.selected_tariff_kw: float = 5.0
         self.active_tariff_kw: float = 5.0
+        # 2.23.2: margin below the step, kWh per hour (setting *Capacity Step Buffer*)
+        self.buffer_kwh: float = TARIFF_BUFFER_KWH
         # 2.14.0: a higher step is never taken automatically. The step the month's peaks point to
         # is *pending* until the user accepts it (measurement errors can fake a high peak).
         self.approved_tariff_kw: float = 0.0
@@ -395,43 +398,82 @@ class EnergyPriceEngine:
                           "override_kwh": self.peak_overrides.get(k), "top3": k in top_days} for k in days],
                 "top3_mean_kw": round(self.monthly_max_kw, 3)}
 
-    def hourly_energy_allowance_kwh(self, day: date, buffer_kwh: float = TARIFF_BUFFER_KWH) -> float:
-        """Max kWh an hour on ``day`` may use without increasing the capacity charge.
+    @staticmethod
+    def safe_day_cap_kwh(fixed: list[float], days_left: int, target: float) -> float:
+        """2.23.2: the highest hour every remaining day may reach while the month's top-3 average
+        stays at or below ``target`` (step minus buffer), with the peaks in ``fixed`` already set.
+        The remaining days (at most three of them can be in the top-3) all at the same level.
+        0.0 when the fixed peaks alone already exceed it."""
+        n = max(0, min(3, int(days_left)))
+        top = sorted(fixed, reverse=True)
+        if n == 0:
+            return 0.0
 
-        Cost-neutral rules (no speculation about future days):
-        1. The active step itself (minus buffer) is always allowed.
+        def ok(c: float) -> bool:
+            t = sorted(top + [c] * n, reverse=True)[:3]
+            return sum(t) / 3.0 <= target + 1e-9
+
+        if not ok(0.0):
+            return 0.0
+        lo, hi = 0.0, max(target * 3.0, 1.0)
+        for _ in range(50):
+            mid = (lo + hi) / 2.0
+            lo, hi = (mid, hi) if ok(mid) else (lo, mid)
+        return lo
+
+    def _month_caps(self, day: date, base: float, target: float) -> tuple[float, float]:
+        """(cap for ``day``, cap for each later day of the month).
+
+        Rules (no speculation – never above the step minus buffer for a day not yet spent):
+        1. Every day may reach the level that keeps the month's top-3 average at or below the step
+           minus buffer, given the peaks already set (2.23.2 – an earlier high day, e.g. after a
+           failed pause, lowers it; was: the step minus buffer always).
         2. Today's peak so far is already 'paid' – later hours today may reach it.
-        3. If today's peak would stay at or below the 3rd-highest peak of *other* days,
-           today never enters the top-3, so that level is free as well.
-        While a higher step is pending (not yet accepted) only rule 1 applies: the peaks that
-        point to it may be measurement errors, so the house stays inside the step in use.
+        3. A level at or below the 3rd-highest peak of the finished days never enters the top-3.
         """
-        base = max(0.2, self.active_tariff_kw - buffer_kwh)
+        day_key = day.strftime("%Y-%m-%d")
+        month = day_key[:7]
+        today_peak = self.daily_peaks.get(day_key, 0.0)
+        finished = [v for k, v in self.daily_peaks.items() if k != day_key and k.startswith(month)]
+        third = sorted(finished, reverse=True)[2] if len(finished) >= 3 else 0.0
+        left = calendar.monthrange(day.year, day.month)[1] - day.day + 1
+        c_day = min(base, self.safe_day_cap_kwh(finished, left, target))
+        day_cap = max(0.2, c_day, today_peak, third)
+        c_later = min(base, self.safe_day_cap_kwh(finished + [day_cap], left - 1, target))
+        later_cap = max(0.2, c_later, third)
+        return round(day_cap, 3), round(later_cap, 3)
+
+    def hourly_energy_allowance_kwh(self, day: date, buffer_kwh: float | None = None) -> float:
+        """Max kWh an hour on ``day`` may use without the capacity charge going up (see _month_caps).
+        While a higher step is pending (not yet accepted) only the step in use minus buffer applies:
+        the peaks that point to it may be measurement errors, so the house stays inside the step."""
+        base = max(0.2, self.active_tariff_kw - (self.buffer_kwh if buffer_kwh is None else buffer_kwh))
         if self.pending_tariff_kw > 0:
             return round(base, 3)
-        day_key = day.strftime("%Y-%m-%d")
-        today_peak = self.daily_peaks.get(day_key, 0.0)
-        others = sorted((v for k, v in self.daily_peaks.items() if k != day_key), reverse=True)
-        third_other = others[2] if len(others) >= 3 else 0.0
-        return round(max(base, today_peak, third_other), 3)
+        return self._month_caps(day, base, base)[0]
 
     def hourly_cap_series_72h(self, start_time: datetime, horizon: int = PLANNING_HORIZON_HOURS,
                               step_kw: float | None = None) -> list[float]:
-        """Per-hour kWh allowance for the planner (today uses today's peak, other days the step).
+        """Per-hour kWh allowance for the planner: today's cap, then the cap of the later days.
 
         2.15.0: the step in use (incl. an accepted higher step) only lasts until the month ends –
-        hours in the next month use the *selected* step, as the counters reset at midnight."""
+        hours in the next month use the *selected* step, as the counters reset at midnight.
+        2.23.2: the later days of the month get the level that keeps the top-3 average inside the
+        step (was: the step minus buffer, which a high earlier day could push over the step)."""
         caps: list[float] = []
         today = start_time.date()
-        base = max(0.2, (step_kw or self.active_tariff_kw) - TARIFF_BUFFER_KWH)
-        next_month = max(0.2, self.selected_tariff_kw - TARIFF_BUFFER_KWH)
-        today_cap = max(base, self.hourly_energy_allowance_kwh(today))
+        base = max(0.2, (step_kw or self.active_tariff_kw) - self.buffer_kwh)
+        next_month = max(0.2, self.selected_tariff_kw - self.buffer_kwh)
+        if self.pending_tariff_kw > 0 and step_kw is None:
+            today_cap = later_cap = base
+        else:
+            today_cap, later_cap = self._month_caps(today, base, base)
         for idx in range(horizon):
             d = (start_time + timedelta(hours=idx)).date()
             if (d.year, d.month) != (today.year, today.month):
                 caps.append(next_month)
             else:
-                caps.append(today_cap if d == today else base)
+                caps.append(today_cap if d == today else later_cap)
         return caps
 
     # ------------------------------------------------------------------
