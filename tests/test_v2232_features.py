@@ -51,3 +51,22 @@ def test_capacity_buffer_is_a_setting():
     e2 = _engine([(6, 5.42)])
     e2.buffer_kwh = 0.0
     assert e2.hourly_energy_allowance_kwh(date(2026, 12, 7)) == pytest.approx((15 - 5.42) / 2, abs=1e-3)
+
+
+def test_small_ev_need_is_not_planned_into_a_past_quarter():
+    """Owner's night: 0.75 kWh left at 00:30. The plan starts at 00:00, and the need went into the
+    first quarter (sooner is better) – already over, so nothing was charged and the session ended."""
+    from custom_components.power_controller.const import DeviceType, GridMode, PhasePair
+    from custom_components.power_controller.planner import EnergyPlanner
+    now = datetime(2026, 12, 7, 0, tzinfo=timezone.utc)
+    ev = {"entry_id": "ev", "device_type": DeviceType.EV_CHARGER, "phase_pair": PhasePair.L2_L3,
+          "nominal_power_kw": 7.36, "min_power_kw": 1.38, "plan_priority": 2, "committed": True,
+          "connected": True, "energy_needed_kwh": 0.75, "finish_by": None}
+    prices = [0.75] * 24 + [0.95] * 64 + [0.75] * 32 + [0.95] * 64 + [0.75] * 32 + [0.95] * 72
+    run = lambda m: [i for i, v in enumerate(EnergyPlanner().optimize_72h(      # noqa: E731
+        now, GridMode.HOME, prices, [0.0] * 72, [1.5] * 72, 5.0, 63.0, [ev],
+        hourly_cap_kwh_72h=[4.85] * 72, elapsed_min=m)["ev"]) if v > 0.01]
+    assert run(0) == [0]
+    assert run(31) == [2]                       # 00:30–00:45, the quarter that is running
+    assert run(59) == [3]
+    assert EnergyPlanner.past_slots(31, 4) == 2 and EnergyPlanner.past_slots(31, 1) == 0

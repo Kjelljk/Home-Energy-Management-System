@@ -2075,7 +2075,9 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if self.price_series is None:
             await self.async_run_price_update()
         assert self.price_series is not None
-        now = dt_util.now().replace(minute=0, second=0, microsecond=0)
+        real_now = dt_util.now()
+        now = real_now.replace(minute=0, second=0, microsecond=0)
+        elapsed_min = (real_now - now).total_seconds() / 60.0
         if self.occ_start != now:
             self._update_occupancy(now)
         outdoor = await self._async_outdoor_forecast(now)
@@ -2096,6 +2098,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 min(self.limiters.effective_phase_limits_a().values()),
                 specs, self.arrival_time, self.departure_time, caps, self.priority_profile,
                 ev_delay_penalty=self.control.ev_delay_penalty_nok,
+                elapsed_min=elapsed_min,
             )
         )
         self._apply_plan_result(self.planner.last_result, result_plans)
@@ -2373,8 +2376,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             connected = self.ev_plugged_in(d) and avail is not False
             soc = self._read_float(d.get(CONF_EV_SOC_SENSOR))
             cap_kwh = float((d.get(CONF_EV_BATTERY_KWH) or 75.0))
-            tgt = self.ev_target_soc(eid)
-            need = max(0.0, (tgt - (soc if soc is not None else 50.0)) / 100.0 * cap_kwh)
+            need = self.ev_energy_needed_kwh(eid, d)
             min_soc = self.ev_min_soc.get(eid, 30.0)
             min_need = max(0.0, (min_soc - (soc if soc is not None else 50.0)) / 100.0 * cap_kwh)
             min_dl = ev_min_soc_deadline(self.ev_session_start.get(eid), self.ev_min_since.get(eid)) \
@@ -3603,7 +3605,12 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # pause (2.14.5, TxDefaultProfile since 2.23.0): more charging is planned for this plug-in ->
             # 0 A, Charge Control stays on – the OCPP session, its transaction id and its energy counter
             # continue (SuspendedEVSE). Only when no more charging is planned is the session ended.
-            more = self.ev_plugged_in(d) and self.planned_next_start(eid, now) is not None
+            # 2.23.2: also while the car is still below its target – a plan without a slot right now
+            # must not end the session (the Wallbox goes to Finishing and the charge is not resumed)
+            # (only with a real state-of-charge reading; without one the plan alone decides)
+            below_target = (self._read_float(d.get(CONF_EV_SOC_SENSOR)) is not None
+                            and self.ev_energy_needed_kwh(eid, d) > 0.05)
+            more = self.ev_plugged_in(d) and (self.planned_next_start(eid, now) is not None or below_target)
             if active and more:
                 if self._last_ev_target_a.get(eid) != 0 and may:
                     self._ev_pause_since.setdefault(eid, now)
@@ -3730,6 +3737,12 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         raw = str(st.state)
         info = EV_STATUS_TEXT.get(raw.replace(" ", "").replace("_", "").lower())
         return raw, (info[0] if info else raw.replace("_", " ").capitalize())
+
+    def ev_energy_needed_kwh(self, eid: str, d: dict) -> float:
+        """Energy up to the target state of charge (50 % assumed without a reading), as the planner sees it."""
+        soc = self._read_float(d.get(CONF_EV_SOC_SENSOR))
+        cap_kwh = float(d.get(CONF_EV_BATTERY_KWH) or 75.0)
+        return max(0.0, (self.ev_target_soc(eid) - (soc if soc is not None else 50.0)) / 100.0 * cap_kwh)
 
     def ev_plugged_in(self, d: dict) -> bool:
         raw, _ = self.ev_status(d)

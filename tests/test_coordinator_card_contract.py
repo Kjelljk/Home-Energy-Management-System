@@ -998,6 +998,7 @@ def test_v2144_only_tx_default_profiles_are_sent(coordinator):
         run(NOW + timedelta(minutes=10 * (k + 1)))
     c.allocations["EV"] = DeviceAllocation("EV", 0.0, 0.0, DistStatus.PRIORITIZED)   # stop: charging done
     c.plans_15m["EV"] = []
+    c.ev_energy_needed_kwh = lambda eid, d: 0.0                                       # target reached (2.23.2)
     run(NOW + timedelta(hours=1))
     rates = [x[2] for x in calls if x[1] == "set_charge_rate"]
     assert rates and all("limit_amps" not in r and "limit_watts" not in r for r in rates)
@@ -1133,8 +1134,9 @@ def test_v2145_ev_pause_keeps_charge_control_on_until_done(coordinator):
     calls.clear()
     run(NOW + timedelta(minutes=30))                                       # still paused: nothing more
     assert calls == []
-    # the plan is done (no more charging): 0 A already, Charge Control off
+    # the plan is done (no more charging, target reached): 0 A already, Charge Control off
     c.plans_15m["EV"] = [0.0] * 288
+    c.ev_energy_needed_kwh = lambda eid, d: 0.0
     run(NOW + timedelta(minutes=45))
     assert calls == [("switch", "turn_off", {"entity_id": "switch.charge"})]
 
@@ -2026,4 +2028,30 @@ def test_v2232_stale_power_after_pause_does_not_end_the_session(coordinator):
     st["sensor.status"] = _EvSt("Charging")
     st["sensor.evp"] = _EvSt(7.2, "kW"); st["sensor.evp"].last_updated = NOW + timedelta(minutes=6)
     run(NOW + timedelta(minutes=7))
+    assert calls == [("switch", "turn_off", {"entity_id": "switch.charge"})]
+
+
+def test_v2232_ev_below_target_is_paused_not_stopped_when_the_plan_has_no_slot(coordinator):
+    """79 % of 80 %, nothing planned right now: 0 A with Charge Control on – the session is kept."""
+    import asyncio
+    from custom_components.power_controller.const import DeviceAllocation, DistStatus
+    c = coordinator
+    st = {"switch.charge": _EvSt("on"), "sensor.tx": _EvSt("812"), "sensor.status": _EvSt("Charging"),
+          "sensor.soc": _EvSt(79.0, "%")}
+    calls = _ev_rig(c, st)
+    c.device_entries["EV"].data.update(ev_charge_switch="switch.charge", ev_transaction_sensor="sensor.tx",
+                                       ev_status_sensor="sensor.status", ev_soc_sensor="sensor.soc",
+                                       ev_min_current_a=6, nominal_current_a=32)
+    d = c.device_cfg("EV")
+    c.ev_target_soc = lambda eid: 80.0
+    c.planned_next_start = lambda eid, now=None: None
+    c._last_ev_target_a["EV"] = 16
+    c._last_switch_ts["EV"] = NOW - timedelta(hours=1)
+    c.allocations["EV"] = DeviceAllocation("EV", 0.0, 0.0, DistStatus.HOLD)
+    run = lambda t: asyncio.run(c._actuate_ev_charger(t, "EV", d, {"L1": 32.0, "L2": 32.0, "L3": 32.0}, 10.0))  # noqa: E731
+    run(NOW)
+    assert [_limit(x) for x in calls] == [("TxDefaultProfile", 0)] and "pause" in c._ev_last_action["EV"]
+    st["sensor.soc"], st["sensor.status"] = _EvSt(80.0, "%"), _EvSt("SuspendedEVSE")   # target reached: done
+    calls.clear()
+    run(NOW + timedelta(minutes=15))
     assert calls == [("switch", "turn_off", {"entity_id": "switch.charge"})]

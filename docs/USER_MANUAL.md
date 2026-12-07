@@ -208,7 +208,9 @@ something else*). Only one controller should switch a relay.
 
 Power Controller sends the current as a charging profile (OCPP *TxDefaultProfile*, in amps), switches
 *Charge Control* on to start a session, sends 0 A when the plan pauses, and switches *Charge Control*
-off when the charging for this plug-in is done.
+off when the charging for this plug-in is done. Since 2.23.2, with a state-of-charge sensor, "done"
+means the target is reached: while the car is below it the session is only paused, even when the plan
+has no slot at the moment.
 
 A **pause** (0 A) keeps the session: the charger waits (*SuspendedEVSE*), and the transaction id and the
 session energy continue when charging resumes. If the car still charges after 0 A, Power Controller

@@ -15,6 +15,16 @@
   Capacity step → Capacity Step Buffer* (`number.…_capacity_buffer`, 0–1 kWh, default 0.15). It is
   used for the hour allowance, the plan's hourly caps and the month's top-3 target.
 
+### EV charger: the last part of a charge was dropped
+- The plan starts at the top of the hour. A small remaining need (e.g. 0.75 kWh for the last percent)
+  was planned into the hour's first quarter, also when that quarter was already over – so nothing was
+  left to charge, the session was ended, and the rest only came back when another hour became the
+  cheapest (the owner's car stopped at 79 % of 80 % at 00:30 and waited for 22:00). Quarters of the
+  running hour that are over no longer take EV energy.
+- With a state-of-charge sensor, Charge Control is only switched off when the target is reached (or
+  the car is unplugged). Below the target the charger is paused at 0 A and the session is kept, even
+  when the plan has no slot right now.
+
 ### EV charger: a pause is not mistaken for charging
 - After 0 A the Wallbox stops sending meter values, so its power sensor kept the last reading of the
   ramp-down (e.g. 1.4 kW). The pause check could take that as "still charging" and switch Charge
