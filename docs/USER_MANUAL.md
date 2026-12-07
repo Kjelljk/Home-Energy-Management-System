@@ -214,7 +214,9 @@ A **pause** (0 A) keeps the session: the charger waits (*SuspendedEVSE*), and th
 session energy continue when charging resumes. If the car still charges after 0 A, Power Controller
 switches *Charge Control* off – after 1 minute in safe mode or when the hour or a phase is at risk,
 otherwise after 5 minutes – and sends the notification *EV charger did not pause*. That ends the
-session; a new one starts when charging is planned again.
+session; a new one starts when charging is planned again. Since 2.23.2 only a power or current
+reading reported **after** the 0 A command counts (a paused Wallbox stops sending meter values, so the
+last ramp-down reading stayed on the sensor); without one, the connector status decides.
 
 The profile stays stored on the charger. When you set the charger to *Uncommitted* it is set back to
 the manual current (full current unless you changed it on the card). If you remove Power Controller,
@@ -285,9 +287,15 @@ right now – e.g. "charge the car now".
 The grid tariff's capacity charge is set by the **average of the three highest hours, on three
 different days, in the month**. Power Controller keeps every hour inside the step you choose
 (*Settings → Prices → Grid prices → Capacity step*). The **hour allowance** is the energy one clock
-hour may use without raising the charge: the step minus a small buffer, or more when a higher hour
-is already "paid for" this month. The *Overview* shows the allowance, the energy so far this hour
-and the projection.
+hour may use without raising the charge: the step minus a buffer (*Capacity Step Buffer*, next to
+the capacity step; 0.15 kWh by default, 0–1 kWh since 2.23.2), or more when a
+higher hour is already "paid for" (today's own peak, or a level at or below the third-highest finished
+day). Since 2.23.2 the allowance is **lower** when an earlier day of the month was high: it is the
+level that keeps the average of the three highest days at or below the step minus the buffer even if
+two more days reach it. Example with a 5 kW step, the 0.15 kWh buffer and one day at 5.42 kWh:
+(5.42 + 4.565 + 4.565) / 3 = 4.85, so every later day of that month gets 4.565 kWh. Correcting a
+wrong day (section 9.5.1) raises it again. The *Overview* shows the
+allowance, the energy so far this hour and the projection.
 
 ### 5.4 Main fuse and phases
 

@@ -1995,3 +1995,35 @@ def test_v2230_operator_diff_notification(coordinator):
     keys = [k for k in cond if k.startswith("operator_diff:")]
     assert keys == ["operator_diff:2026-11-25"]
     assert "22:00 meter 0.00 / operator 2.40 kWh" in cond[keys[0]]["message"]
+
+
+def test_v2232_stale_power_after_pause_does_not_end_the_session(coordinator):
+    """A paused Wallbox stops sending meter values; the
+    power sensor keeps e.g. 1.4 kW from the ramp-down. That must not end the session."""
+    import asyncio
+    from custom_components.power_controller.const import DeviceAllocation, DistStatus
+    c = coordinator
+    st = {"switch.charge": _EvSt("on"), "sensor.tx": _EvSt("812"), "sensor.status": _EvSt("Charging"),
+          "sensor.evp": _EvSt(1.4, "kW")}
+    calls = _ev_rig(c, st)
+    c.device_entries["EV"].data.update(ev_charge_switch="switch.charge", ev_transaction_sensor="sensor.tx",
+                                       ev_status_sensor="sensor.status", power_sensor="sensor.evp",
+                                       ev_min_current_a=6, nominal_current_a=32)
+    d = c.device_cfg("EV")
+    c._last_ev_target_a["EV"] = 16
+    c._last_switch_ts["EV"] = NOW - timedelta(hours=1)
+    c.planned_next_start = lambda eid, now: NOW + timedelta(hours=3)
+    c.ev_plugged_in = lambda d: True
+    c.allocations["EV"] = DeviceAllocation("EV", 0.0, 0.0, DistStatus.HOLD)
+    run = lambda t: asyncio.run(c._actuate_ev_charger(t, "EV", d, {"L1": 32.0, "L2": 32.0, "L3": 32.0}, 10.0))  # noqa: E731
+    run(NOW)
+    assert [_limit(x) for x in calls] == [("TxDefaultProfile", 0)]
+    st["sensor.status"] = _EvSt("SuspendedEVSE")             # power sensor not reported again: 1.4 kW stays
+    calls.clear()
+    run(NOW + timedelta(minutes=6))
+    assert calls == [] and "EV" not in c._ev_pause_failed    # session kept
+    # a real reading after the pause that still shows charging does end it
+    st["sensor.status"] = _EvSt("Charging")
+    st["sensor.evp"] = _EvSt(7.2, "kW"); st["sensor.evp"].last_updated = NOW + timedelta(minutes=6)
+    run(NOW + timedelta(minutes=7))
+    assert calls == [("switch", "turn_off", {"entity_id": "switch.charge"})]

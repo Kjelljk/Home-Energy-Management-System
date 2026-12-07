@@ -142,6 +142,17 @@ HUB_NUMBERS: tuple[_HubNumberSpec, ...] = (
         triggers_price=False,
     ),
     _HubNumberSpec(
+        "capacity_buffer",
+        "Capacity Step Buffer",
+        "kWh",
+        0.0,
+        1.0,
+        0.05,
+        lambda c: c.control.tariff_buffer_kwh,
+        lambda c, v: (setattr(c.control, "tariff_buffer_kwh", v), setattr(c.price_engine, "buffer_kwh", v)),
+        triggers_price=False,
+    ),
+    _HubNumberSpec(
         "window_eco_hold",
         "Window Open Eco Hold Delay",
         "min",

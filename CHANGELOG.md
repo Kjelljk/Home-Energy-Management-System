@@ -1,5 +1,26 @@
 # Changelog
 
+## 2.23.2
+
+### Capacity: later days are kept inside the step after a high day
+- The hour allowance used to be the step minus the buffer (4.85 kWh at 5 kW) for every day, even when
+  an earlier day was higher. With one day at 5.42 kWh, two more days at 4.85 would give a top-3 average
+  of 5.04 – over the step. Each remaining day of the month now gets the level that keeps the average at
+  or below the step minus the buffer: (5.42 + 2 × 4.565) / 3 = 4.85, so 4.565 kWh. Today's own peak and
+  a level at or below the 3rd-highest finished day stay allowed as before; it never goes above the step
+  minus the buffer.
+
+### Capacity step buffer is a setting
+- The margin below the step (0.15 kWh per hour) can be changed: *Settings → Prices → Grid prices →
+  Capacity step → Capacity Step Buffer* (`number.…_capacity_buffer`, 0–1 kWh, default 0.15). It is
+  used for the hour allowance, the plan's hourly caps and the month's top-3 target.
+
+### EV charger: a pause is not mistaken for charging
+- After 0 A the Wallbox stops sending meter values, so its power sensor kept the last reading of the
+  ramp-down (e.g. 1.4 kW). The pause check could take that as "still charging" and switch Charge
+  Control off after 5 minutes, which ends the session. Now only a power or current reading reported after the
+  0 A command counts; without one, the connector status (SuspendedEVSE) decides.
+
 ## 2.23.1
 
 ### Panel: the page no longer jumps up

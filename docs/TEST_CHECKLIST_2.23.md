@@ -1,3 +1,9 @@
+# 2.23.2 – checklist
+
+- [ ] Overview → *This hour*: allowed 4.565 kWh (with Dec 6 at 5.42 kWh); the plan's bars stay at or below it on later days.
+- [ ] Settings → Prices → Grid prices: *Capacity Step Buffer* shows 0.15; set 0.25 → *This hour* allowed drops (4.465 with Dec 6 at 5.42) and the plan is made again; the value survives a restart.
+- [ ] EV planned pause: the charger goes to SuspendedEVSE, the power sensor may keep its last value – after 6 min Charge Control is still on, no *did not pause* notification, and charging resumes at the next planned start.
+
 # 2.23.1 – checklist
 
 - [ ] Scroll far down on the Overview, Devices and Settings pages and wait 30 s: the page stays where it is.
