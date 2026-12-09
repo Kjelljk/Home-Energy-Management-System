@@ -1,3 +1,10 @@
+# 2.23.3 – checklist
+
+- [ ] EV a few percent below the target: once it starts, it charges without a break until the target is reached (connector history: one *Charging* period, not a 15-min block).
+- [ ] At the target: Charge Control off, card *stop*.
+- [ ] Settings → General → Limits & command patience: *EV Pause Penalty* 3 NOK and *EV Minimum Charging Block* 1 h; a larger charge planned over two night periods with similar prices shows one block on the card's plan strip. Set the penalty to 0 and the minimum block to 0 → the cheapest hours again (may be split).
+- [ ] Overnight connector history: no *Charging* at hh:59 followed by *SuspendedEVSE* at hh:00.
+
 # 2.23.2 – checklist
 
 - [ ] Overview → *This hour*: allowed 4.565 kWh (with Dec 6 at 5.42 kWh); the plan's bars stay at or below it on later days.

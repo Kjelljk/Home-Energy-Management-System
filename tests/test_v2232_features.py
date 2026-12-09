@@ -68,5 +68,6 @@ def test_small_ev_need_is_not_planned_into_a_past_quarter():
         hourly_cap_kwh_72h=[4.85] * 72, elapsed_min=m)["ev"]) if v > 0.01]
     assert run(0) == [0]
     assert run(31) == [2]                       # 00:30–00:45, the quarter that is running
-    assert run(59) == [3]
+    assert run(59) == [4]                       # 1 min left of the hour: next hour, not a 1-min start
+    assert run(12) == [1]                       # 3 min left of the quarter: the next quarter
     assert EnergyPlanner.past_slots(31, 4) == 2 and EnergyPlanner.past_slots(31, 1) == 0

@@ -44,6 +44,7 @@ from .const import (
     PhasePair,
     PriorityProfile,
     TARIFF_BUFFER_KWH,
+    PLAN_SLOT_MIN_LEFT_MIN,
     phase_pair_conductors,
     power_kw_to_it_phase_amps,
 )
@@ -186,6 +187,8 @@ class EnergyPlanner:
         priority_profile: PriorityProfile | str = PriorityProfile.NORMAL,
         ev_delay_penalty: float = DEFAULT_EV_DELAY_PENALTY,
         elapsed_min: float = 0.0,
+        ev_pause_penalty: float = 0.0,
+        ev_min_block_h: float = 0.0,
     ) -> dict[str, list[float | None]]:
         """Return {entry_id: plan per slot [kW]}. ``prices_72h`` may be hourly (72) or 15-minute
         (288). All other series are hourly. Details are kept in ``self.last_result``."""
@@ -237,6 +240,8 @@ class EnergyPlanner:
             # 2.23.2: the plan starts at the top of the hour; slots of this hour that are over cannot
             # take energy any more (a small EV need was planned into a past quarter and never charged)
             past=self.past_slots(elapsed_min, spp),
+            # 2.23.3: fewer EV charging blocks (each start of a cold battery costs energy and wear)
+            ev_blocks=(max(0.0, float(ev_pause_penalty)), max(0.0, float(ev_min_block_h))),
         )
         t0 = time.perf_counter()
         try:
@@ -259,8 +264,11 @@ class EnergyPlanner:
     # ------------------------------------------------------------------
     @staticmethod
     def past_slots(elapsed_min: float, spp: int) -> int:
-        """Slots of the current hour that have ended, ``elapsed_min`` minutes into the hour."""
-        return max(0, min(spp - 1, int(max(0.0, float(elapsed_min)) // (60.0 / spp))))
+        """Slots of the current hour that cannot take new energy, ``elapsed_min`` minutes into the
+        hour: those that have ended, and the running one when less than PLAN_SLOT_MIN_LEFT_MIN is left
+        (a start for a few minutes only wakes the car)."""
+        n = int((max(0.0, float(elapsed_min)) + PLAN_SLOT_MIN_LEFT_MIN) // (60.0 / spp))
+        return max(0, min(spp, n))
 
     @staticmethod
     def _pad(values: list[float], horizon: int, default: float) -> list[float]:
@@ -454,7 +462,7 @@ class EnergyPlanner:
     # LP model
     # ------------------------------------------------------------------
     def _solve_lp(self, result: PlanResult, now, mode, prices, t_out, base, caps, phase_limit_a, devices,
-                  away, spp, profile, ev_delay_penalty, past: int = 0) -> None:
+                  away, spp, profile, ev_delay_penalty, past: int = 0, ev_blocks=(0.0, 0.0)) -> None:
         H = len(prices)
         dt = 1.0 / spp
         NH = (H + spp - 1) // spp
@@ -655,6 +663,10 @@ class EnergyPlanner:
                 raw[eid] = self._postprocess_ev(raw[eid], float(dev.get("min_power_kw", 1.38)),
                                                 float(dev.get("nominal_power_kw", 1.0)), prices,
                                                 info["deadline"], room_h, spp, first=past)
+                raw[eid] = self._merge_ev_blocks(raw[eid], prices, info["deadline"], room_h, spp,
+                                                 float(dev.get("nominal_power_kw", 1.0)),
+                                                 float(dev.get("min_power_kw", 1.38)),
+                                                 ev_blocks[0], ev_blocks[1], first=past)
                 delivered = sum(raw[eid]) * dt
                 result.unmet[eid] = round(max(0.0, info["need"] - delivered), 3)
                 if "min_need" in info:
@@ -808,6 +820,107 @@ class EnergyPlanner:
         return plan
 
     @staticmethod
+    def ev_blocks(plan: list[float], first: int = 0) -> list[tuple[int, int]]:
+        """Charging blocks of an EV plan: (start, end) slot ranges, end exclusive."""
+        out, start = [], None
+        for t in range(first, len(plan) + 1):
+            on = t < len(plan) and plan[t] > 1e-3
+            if on and start is None:
+                start = t
+            elif not on and start is not None:
+                out.append((start, t))
+                start = None
+        return out
+
+    @staticmethod
+    def _merge_ev_blocks(plan, prices, deadline, room_h, spp, p_nom, min_kw, penalty_nok, min_block_h,
+                         first: int = 0) -> list[float]:
+        """2.23.3: fewer charging blocks. Each start of a (cold) battery costs energy and wear.
+
+        Repeatedly takes the block whose energy is cheapest to move into the other blocks (first
+        filling their slots up to the charger's power, then widening them slot by slot towards the
+        cheaper side) and moves it when
+        1. the block is shorter than ``min_block_h`` – whatever it costs, or
+        2. the extra cost is below ``penalty_nok`` (a pause has to save at least that much).
+        The hour room (allowance minus baseload and the other devices), the charger's minimum power
+        and the deadline are kept; a block that cannot be moved without breaking them stays."""
+        if penalty_nok <= 0 and min_block_h <= 0:
+            return plan
+        H = len(plan)
+        dt = 1.0 / spp
+        NH = (H + spp - 1) // spp
+        room = list(room_h) if room_h is not None else [p_nom] * NH
+        last = min(deadline, H)
+        min_slots = int(math.ceil(min_block_h * spp - 1e-9))
+
+        def relocate(cur: list[float], blk: tuple[int, int]):
+            """(new plan, extra cost NOK) with ``blk`` moved into the other blocks, or None."""
+            new = list(cur)
+            energy = 0.0
+            cost = 0.0
+            for t in range(*blk):
+                energy += new[t] * dt
+                cost -= prices[t] * new[t] * dt
+                new[t] = 0.0
+            used = [0.0] * NH
+            for t in range(H):
+                used[t // spp] += new[t] * dt
+
+            def free_kw(t: int) -> float:
+                return max(0.0, min(p_nom - new[t], (room[t // spp] - used[t // spp]) / dt))
+
+            def put(t: int, kw: float) -> None:
+                nonlocal energy, cost
+                new[t] += kw
+                used[t // spp] += kw * dt
+                energy -= kw * dt
+                cost += prices[t] * kw * dt
+
+            # 1. top up the slots of the other blocks, cheapest first
+            for t in sorted((t for t in range(first, last) if new[t] > 1e-3), key=lambda t: prices[t]):
+                if energy <= 1e-6:
+                    break
+                add = min(free_kw(t), energy / dt)
+                if add > 1e-6:
+                    put(t, add)
+            # 2. widen the other blocks at their edges, the cheaper edge first
+            while energy > 1e-6:
+                edges = set()
+                for a, b in EnergyPlanner.ev_blocks(new, first):
+                    if a - 1 >= first:
+                        edges.add(a - 1)
+                    if b < last:
+                        edges.add(b)
+                edges = [t for t in edges if new[t] <= 1e-3 and free_kw(t) >= min_kw]
+                if not edges:
+                    return None
+                t = min(edges, key=lambda t: (prices[t], t))
+                put(t, min(free_kw(t), max(min_kw, energy / dt)))
+            return new, cost
+
+        plan = list(plan)
+        while True:
+            blocks = EnergyPlanner.ev_blocks(plan, first)
+            if len(blocks) <= 1:
+                return plan
+            best = None
+            for blk in blocks:
+                res = relocate(plan, blk)
+                if res is None:
+                    continue
+                short = (blk[1] - blk[0]) < min_slots
+                key = (0 if short else 1, res[1])
+                if best is None or key < best[0]:
+                    best = (key, res[0])
+            if best is None:
+                return plan
+            (short_rank, extra), new = best
+            if short_rank == 0 or extra < penalty_nok:
+                plan = new
+            else:
+                return plan
+
+    @staticmethod
     def _postprocess_switch(plan, p_nom, prices, now, dt: float = 1.0) -> list[float]:
         """Relays run whole slots: per day keep ceil(energy / slot energy) slots, highest LP share first."""
         H = len(plan)
@@ -869,7 +982,7 @@ class EnergyPlanner:
     # Fallback (no solver / solver error)
     # ------------------------------------------------------------------
     def _solve_greedy_fallback(self, result: PlanResult, now, mode, prices, t_out, base, caps, phase_limit_a,
-                               devices, away, spp, profile, ev_delay_penalty, past: int = 0) -> None:
+                               devices, away, spp, profile, ev_delay_penalty, past: int = 0, ev_blocks=(0.0, 0.0)) -> None:
         """Deterministic cheapest-slots heuristic covering every device type."""
         H = len(prices)
         dt = 1.0 / spp

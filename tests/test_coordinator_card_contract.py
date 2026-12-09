@@ -2055,3 +2055,33 @@ def test_v2232_ev_below_target_is_paused_not_stopped_when_the_plan_has_no_slot(c
     calls.clear()
     run(NOW + timedelta(minutes=15))
     assert calls == [("switch", "turn_off", {"entity_id": "switch.charge"})]
+
+
+def test_v2233_a_running_charge_goes_on_to_the_target(coordinator):
+    """Owner's nights: the plan gave the last percent one 15-min block (0.75 kWh); the cold battery
+    took it without the level rising, and the charger was paused at 79 % of 80 %."""
+    c = coordinator
+    st = {"sensor.status": _EvSt("Charging"), "sensor.soc": _EvSt(79.0, "%")}
+    _ev_rig(c, st)
+    c.device_entries["EV"].data.update(ev_status_sensor="sensor.status", ev_soc_sensor="sensor.soc",
+                                       nominal_power_kw=2.4)
+    d = c.device_cfg("EV")
+    c.committed["EV"] = True
+    c.ev_target_soc = lambda eid: 80.0
+    assert c.ev_planned_kw_now("EV", d, 0.0) == pytest.approx(2.4)      # block over, still charging: go on
+    assert c.ev_planned_kw_now("EV", d, 1.5) == 1.5                     # inside a block: the plan
+    c._last_ev_target_a["EV"] = 10
+    st["sensor.status"] = _EvSt("SuspendedEV")                          # the car pauses a moment: go on
+    assert c.ev_planned_kw_now("EV", d, 0.0) == pytest.approx(2.4)
+    c._ev_car_pause_since["EV"] -= timedelta(minutes=16)                # ... but not for ever
+    assert c.ev_planned_kw_now("EV", d, 0.0) == 0.0
+    st["sensor.status"] = _EvSt("SuspendedEVSE")
+    assert c.ev_planned_kw_now("EV", d, 0.0) == 0.0                     # not charging now: the plan decides
+    assert "EV" not in c._ev_car_pause_since
+    st["sensor.status"], st["sensor.soc"] = _EvSt("Charging"), _EvSt(60.0, "%")
+    assert c.ev_planned_kw_now("EV", d, 0.0) == 0.0                     # 15 kWh left: the plan places it
+    st["sensor.soc"] = _EvSt(80.0, "%")
+    assert c.ev_planned_kw_now("EV", d, 2.4) == 0.0                     # target reached: done
+    c.committed["EV"] = False
+    st["sensor.soc"] = _EvSt(79.0, "%")
+    assert c.ev_planned_kw_now("EV", d, 0.0) == 0.0                     # uncommitted: not Power Controller's

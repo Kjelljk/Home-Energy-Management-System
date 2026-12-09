@@ -33,6 +33,8 @@ class ControlSettings:
     climate_shortfall_c: float = 0.5    # 2.18.0: this far below target in another mode / fan -> set back
     window_eco_hold_min: float = 5.0    # 2.23.0: outdoor window/door open this long -> heaters held at eco (0 = off)
     tariff_buffer_kwh: float = 0.15     # 2.23.2: margin below the capacity step, kWh per hour
+    ev_pause_penalty_nok: float = 3.0   # 2.23.3: a pause between EV charging blocks must save this much
+    ev_min_block_h: float = 1.0         # 2.23.3: EV charging blocks shorter than this are merged
 
     def to_dict(self) -> dict:
         return asdict(self)

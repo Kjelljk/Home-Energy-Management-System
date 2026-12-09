@@ -127,6 +127,9 @@ from .const import (
     EV_PAUSE_VERIFY_S,
     EV_PAUSE_VERIFY_URGENT_S,
     EV_PAUSE_FRESH_S,
+    PLAN_NEXT_HOUR_MIN,
+    EV_FINISH_H,
+    EV_FINISH_CAR_PAUSE_S,
     EV_START_MAX_TRIES,
     EV_START_RETRY_S,
     MIN_OCPP_COMMAND_INTERVAL_S,
@@ -402,6 +405,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._user_change_ts: datetime | None = None         # occupancy / bedroom / mode changed (2.14.5)             # eid -> "HH:MM error" of the last rejected setpoint
         self._ocpp_rejected: dict[str, datetime] = {}
         self._ev_pause_since: dict[str, datetime] = {}        # 2.23.0: 0 A sent, pause being checked
+        self._ev_car_pause_since: dict[str, datetime] = {}    # 2.23.3: car paused itself (SuspendedEV) while finishing
         self._ev_pause_failed: dict[str, tuple[datetime, str]] = {}   # Charge Control switched off as last resort
         self.ev_manual_a: dict[str, int] = {}                 # current for manual start/resume while uncommitted
         # 2.18.0: heater mode / fan – too cold since, last nightly reset (date), last set-back (ts, text)
@@ -2078,6 +2082,10 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         real_now = dt_util.now()
         now = real_now.replace(minute=0, second=0, microsecond=0)
         elapsed_min = (real_now - now).total_seconds() / 60.0
+        if elapsed_min >= PLAN_NEXT_HOUR_MIN:
+            # 2.23.3: the scheduled run at hh:59 plans the hour that is about to start. Planned from
+            # the ending hour, a small EV need went into its last minute: start at hh:59, pause at hh:00.
+            now, elapsed_min = now + timedelta(hours=1), 0.0
         if self.occ_start != now:
             self._update_occupancy(now)
         outdoor = await self._async_outdoor_forecast(now)
@@ -2099,6 +2107,8 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 specs, self.arrival_time, self.departure_time, caps, self.priority_profile,
                 ev_delay_penalty=self.control.ev_delay_penalty_nok,
                 elapsed_min=elapsed_min,
+                ev_pause_penalty=self.control.ev_pause_penalty_nok,
+                ev_min_block_h=self.control.ev_min_block_h,
             )
         )
         self._apply_plan_result(self.planner.last_result, result_plans)
@@ -2743,6 +2753,8 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             hw_safe = self.hotwater_safe_mode(eid, now)
             if hw_safe:
                 planned_now = self.device_nominal_kw(d)
+            if d.get(CONF_DEVICE_TYPE) == DeviceType.EV_CHARGER:
+                planned_now = self.ev_planned_kw_now(eid, d, planned_now)
             dist_inputs.append({
                 "entry_id": eid,
                 "device_type": d[CONF_DEVICE_TYPE],
@@ -3610,7 +3622,9 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # (only with a real state-of-charge reading; without one the plan alone decides)
             below_target = (self._read_float(d.get(CONF_EV_SOC_SENSOR)) is not None
                             and self.ev_energy_needed_kwh(eid, d) > 0.05)
-            more = self.ev_plugged_in(d) and (self.planned_next_start(eid, now) is not None or below_target)
+            # 2.23.3: the target reached (real reading) is done, whatever is left in the plan
+            more = (self.ev_plugged_in(d) and not self.ev_soc_target_reached(eid, d)
+                    and (self.planned_next_start(eid, now) is not None or below_target))
             if active and more:
                 if self._last_ev_target_a.get(eid) != 0 and may:
                     self._ev_pause_since.setdefault(eid, now)
@@ -3737,6 +3751,47 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         raw = str(st.state)
         info = EV_STATUS_TEXT.get(raw.replace(" ", "").replace("_", "").lower())
         return raw, (info[0] if info else raw.replace("_", " ").capitalize())
+
+    def ev_soc_target_reached(self, eid: str, d: dict) -> bool:
+        """A real state-of-charge reading at or above the target."""
+        return (self._read_float(d.get(CONF_EV_SOC_SENSOR)) is not None
+                and self.ev_energy_needed_kwh(eid, d) <= 0.05)
+
+    def ev_finishing(self, eid: str, d: dict) -> bool:
+        """2.23.3: a charge that is running and has little left goes on to the target.
+
+        The plan's energy is an estimate – a cold battery takes energy to warm up before the level
+        rises. A block of exactly the missing 0.75 kWh ended after 15 min at 79 % of 80 %, and each
+        later try started cold again. While the car charges, is below its target (state-of-charge
+        reading) and needs at most EV_FINISH_H at the charger's power, it counts as planned; the
+        hour allowance, fuse and phases still limit it."""
+        if not self.committed.get(eid, False) or self._read_float(d.get(CONF_EV_SOC_SENSOR)) is None:
+            return False
+        if not self.ev_is_charging(eid, d):
+            # the car may pause by itself for a moment (SuspendedEV, e.g. warming the battery): while
+            # Power Controller still offers current that is no reason to pause – for up to
+            # EV_FINISH_CAR_PAUSE_S, after that the car is taken at its word
+            raw, _ = self.ev_status(d)
+            by_car = bool(raw) and raw.replace(" ", "").replace("_", "").lower() == "suspendedev"
+            if not (by_car and self._last_ev_target_a.get(eid, 0) > 0):
+                self._ev_car_pause_since.pop(eid, None)
+                return False
+            since = self._ev_car_pause_since.setdefault(eid, dt_util.now())
+            if (dt_util.now() - since).total_seconds() > EV_FINISH_CAR_PAUSE_S:
+                return False
+        else:
+            self._ev_car_pause_since.pop(eid, None)
+        need = self.ev_energy_needed_kwh(eid, d)
+        return 0.05 < need <= self.device_nominal_kw(d) * EV_FINISH_H
+
+    def ev_planned_kw_now(self, eid: str, d: dict, planned_kw: float) -> float:
+        """The EV's power for the distributor: 0 when the target is reached, the charger's power
+        while a charge finishes (see ev_finishing), else the plan."""
+        if self.ev_soc_target_reached(eid, d):
+            return 0.0
+        if planned_kw < 0.05 and self.ev_finishing(eid, d):
+            return self.device_nominal_kw(d)
+        return planned_kw
 
     def ev_energy_needed_kwh(self, eid: str, d: dict) -> float:
         """Energy up to the target state of charge (50 % assumed without a reading), as the planner sees it."""
@@ -4410,7 +4465,8 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                                    ("number", "window_eco_hold")]),
             ("Limits & command patience", [("number", "internal_limit"), ("number", "cmd_interval"), ("number", "regulated_interval"),
                                            ("number", "ev_min_step"), ("number", "setpoint_min_step"),
-                                           ("number", "ev_delay_penalty")]),
+                                           ("number", "ev_delay_penalty"), ("number", "ev_pause_penalty"),
+                                           ("number", "ev_min_block")]),
         ]
         out = []
         for title, items in groups:
