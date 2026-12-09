@@ -7,7 +7,9 @@
   cold battery takes energy to warm up before its level rises, so the block ended at 79 % and the
   charger was paused, although nothing limited it. A charge that is running, is below the target
   (state-of-charge sensor) and needs at most one hour at the charger's power now goes on until the
-  target is reached. The hour allowance, the main fuse and the phases still limit it.
+  target is reached. The hour allowance, the main fuse and the phases still limit it. The block's end
+  is not a pause: no 0 A is sent and Charge Control stays on. A short pause by the car itself
+  (SuspendedEV, up to 15 minutes) while current is offered does not end it either.
 - When the state of charge reaches the target, charging ends (Charge Control off) even if the plan
   still had energy for it.
 

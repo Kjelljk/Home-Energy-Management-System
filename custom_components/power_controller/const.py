@@ -53,6 +53,7 @@ EV_PAUSE_FRESH_S = 20             # 2.23.2: a power/current reading counts for t
 PLAN_NEXT_HOUR_MIN = 55.0         # 2.23.3: a plan made this late in the hour starts with the next hour
 PLAN_SLOT_MIN_LEFT_MIN = 5.0      # 2.23.3: a quarter with less time left than this takes no new EV energy
 EV_FINISH_H = 1.0                 # 2.23.3: a running charge with at most this long left at the charger's power goes on to the target
+EV_FINISH_CAR_PAUSE_S = 900       # 2.23.3: ... also while the car pauses by itself (SuspendedEV) this long
 EV_PAUSE_VERIFY_S = 300            # ... after a planned pause
 EV_START_MAX_TRIES = 3             # ... then give up (notification) until the restart pause has passed
 MIN_OCPP_COMMAND_INTERVAL_S = 15   # 15 seconds between set_charge_rate calls

@@ -2070,8 +2070,14 @@ def test_v2233_a_running_charge_goes_on_to_the_target(coordinator):
     c.ev_target_soc = lambda eid: 80.0
     assert c.ev_planned_kw_now("EV", d, 0.0) == pytest.approx(2.4)      # block over, still charging: go on
     assert c.ev_planned_kw_now("EV", d, 1.5) == 1.5                     # inside a block: the plan
+    c._last_ev_target_a["EV"] = 10
+    st["sensor.status"] = _EvSt("SuspendedEV")                          # the car pauses a moment: go on
+    assert c.ev_planned_kw_now("EV", d, 0.0) == pytest.approx(2.4)
+    c._ev_car_pause_since["EV"] -= timedelta(minutes=16)                # ... but not for ever
+    assert c.ev_planned_kw_now("EV", d, 0.0) == 0.0
     st["sensor.status"] = _EvSt("SuspendedEVSE")
     assert c.ev_planned_kw_now("EV", d, 0.0) == 0.0                     # not charging now: the plan decides
+    assert "EV" not in c._ev_car_pause_since
     st["sensor.status"], st["sensor.soc"] = _EvSt("Charging"), _EvSt(60.0, "%")
     assert c.ev_planned_kw_now("EV", d, 0.0) == 0.0                     # 15 kWh left: the plan places it
     st["sensor.soc"] = _EvSt(80.0, "%")

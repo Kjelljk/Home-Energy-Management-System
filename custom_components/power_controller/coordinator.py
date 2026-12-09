@@ -129,6 +129,7 @@ from .const import (
     EV_PAUSE_FRESH_S,
     PLAN_NEXT_HOUR_MIN,
     EV_FINISH_H,
+    EV_FINISH_CAR_PAUSE_S,
     EV_START_MAX_TRIES,
     EV_START_RETRY_S,
     MIN_OCPP_COMMAND_INTERVAL_S,
@@ -404,6 +405,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._user_change_ts: datetime | None = None         # occupancy / bedroom / mode changed (2.14.5)             # eid -> "HH:MM error" of the last rejected setpoint
         self._ocpp_rejected: dict[str, datetime] = {}
         self._ev_pause_since: dict[str, datetime] = {}        # 2.23.0: 0 A sent, pause being checked
+        self._ev_car_pause_since: dict[str, datetime] = {}    # 2.23.3: car paused itself (SuspendedEV) while finishing
         self._ev_pause_failed: dict[str, tuple[datetime, str]] = {}   # Charge Control switched off as last resort
         self.ev_manual_a: dict[str, int] = {}                 # current for manual start/resume while uncommitted
         # 2.18.0: heater mode / fan – too cold since, last nightly reset (date), last set-back (ts, text)
@@ -3761,10 +3763,22 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         later try started cold again. While the car charges, is below its target (state-of-charge
         reading) and needs at most EV_FINISH_H at the charger's power, it counts as planned; the
         hour allowance, fuse and phases still limit it."""
-        if not self.committed.get(eid, False) or not self.ev_is_charging(eid, d):
+        if not self.committed.get(eid, False) or self._read_float(d.get(CONF_EV_SOC_SENSOR)) is None:
             return False
-        if self._read_float(d.get(CONF_EV_SOC_SENSOR)) is None:
-            return False
+        if not self.ev_is_charging(eid, d):
+            # the car may pause by itself for a moment (SuspendedEV, e.g. warming the battery): while
+            # Power Controller still offers current that is no reason to pause – for up to
+            # EV_FINISH_CAR_PAUSE_S, after that the car is taken at its word
+            raw, _ = self.ev_status(d)
+            by_car = bool(raw) and raw.replace(" ", "").replace("_", "").lower() == "suspendedev"
+            if not (by_car and self._last_ev_target_a.get(eid, 0) > 0):
+                self._ev_car_pause_since.pop(eid, None)
+                return False
+            since = self._ev_car_pause_since.setdefault(eid, dt_util.now())
+            if (dt_util.now() - since).total_seconds() > EV_FINISH_CAR_PAUSE_S:
+                return False
+        else:
+            self._ev_car_pause_since.pop(eid, None)
         need = self.ev_energy_needed_kwh(eid, d)
         return 0.05 < need <= self.device_nominal_kw(d) * EV_FINISH_H
 
