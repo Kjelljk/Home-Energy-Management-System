@@ -44,6 +44,7 @@ from .const import (
     PhasePair,
     PriorityProfile,
     TARIFF_BUFFER_KWH,
+    PLAN_SLOT_MIN_LEFT_MIN,
     phase_pair_conductors,
     power_kw_to_it_phase_amps,
 )
@@ -259,8 +260,11 @@ class EnergyPlanner:
     # ------------------------------------------------------------------
     @staticmethod
     def past_slots(elapsed_min: float, spp: int) -> int:
-        """Slots of the current hour that have ended, ``elapsed_min`` minutes into the hour."""
-        return max(0, min(spp - 1, int(max(0.0, float(elapsed_min)) // (60.0 / spp))))
+        """Slots of the current hour that cannot take new energy, ``elapsed_min`` minutes into the
+        hour: those that have ended, and the running one when less than PLAN_SLOT_MIN_LEFT_MIN is left
+        (a start for a few minutes only wakes the car)."""
+        n = int((max(0.0, float(elapsed_min)) + PLAN_SLOT_MIN_LEFT_MIN) // (60.0 / spp))
+        return max(0, min(spp, n))
 
     @staticmethod
     def _pad(values: list[float], horizon: int, default: float) -> list[float]:

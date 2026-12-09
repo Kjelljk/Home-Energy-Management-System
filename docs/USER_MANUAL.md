@@ -210,7 +210,9 @@ Power Controller sends the current as a charging profile (OCPP *TxDefaultProfile
 *Charge Control* on to start a session, sends 0 A when the plan pauses, and switches *Charge Control*
 off when the charging for this plug-in is done. Since 2.23.2, with a state-of-charge sensor, "done"
 means the target is reached: while the car is below it the session is only paused, even when the plan
-has no slot at the moment.
+has no slot at the moment. Since 2.23.3 a charge that is running and has at most about an hour left
+goes on until the target is reached, also past the end of its planned block (a cold battery takes some
+energy to warm up before its level rises); the hour allowance, fuse and phases still limit it.
 
 A **pause** (0 A) keeps the session: the charger waits (*SuspendedEVSE*), and the transaction id and the
 session energy continue when charging resumes. If the car still charges after 0 A, Power Controller

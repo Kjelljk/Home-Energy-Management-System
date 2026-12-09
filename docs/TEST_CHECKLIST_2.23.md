@@ -1,3 +1,9 @@
+# 2.23.3 – checklist
+
+- [ ] EV a few percent below the target: once it starts, it charges without a break until the target is reached (connector history: one *Charging* period, not a 15-min block).
+- [ ] At the target: Charge Control off, card *stop*.
+- [ ] Overnight connector history: no *Charging* at hh:59 followed by *SuspendedEVSE* at hh:00.
+
 # 2.23.2 – checklist
 
 - [ ] Overview → *This hour*: allowed 4.565 kWh (with Dec 6 at 5.42 kWh); the plan's bars stay at or below it on later days.

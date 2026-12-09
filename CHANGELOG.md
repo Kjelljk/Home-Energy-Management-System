@@ -1,5 +1,23 @@
 # Changelog
 
+## 2.23.3
+
+### EV charger: a started charge goes on to the target
+- The plan gave the last percent (79 → 80 %) one 15-minute block of exactly the missing 0.75 kWh. A
+  cold battery takes energy to warm up before its level rises, so the block ended at 79 % and the
+  charger was paused, although nothing limited it. A charge that is running, is below the target
+  (state-of-charge sensor) and needs at most one hour at the charger's power now goes on until the
+  target is reached. The hour allowance, the main fuse and the phases still limit it.
+- When the state of charge reaches the target, charging ends (Charge Control off) even if the plan
+  still had energy for it.
+
+### EV charger: no one-minute starts at hh:59
+- The scheduled plan at hh:59 was made from the start of the hour that was ending. Since 2.23.2 the
+  running quarter could take energy, so a small need went into the last minute of the hour: the
+  charger started at hh:59 and paused at hh:00, every hour of the night. A plan made 55 minutes or
+  more into the hour now starts with the next hour, and a quarter with less than 5 minutes left takes
+  no new EV energy.
+
 ## 2.23.2
 
 ### Capacity: later days are kept inside the step after a high day
