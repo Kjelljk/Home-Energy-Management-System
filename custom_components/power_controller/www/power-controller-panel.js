@@ -59,6 +59,8 @@ const PCP_HELP = {
   setpoint_min_step: "A climate setpoint is only changed when the new value differs by at least this many degrees.",
   climate_shortfall: "A controlled heater may stay in another mode or fan speed (e.g. Low or Silent for less noise) as long as the room keeps its temperature. If the room is this far below its target for 30 minutes, Power Controller sets the normal mode and fan (Configure the device: e.g. heat / auto) again and sends a warning.",
   climate_reset_hour: "Every night at this hour every controlled heater gets its normal mode and fan again (e.g. heat / auto), so a quiet setting is not forgotten.",
+  ev_pause_penalty: "Each pause between two EV charging blocks means one more stop and start (wear on the charger, and a cold battery spends energy warming up again). The plan only splits a charge when the split saves more than this, NOK per extra pause. 0 = cheapest hours only.",
+  ev_min_block: "EV charging blocks shorter than this are always merged into the next block, whatever the price (a short block spends much of its energy warming the battery). A charge smaller than one block stays one short block, and a running charge with little left goes on to the target. 0 = off.",
   ev_delay_penalty: "For EVs without a deadline. Waiting is free for the first 24 hours (the cheapest hours tonight/tomorrow are simply used). Only waiting beyond 24 h costs this much per kWh and hour, so charging is not postponed for days to save a few øre. 2 øre/kWh/h: waiting 10 h beyond 24 h must save more than 20 øre/kWh.",
 };
 const PCP_OPT_HELP = {

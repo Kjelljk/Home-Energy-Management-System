@@ -214,6 +214,18 @@ has no slot at the moment. Since 2.23.3 a charge that is running and has at most
 goes on until the target is reached, also past the end of its planned block (a cold battery takes some
 energy to warm up before its level rises); the hour allowance, fuse and phases still limit it.
 
+**Fewer charging blocks (2.23.3).** Every pause means one more stop and start: wear on the charger, and
+a cold battery spends energy warming up again. Two settings under *Settings → General → Limits &
+command patience* keep a charge in few, long blocks:
+
+| Setting | Default | Effect |
+|---|---|---|
+| EV Pause Penalty | 3 NOK | A charge is only split when the split saves more than this per extra pause. 0 = cheapest hours only. |
+| EV Minimum Charging Block | 1 h | Blocks shorter than this are merged into another block whatever the price. A charge smaller than one block stays one short block. 0 = off. |
+
+The hour allowance, main fuse, phases and a deadline still decide: a block that cannot be merged
+within them stays as it is.
+
 A **pause** (0 A) keeps the session: the charger waits (*SuspendedEVSE*), and the transaction id and the
 session energy continue when charging resumes. If the car still charges after 0 A, Power Controller
 switches *Charge Control* off – after 1 minute in safe mode or when the hour or a phase is at risk,

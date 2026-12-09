@@ -2107,6 +2107,8 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 specs, self.arrival_time, self.departure_time, caps, self.priority_profile,
                 ev_delay_penalty=self.control.ev_delay_penalty_nok,
                 elapsed_min=elapsed_min,
+                ev_pause_penalty=self.control.ev_pause_penalty_nok,
+                ev_min_block_h=self.control.ev_min_block_h,
             )
         )
         self._apply_plan_result(self.planner.last_result, result_plans)
@@ -4463,7 +4465,8 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                                    ("number", "window_eco_hold")]),
             ("Limits & command patience", [("number", "internal_limit"), ("number", "cmd_interval"), ("number", "regulated_interval"),
                                            ("number", "ev_min_step"), ("number", "setpoint_min_step"),
-                                           ("number", "ev_delay_penalty")]),
+                                           ("number", "ev_delay_penalty"), ("number", "ev_pause_penalty"),
+                                           ("number", "ev_min_block")]),
         ]
         out = []
         for title, items in groups:

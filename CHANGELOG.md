@@ -13,6 +13,19 @@
 - When the state of charge reaches the target, charging ends (Charge Control off) even if the plan
   still had energy for it.
 
+### EV charger: fewer charging blocks
+- Two new settings (*Settings → General → Limits & command patience*):
+  - **EV Pause Penalty** (NOK, default 3): the plan only splits a charge into separate blocks when the
+    split saves more than this per extra pause. Two night periods with nearly the same price now give
+    one block instead of two.
+  - **EV Minimum Charging Block** (h, default 1): a block shorter than this is always merged into
+    another block, whatever the price – a short block spends much of its energy warming a cold battery.
+    A charge smaller than one block stays one short block.
+- The blocks are merged after the plan is made: the energy of a block is moved into the other blocks
+  (their slots first, then widening them at the cheaper edge). The hour allowance, the charger's
+  minimum power and a deadline are kept; a block that cannot be moved within them stays. 0 turns
+  each rule off.
+
 ### EV charger: no one-minute starts at hh:59
 - The scheduled plan at hh:59 was made from the start of the hour that was ending. Since 2.23.2 the
   running quarter could take energy, so a small need went into the last minute of the hour: the
