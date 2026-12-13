@@ -14,7 +14,7 @@
  * Data: websocket "power_controller/overview" every 10 s; recorder history/statistics every 60 s.
  * Styling: Home Assistant theme variables only. No external dependencies.
  */
-const PCP_VERSION = "2.23.3";
+const PCP_VERSION = "2.24.0";
 const PCP_IMG = "/power_controller_frontend/img";
 const PCP_COLORS = ["#f97316", "#8b5cf6", "#06b6d4", "#22c55e", "#ec4899", "#eab308", "#3b82f6", "#14b8a6", "#ef4444", "#a855f7"];
 const PCP_STATUS = {
@@ -60,6 +60,12 @@ const PCP_HELP = {
   climate_shortfall: "A controlled heater may stay in another mode or fan speed (e.g. Low or Silent for less noise) as long as the room keeps its temperature. If the room is this far below its target for 30 minutes, Power Controller sets the normal mode and fan (Configure the device: e.g. heat / auto) again and sends a warning.",
   climate_reset_hour: "Every night at this hour every controlled heater gets its normal mode and fan again (e.g. heat / auto), so a quiet setting is not forgotten.",
   ev_pause_penalty: "Each pause between two EV charging blocks means one more stop and start (wear on the charger, and a cold battery spends energy warming up again). The plan only splits a charge when the split saves more than this, NOK per extra pause. 0 = cheapest hours only.",
+  log_days: "How many days of the decision log are kept on this Home Assistant (about 3–6 MB per day; the download is packed to about a tenth). 0 = no log. The log is only written locally; it leaves the machine only when you download it below.",
+  ev_opt_min: "The plan charges at this current or more where the hour allowance has room: a car spends a roughly fixed power on battery heating and electronics while it charges, so a low current loses a large share of the energy (in the cold up to a quarter). Lower currents are only used to keep a charge going instead of pausing it. While charging, unused room in the hour also tops the car up to this current.",
+  ev_opt_max: "Above this current the losses grow again (heat in cables and battery). The plan stays at or below it unless the hours are too few for the charge.",
+  ev_loss_warm: "Share of the energy from the grid that does not end up in the battery when charging at the optimal current at +15 °C outdoors. The plan buys this much extra energy. 0 = no loss counted.",
+  ev_loss_cold: "The same at −10 °C (in between it is interpolated from the outdoor forecast). Right after plug-in the battery is still warm from driving: the warm value is used, moving to the cold one over 3 hours without charging.",
+  comfort_tolerance: "How far below the comfort temperature a room may be when a comfort period starts (and during it). Below that the plan pays a very high price, so the warm-up starts early enough even when the morning hours are dear. Within the tolerance the room's priority decides. Smaller = warmer mornings, more energy.",
   ev_min_block: "EV charging blocks shorter than this are always merged into the next block, whatever the price (a short block spends much of its energy warming the battery). A charge smaller than one block stays one short block, and a running charge with little left goes on to the target. 0 = off.",
   ev_delay_penalty: "For EVs without a deadline. Waiting is free for the first 24 hours (the cheapest hours tonight/tomorrow are simply used). Only waiting beyond 24 h costs this much per kWh and hour, so charging is not postponed for days to save a few øre. 2 øre/kWh/h: waiting 10 h beyond 24 h must save more than 20 øre/kWh.",
 };
@@ -491,6 +497,9 @@ class PowerControllerPanel extends HTMLElement {
             Sensors, devices and zones are under Settings → Devices &amp; services.</div></div>
             <a class="btn" href="/config/integrations/integration/power_controller">Open integration settings</a></div></div>
           <div class="setg" id="setg"></div>
+          <div class="card mb" id="dlog"><div class="hd"><div><h2>Decision log</h2><div class="hint">What the plan intended, what the distributor granted and what each device did – one line per minute, plus every new plan and every EV start / pause. Download it and hand it over for an evaluation of how Power Controller reaches its targets. The files stay on this Home Assistant (<code>/config/power_controller_log</code>); how many days are kept is set above (<i>Decision Log Days</i>, 0 = off).</div></div></div>
+            <div class="dlrow"><label>Days <select id="dldays"><option>1</option><option selected>3</option><option>7</option><option>14</option></select></label>
+            <button type="button" class="btn" id="dlbtn">Download log</button><span class="hint" id="dlinfo"></span></div></div>
           </div>
           <div data-subv="sch" hidden><div id="houseb"></div><div class="setg tzg" id="schb"></div></div>
           <div data-subv="prs" hidden>
@@ -598,6 +607,7 @@ class PowerControllerPanel extends HTMLElement {
       this._renderPrio();
     }));
     r.getElementById("both").addEventListener("click", (e) => { this._both = !this._both; e.currentTarget.setAttribute("aria-checked", this._both); this._renderPrio(); });
+    r.getElementById("dlbtn").addEventListener("click", () => this._downloadLog());
     r.getElementById("reset").addEventListener("click", () => { this._order = null; this._renderPrio(); r.getElementById("toast").textContent = ""; });
     r.getElementById("apply").addEventListener("click", () => this._applyPrio());
     this._bindPrioList();
@@ -1124,9 +1134,39 @@ class PowerControllerPanel extends HTMLElement {
   }
 
   // ------------------------------------------------------------------ SETTINGS
+  // 2.24.0: decision log – list the days on disk, download them as one .jsonl.gz
+  async _logInfo() {
+    if (this._logInfoTs && Date.now() - this._logInfoTs < 60e3) return;
+    this._logInfoTs = Date.now();
+    const el = this.shadowRoot.getElementById("dlinfo"); if (!el) return;
+    try {
+      const r = await this._hass.callWS({ type: "power_controller/decision_log" });
+      const mb = (r.files || []).reduce((a, f) => a + f.bytes, 0) / 1e6;
+      el.textContent = r.days > 0 ? `${(r.files || []).length} day(s) on disk · ${mb.toFixed(1)} MB` : "Off (Decision Log Days = 0)";
+    } catch (e) { el.textContent = ""; }
+  }
+
+  async _downloadLog() {
+    const days = this.shadowRoot.getElementById("dldays")?.value || "3";
+    this._say("Preparing the decision log …");
+    try {
+      const res = await this._hass.fetchWithAuth(`/api/power_controller/decision_log?days=${encodeURIComponent(days)}`);
+      if (!res.ok) throw new Error(`${res.status} ${await res.text()}`);
+      const blob = await res.blob();
+      const cd = res.headers.get("Content-Disposition") || "";
+      const name = (/filename="([^"]+)"/.exec(cd) || [])[1] || "power_controller_log.jsonl.gz";
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob); a.download = name;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 10e3);
+      this._say(`Decision log downloaded (${(blob.size / 1e6).toFixed(1)} MB).`);
+    } catch (e) { this._say(`Download failed: ${e?.message || e}`); }
+  }
+
   _renderSettings(d) {
     const box = this.shadowRoot.getElementById("setg");
     if (!box) return;
+    this._logInfo();
     const active = this.shadowRoot.activeElement;
     const typing = active && ["INPUT", "SELECT"].includes(active.tagName);
     if (!(typing && box.contains(active))) this._renderSettingFields(d, box);
@@ -2856,6 +2896,7 @@ class PowerControllerPanel extends HTMLElement {
     svg.zoomable{touch-action:pan-y;cursor:grab}svg.zoomable:active{cursor:grabbing}
     .zrs{position:absolute;bottom:10px;right:12px;z-index:3;font:inherit;font-size:11.5px;border-radius:8px;padding:4px 10px;border:1px solid var(--divider-color);background:var(--card-background-color);color:var(--primary-text-color);cursor:pointer}
     .card{position:relative}
+    .dlrow{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-top:8px}
     .zhint{font-size:11px;color:var(--secondary-text-color);margin-top:4px}
     [hidden]{display:none!important}
     </style>`;

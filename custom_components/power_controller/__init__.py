@@ -375,7 +375,68 @@ def _register_websocket(hass: HomeAssistant) -> None:
         connection.send_result(msg["id"], coordinator.report_payload(msg["period"]))
 
     websocket_api.async_register_command(hass, ws_report)
+
+    @websocket_api.require_admin
+    @websocket_api.websocket_command({vol.Required("type"): "power_controller/decision_log"})
+    @websocket_api.async_response
+    async def ws_decision_log(hass: HomeAssistant, connection, msg: dict) -> None:
+        """2.24.0: the decision log's days on disk (panel download card)."""
+        coordinator = get_hub_coordinator(hass)
+        if coordinator is None:
+            connection.send_error(msg["id"], "not_loaded", "Power Controller hub is not loaded")
+            return
+        files = await hass.async_add_executor_job(coordinator.decision_log.files)
+        connection.send_result(msg["id"], {"days": coordinator.decision_log.days, "files": files})
+
+    websocket_api.async_register_command(hass, ws_decision_log)
+    try:
+        hass.http.register_view(DecisionLogView())
+    except Exception:  # noqa: BLE001
+        _LOGGER.warning("Power Controller decision log download could not be registered", exc_info=True)
     hass.data[f"{DOMAIN}_ws"] = True
+
+
+try:
+    from homeassistant.components.http import HomeAssistantView as _View
+except ImportError:  # pragma: no cover – tests without the http component
+    _View = object
+
+
+class DecisionLogView(_View):
+    """2.24.0: download the decision log (admins only) as one gzip'ed JSONL file."""
+
+    url = "/api/power_controller/decision_log"
+    name = "api:power_controller:decision_log"
+    requires_auth = True
+
+    async def get(self, request):
+        from aiohttp import web
+        from homeassistant.util import dt as dt_util
+
+        from .coordinator import get_hub_coordinator
+
+        try:
+            from homeassistant.helpers.http import KEY_HASS
+            hass = request.app[KEY_HASS]
+        except (ImportError, KeyError):
+            hass = request.app["hass"]
+        user = request.get("hass_user")
+        if user is None or not user.is_admin:
+            return web.Response(status=401, text="Admins only")
+        coordinator = get_hub_coordinator(hass)
+        if coordinator is None:
+            return web.Response(status=404, text="Power Controller hub is not loaded")
+        try:
+            days = max(1, min(60, int(request.query.get("days", "3"))))
+        except ValueError:
+            days = 3
+        log = coordinator.decision_log
+        today = dt_util.now().date()
+        lines = log.take_lines()
+        await hass.async_add_executor_job(log.write, lines, today)
+        data = await hass.async_add_executor_job(log.export_gz, days, today)
+        return web.Response(body=data, content_type="application/gzip", headers={
+            "Content-Disposition": f'attachment; filename="power_controller_log_{today.isoformat()}_{days}d.jsonl.gz"'})
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:

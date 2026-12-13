@@ -1,5 +1,80 @@
 # Changelog
 
+## 2.24.0
+
+### Plan: never above the hour allowance
+- Switches (relays) run in whole 15-minute slots. The plan rounded their energy up to whole slots
+  after the optimisation without looking at the hour allowance, so an hour could be planned at e.g.
+  5.3 kWh with an allowance of 4.85 – bars above the line in the plan diagrams. A whole slot is now only
+  placed where the hour has room for it. An EV's share that no longer fits after that gives back its
+  dearest part first, and that energy is planned again elsewhere.
+
+### Heating: comfort tolerance
+- New setting **Comfort Tolerance At Start** (°C, default 0.5, *Settings → General → Heating comfort*):
+  how far below the comfort temperature a room may be when a comfort period starts (and during it).
+  Below that the plan pays a very high price per °C and hour, so a slow heater (e.g. a heat pump on a
+  cold night) is kept warm enough overnight instead of being planned to reach comfort hours after the
+  period starts. Within the tolerance the room's priority decides, as before. Bedrooms still wait for
+  the wake-up while someone sleeps.
+- The learned warm-up margin now also learns from mornings where the plan expected to land within the
+  tolerance (before, a plan that expected to be more than 0.3 °C short was skipped – so a late plan
+  never taught the room to start earlier).
+
+### EV charger: one even current through the hour
+- When the hour allowance leaves little room for the car (e.g. 2.3 kWh per hour at night), the plan
+  put each hour's EV energy into one or two quarters at full power: charging and pausing inside every
+  hour. Each hour's energy is now spread over the whole hour as one even (lower) current, so the charge
+  runs on through the night. A small amount for one hour gets a few quarters next to the neighbouring
+  charging hour. An hour is only reshaped when that costs less than the **EV Pause Penalty** (15-minute
+  prices can differ within the hour).
+- A charge that is running now is no longer paused by a new plan to continue later for a small
+  saving: the later block is moved to go on from now when that costs less than the pause penalty.
+
+### EV charger: charging losses and the optimal current range
+- New settings (*Settings → General → EV charging*): **EV Optimal Current From** (A, default 16), **EV
+  Optimal Current To** (A, default 25), **EV Charging Loss Warm** (%, default 8, at +15 °C) and **EV
+  Charging Loss Cold** (%, default 20, at −10 °C).
+- The plan now buys the charging loss: the energy needed for the battery (from the state of charge) is
+  divided by the efficiency from the outdoor temperature forecast. Right after plug-in the battery is
+  still warm from driving (the warm value), moving to the outdoor-based value over 3 hours without
+  charging. Before, the plan bought only the battery energy, so the car ended below its target and the
+  rest was planned again as small blocks.
+- The plan charges at the optimal current or more where the hour allowance has room: the ends of a
+  block give up their weakest quarters to the rest of the block (blocks only get shorter, no new
+  pause). Above the optimal "to" current the plan pays a little extra (more losses). Lower currents
+  are only used to keep a charge going instead of pausing it.
+- While charging, room in the hour that nobody else uses tops the car up to the optimal current.
+- The EV settings are collected in the new group **EV charging** (pause penalty, minimum block, delay
+  penalty and current minimum step moved there).
+
+### EV charger: calmer control while charging
+- The EV's share of the hour used the house load *right now*. A heat pump or oven switching on and
+  off made the charger pause and resume with it. The house load is now averaged over the last 5
+  minutes (shorter near the end of the hour); the phase protection still uses the instantaneous
+  currents.
+- After a pause for the hour allowance the charge resumes only with 2 A of margin above the minimum
+  current, so the next small load does not pause it again at once.
+- The card's EV details list the last starts, pauses, resumes and stops with the reason (plan, hour
+  allowance, phase current, safe mode, target reached). They are kept over a restart and written to
+  the log.
+
+### Decision log
+- New: Power Controller writes what the plan intended, what the distributor granted and what each
+  device did – one line per minute (averaged over the 10-second cycles), a snapshot of every new plan
+  (per device the next 24 hours, with its inputs and the settings) and every EV start / pause / resume
+  / stop with the reason. Daily files in `/config/power_controller_log/`, kept **Decision Log Days**
+  (default 14, 0 = off).
+- *Settings → General → Decision log*: download the last 1–14 days as one packed file
+  (`.jsonl.gz`, admins only) to hand over for an evaluation. Nothing leaves Home Assistant otherwise.
+
+### Object card
+- The EV deadline (**Ready by**) is set with date and time, and shown with its date
+  (e.g. "ready Sun 14.12 07:00").
+- Heaters: the external room sensor (or floor sensor) is shown in the card's top line – the reading
+  the plan and the regulator use – with the device's own reading next to it ("room 20.8 °C → 22.0 °C ·
+  device 22.5 °C"). Before, the top line showed the device's own reading and the room sensor was only
+  in the regulator details.
+
 ## 2.23.3
 
 ### EV charger: a started charge goes on to the target

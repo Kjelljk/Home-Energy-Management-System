@@ -2085,3 +2085,62 @@ def test_v2233_a_running_charge_goes_on_to_the_target(coordinator):
     c.committed["EV"] = False
     st["sensor.soc"] = _EvSt(79.0, "%")
     assert c.ev_planned_kw_now("EV", d, 0.0) == 0.0                     # uncommitted: not Power Controller's
+
+
+def test_v2240_decision_log_minutes_plan_and_export(coordinator, tmp_path):
+    """2.24.0: one averaged line per minute with plan / grant / reality per device, a plan snapshot,
+    gzip export of the last days, old days removed."""
+    import asyncio
+    import gzip
+    from datetime import date
+    from custom_components.power_controller import coordinator as cmod
+    from custom_components.power_controller.decision_log import DecisionLog
+
+    class _St:
+        def __init__(self, s, unit="kW"):
+            self.state, self.attributes, self.last_updated = str(s), {"unit_of_measurement": unit}, NOW
+    st = {"sensor.grid": _St(3.0)}
+    old_get = coordinator.hass.states.get
+    coordinator.hass.states = type("S", (), {"get": staticmethod(lambda e: st.get(e) or old_get(e))})()
+    coordinator.hub_entry.data["active_power_sensor"] = "sensor.grid"
+    coordinator.hass.async_create_task = lambda c: getattr(c, "close", lambda: None)()
+    coordinator.hass.async_add_executor_job = lambda f, *a: f(*a)
+    coordinator.hass.services = type("Sv", (), {"has_service": lambda *a: False})()
+    coordinator.schedule_save = lambda: None
+    coordinator.committed.update(HP=False, EV=False)
+    coordinator.decision_log = DecisionLog(str(tmp_path), 14)
+    clock = {"t": NOW}
+    real_now = cmod.dt_util.now
+    cmod.dt_util.now = lambda: clock["t"]
+    cmod.dt_util.utcnow = lambda: clock["t"]
+    try:
+        for i in range(14):                               # 11:20:00 … 11:22:10 every 10 s
+            clock["t"] = NOW + timedelta(seconds=10 * i)
+            st["sensor.grid"].last_updated = clock["t"]
+            asyncio.run(coordinator._async_update_data())
+        coordinator._log_plan(NOW, [4.85] * 72, [1.0] * 72, [-3.0] * 72)
+        coordinator.ev_event("EV", NOW, "pause", "hour allowance used by the rest of the house")
+        coordinator.decision_log.write(coordinator.decision_log.take_lines(), NOW.date())
+    finally:
+        cmod.dt_util.now = real_now
+    path = tmp_path / "power_controller_log" / f"{NOW.date().isoformat()}.jsonl"
+    lines = [json.loads(x) for x in path.read_text().splitlines()]
+    mins = [x for x in lines if x["k"] == "min"]
+    assert [m["t"][-5:] for m in mins] == ["11:20", "11:21"]            # 11:22 still open
+    m = mins[0]
+    assert m["grid_kw"] == pytest.approx(3.0) and "allow" in m and "ph" in m
+    hp = m["dev"]["Heat Pump"]
+    assert hp["room_c"] == pytest.approx(20.6) and "plan_kw" in hp and "grant_kw" in hp and "live_kw" in hp
+    assert "soc" in m["dev"]["Elbillader"]
+    plan = next(x for x in lines if x["k"] == "plan")
+    assert plan["caps"][0] == 4.85 and "Heat Pump" in plan["dev"] and plan["settings"]["log_days"] == 14.0
+    ev = next(x for x in lines if x["k"] == "event")
+    assert ev["kind"] == "ev_pause" and ev["dev"] == "Elbillader"
+    # export and cleanup
+    data = gzip.decompress(coordinator.decision_log.export_gz(3, NOW.date())).decode()
+    assert data.count("\n") == len(lines)
+    old = tmp_path / "power_controller_log" / "2026-10-01.jsonl"
+    old.write_text("{}\n")
+    coordinator.decision_log.cleanup(NOW.date())
+    assert not old.exists() and path.exists()
+    assert date.fromisoformat(coordinator.decision_log.files()[0]["day"]) == NOW.date()

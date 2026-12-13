@@ -12,7 +12,7 @@
  * Styling: only Home Assistant theme variables – follows the active (custom) theme.
  * No external dependencies.
  */
-const PC_CARD_VERSION = "2.23.3";
+const PC_CARD_VERSION = "2.24.0";
 
 const PC_STATUS = {
   running: { label: "Running", color: "var(--success-color, #43a047)", pulse: true },
@@ -66,6 +66,10 @@ const PC_MODE_ICON = {
 const pcEsc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const pcNum = (v) => (v === null || v === undefined || v === "" || isNaN(Number(v)) ? null : Number(v));
 const pcHHMM = (d) => `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+// 2.24.0: a deadline always with its date, e.g. "Sun 14.12 07:00"
+const pcWhen = (d) => `${d.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "numeric" })} ${pcHHMM(d)}`;
+// value for <input type="datetime-local"> in local time
+const pcLocalInput = (d) => { const p = (x) => String(x).padStart(2, "0"); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`; };
 const pcTitle = (s) => String(s || "").replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase());
 
 class PowerControllerObjectCard extends HTMLElement {
@@ -223,7 +227,7 @@ class PowerControllerObjectCard extends HTMLElement {
     const fmt = (st) => (st ? (this._hass.formatEntityState ? this._hass.formatEntityState(st) : st.state) : "");
     if (t === "ev_charger") {
       const soc = pcNum(a.soc);
-      const fin = a.deadline_enabled !== false && a.finish_by ? pcHHMM(new Date(a.finish_by)) : null;
+      const fin = a.deadline_enabled !== false && a.finish_by ? pcWhen(new Date(a.finish_by)) : null;
       return `${a.connector_status_text ? `${a.connector_status_text} · ` : ""}${soc === null ? "–" : soc.toFixed(0)} % · target ${pcNum(this._val("target_soc", a.target_soc)) ?? "–"} %${fin ? ` by ${fin}` : " · no deadline"}${a.connected === false && !a.connector_status_text ? " · unplugged" : ""}`;
     }
     if (t === "appliance") {
@@ -236,11 +240,18 @@ class PowerControllerObjectCard extends HTMLElement {
       ? `Running${pcNum(a.remaining_min) !== null ? ` · ≈ ${Math.max(1, a.remaining_min)} min left` : ""}`
       : `Off · ${pcNum(a.runs_per_day) ?? 0}× per day · ${(pcNum(a.run_kwh) ?? 0).toFixed(2)} kWh per run`;
     if (t === "switch") return `${ctrl ? fmt(ctrl) : "–"} · ${(pcNum(a.live_kw) ?? 0).toFixed(1)} kW`;
-    const cur = pcNum(ctrl?.attributes?.current_temperature) ?? pcNum(a.current_temp);
     const tgt = pcNum(ctrl?.attributes?.temperature);
     const mode = ctrl ? fmt(ctrl) : "–";
     const air = pcNum(a.air_temp);              // 2.22.0: floor heating – the room air next to the floor reading
-    return `${mode}${cur !== null ? ` · ${a.floor_sensor_mode ? "floor " : ""}${cur.toFixed(1)} °C` : ""}${tgt !== null && ctrl?.state !== "off" ? ` → ${tgt.toFixed(1)} °C` : ""}${air !== null ? ` · air ${air.toFixed(1)} °C` : ""}`;
+    const own = pcNum(ctrl?.attributes?.current_temperature);
+    // 2.24.0: a heater's external room (or floor) sensor is what the plan and the regulator use –
+    // shown first, live from HA; the device's own reading next to it
+    const roomId = t === "climate_heating" ? this._ents().room_temp : null;
+    const ext = roomId && roomId !== this._controlId() ? (this._num(roomId) ?? pcNum(a.current_temp)) : null;
+    const cur = ext ?? own ?? pcNum(a.current_temp);
+    const lbl = ext !== null ? (a.floor_sensor_mode ? "floor " : "room ") : (a.floor_sensor_mode ? "floor " : "");
+    const dev = ext !== null && own !== null && Math.abs(own - ext) >= 0.05 ? ` · device ${own.toFixed(1)} °C` : "";
+    return `${mode}${cur !== null ? ` · ${lbl}${cur.toFixed(1)} °C` : ""}${tgt !== null && ctrl?.state !== "off" ? ` → ${tgt.toFixed(1)} °C` : ""}${dev}${air !== null ? ` · air ${air.toFixed(1)} °C` : ""}`;
   }
 
   _distDetail(a) {
@@ -289,7 +300,7 @@ class PowerControllerObjectCard extends HTMLElement {
       return `Runtime today <b>${done.toFixed(1)} of ${req.toFixed(0)} h</b>${n ? ` · ${n.running_now ? "running until" : "next"} ${n.running_now ? `<b>${pcHHMM(new Date(n.end))}</b>` : span}` : ""}`;
     }
     if (t === "ev_charger") {
-      const fin = a.deadline_enabled !== false && a.finish_by ? ` · ready <b>${pcHHMM(new Date(a.finish_by))}</b>` : " · no deadline (cheapest, as soon as sensible)";
+      const fin = a.deadline_enabled !== false && a.finish_by ? ` · ready <b>${pcWhen(new Date(a.finish_by))}</b>` : " · no deadline (cheapest, as soon as sensible)";
       const pf = a.planned_finish ? new Date(a.planned_finish) : null;
       const done = pf ? ` · done ≈ <b>${pf.toDateString() === new Date().toDateString() ? "" : `${pf.toLocaleDateString(undefined, { weekday: "short" })} `}${pcHHMM(pf)}</b>${a.planned_target_reached === false ? " (target not reached)" : ""}` : "";
       if (!n) return `No charging planned${fin}`;
@@ -386,7 +397,12 @@ class PowerControllerObjectCard extends HTMLElement {
     if (v.limit !== null) rows.push(["Car current limit", `${v.limit.toFixed(0)} A`]);
     rows.push([`Power (${this._srcText(L.src)})`, `${L.kw.toFixed(2)} kW`]);
     if (v.session !== null) rows.push(["Energy this session", `${v.session.toFixed(2)} kWh`]);
-    return `<div class="gv evi">${rows.map(([k, val]) => `<span>${pcEsc(k)}</span><b>${pcEsc(val)}</b>`).join("")}</div>`;
+    if (Array.isArray(a.opt_current_a) && a.opt_current_a.length === 2) rows.push(["Optimal current", `${a.opt_current_a[0]}–${a.opt_current_a[1]} A`]);
+    // 2.24.0: the last starts / pauses / resumes with the reason Power Controller had
+    const ev = Array.isArray(a.ev_events) ? a.ev_events.slice(-6).reverse() : [];
+    const evh = ev.length ? `<div class="gv evi evlog">${ev.map((x) => { const t = new Date(x.ts);
+      return `<span>${pcEsc(`${t.toDateString() === new Date().toDateString() ? "" : `${t.toLocaleDateString(undefined, { weekday: "short" })} `}${pcHHMM(t)} ${x.kind}`)}</span><b>${pcEsc(x.reason || "")}</b>`; }).join("")}</div>` : "";
+    return `<div class="gv evi">${rows.map(([k, val]) => `<span>${pcEsc(k)}</span><b>${pcEsc(val)}</b>`).join("")}</div>${evh}`;
   }
 
   /* sensor problems of other device types (e.g. water heater sensor dead / hot-water safe mode) */
@@ -549,7 +565,8 @@ class PowerControllerObjectCard extends HTMLElement {
         f = this._stepper("runtime", this._val("runtime", a.runtime_required_h), "h", "Required runtime per day", 0);
       } else if (t === "ev_charger") {
         const soc = pcNum(a.soc), tgt = pcNum(this._val("target_soc", a.target_soc)) ?? 80;
-        const fin = a.finish_by ? pcHHMM(new Date(a.finish_by)) : "07:00";
+        // 2.24.0: date and time; without a deadline the next 07:00 is offered
+        const fin = a.finish_by ? pcLocalInput(new Date(a.finish_by)) : (() => { const d = new Date(); d.setHours(7, 0, 0, 0); if (d <= new Date()) d.setDate(d.getDate() + 1); return pcLocalInput(d); })();
         f = `${this._evWarnHtml(a)}<div><div class="socb"><i style="width:${soc ?? 0}%"></i><em style="left:${tgt}%"></em></div>
              <div class="sl"><span>${soc === null ? "–" : soc.toFixed(0)} % now</span><span>target ${tgt} %</span></div></div>
              <details class="evd" ${this._detailsOpen() ? "open" : ""}><summary><span>Details</span><em>${pcEsc(this._evSummary(a))}</em></summary>
@@ -558,7 +575,7 @@ class PowerControllerObjectCard extends HTMLElement {
              ${this._evSensors(a)}
              ${e.car_current_limit ? this._stepper("car_limit", this._val("car_limit", a.car_current_limit_a), "A", "Car current limit", 0) : ""}
              <div class="row2">${e.target_soc ? this._stepper("target_soc", tgt, "%", a.target_soc_source === "car" ? "Car target" : "Target", 0) : ""}
-             ${e.finish_by ? `<label class="sel${a.deadline_enabled === false ? " dim" : ""}"><ha-icon icon="mdi:clock-check-outline"></ha-icon><span class="sr">Ready by</span><input type="time" data-act="finish" value="${fin}" aria-label="Ready by" ${a.deadline_enabled === false ? "disabled" : ""}></label>` : ""}</div>
+             ${e.finish_by ? `<label class="sel${a.deadline_enabled === false ? " dim" : ""}"><ha-icon icon="mdi:clock-check-outline"></ha-icon><span class="sr">Ready by</span><input type="datetime-local" data-act="finish" value="${fin}" aria-label="Ready by (date and time)" ${a.deadline_enabled === false ? "disabled" : ""}></label>` : ""}</div>
              <div class="chips">${e.deadline_enabled ? `<button type="button" class="chip2" data-act="tog" data-key="deadline_enabled" aria-pressed="${a.deadline_enabled !== false}"><ha-icon icon="mdi:clock-end"></ha-icon>${a.deadline_enabled !== false ? "Deadline on" : "No deadline"}</button>` : ""}
              ${e.min_soc_enabled ? `<button type="button" class="chip2" data-act="tog" data-key="min_soc_enabled" aria-pressed="${!!a.min_soc_enabled}"><ha-icon icon="mdi:battery-clock-outline"></ha-icon>Min ${pcNum(a.min_soc) ?? 30} %${a.min_soc_enabled && a.min_soc_deadline ? ` by ${new Date(a.min_soc_deadline).toLocaleDateString(undefined, { weekday: "short" })} ${pcHHMM(new Date(a.min_soc_deadline))}` : a.min_soc_enabled ? " within 24 h" : " off"}</button>` : ""}</div>
              </div></details>`;
@@ -755,13 +772,21 @@ class PowerControllerObjectCard extends HTMLElement {
     else if (key === "op") this._call("water_heater", "set_operation_mode", { entity_id: ctrl.entity_id, operation_mode: v });
   }
 
-  _setFinish(hhmm, entityId) {
-    if (!entityId || !/^\d{2}:\d{2}$/.test(hhmm)) return;
-    const [h, m] = hhmm.split(":").map(Number);
-    const d = new Date(); d.setSeconds(0, 0); d.setHours(h, m);
-    if (d <= new Date()) d.setDate(d.getDate() + 1);   // next occurrence
+  _setFinish(val, entityId) {
+    if (!entityId) return;
+    let d;
+    const dt = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(val || "");
+    if (dt) {
+      // 2.24.0: date and time from the datetime field (a time that is over moves to the next day)
+      d = new Date(Number(dt[1]), Number(dt[2]) - 1, Number(dt[3]), Number(dt[4]), Number(dt[5]), 0, 0);
+      while (d <= new Date()) d.setDate(d.getDate() + 1);
+    } else if (/^\d{2}:\d{2}$/.test(val || "")) {
+      const [h, m] = val.split(":").map(Number);
+      d = new Date(); d.setSeconds(0, 0); d.setHours(h, m);
+      if (d <= new Date()) d.setDate(d.getDate() + 1);   // next occurrence
+    } else return;
     const p = (x) => String(x).padStart(2, "0");
-    this._call("datetime", "set_value", { entity_id: entityId, datetime: `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(h)}:${p(m)}:00` });
+    this._call("datetime", "set_value", { entity_id: entityId, datetime: `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:00` });
   }
 
   _css() {
@@ -814,6 +839,8 @@ class PowerControllerObjectCard extends HTMLElement {
       details.gov summary{cursor:pointer;font-weight:600;color:var(--ink)}
       .gv{display:grid;grid-template-columns:1fr auto;gap:4px 12px;margin:8px 0 6px;font-variant-numeric:tabular-nums}
       .gv span{color:var(--mut)}
+      .gv.evlog{font-size:12px;border-top:1px solid var(--divider-color,rgba(127,127,127,.2));padding-top:6px}
+      .gv.evlog b{font-weight:500;text-align:right}
       .sl{display:flex;justify-content:space-between;font-size:10.5px;color:var(--mut);margin-top:3px}
       .nxt,.hint{font-size:12px;color:var(--mut)}
       .nxt{margin-top:6px}.nxt b{color:var(--ink);font-weight:600}

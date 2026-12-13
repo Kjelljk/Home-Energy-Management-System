@@ -60,6 +60,7 @@ class PowerDistributor:
         self.pi_diag: dict[str, dict] = {}
         self.last_edges: list[dict] = []        # lending: {"from", "to", "kw"} ("from": None = free headroom)
         self.last_summary: dict = {}
+        self.last_ev_limit: str | None = None   # 2.24.0: "phase" / "allowance" / "grant" – what set the last EV current
 
     def distribute(
         self,
@@ -232,6 +233,28 @@ class PowerDistributor:
                     reason="blocked" if dev.get("_was_planned") else "not planned",
                 )
 
+        # 2.24.0: a charging EV below its optimal current gets the room nobody else uses, up to the
+        # optimal current (a low current loses a large share to battery heating). Never above the
+        # hour budget or the phases.
+        for dev in ordered:
+            eid = dev["entry_id"]
+            al = allocations.get(eid)
+            opt_kw = float(dev.get("opt_min_kw", 0.0) or 0.0)
+            if (al is None or DeviceType(dev["device_type"]) != DeviceType.EV_CHARGER
+                    or al.allowed_kw <= 0.0 or al.allowed_kw >= opt_kw - 1e-3):
+                continue
+            p1, p2 = phase_pair_conductors(dev.get("phase_pair", PhasePair.L1_L2))
+            extra = min(opt_kw - al.allowed_kw, max(0.0, total_kw),
+                        it_phase_amps_to_power_kw(max(0.0, min(total_a[p1], total_a[p2]))),
+                        float(dev.get("nominal_power_kw", opt_kw)) - al.allowed_kw)
+            if extra > 0.05:
+                ea = power_kw_to_it_phase_amps(extra)
+                total_kw -= extra
+                total_a[p1] -= ea
+                total_a[p2] -= ea
+                al.allowed_kw = round(al.allowed_kw + extra, 3)
+                al.allowed_amps = round(power_kw_to_it_phase_amps(al.allowed_kw), 2)
+
         # actual amount lent per lender (only what borrowers really took)
         for lender in lenders:
             taken = round(lender[2] - lender[1], 3)
@@ -274,6 +297,7 @@ class PowerDistributor:
         min_ev_a: int = 6,
         max_ev_a: int = 32,
         ramp: bool = True,
+        resume_margin_a: int = 0,
     ) -> int:
         """Direct feed-forward EV current calculation with instant drop and slewed upward ramp."""
         ev_amps_now = power_kw_to_it_phase_amps(ev_live_power_kw)
@@ -290,7 +314,14 @@ class PowerDistributor:
         tariff_safe_a = power_kw_to_it_phase_amps(tariff_rem_kw)
 
         raw_target_a = min(float(max_ev_a), phase_safe_a, tariff_safe_a)
+        self.last_ev_limit = ("phase" if phase_safe_a <= min(float(max_ev_a), tariff_safe_a)
+                              else "allowance" if tariff_safe_a < float(max_ev_a) else "grant")
         if raw_target_a < float(min_ev_a):
+            return 0
+        # 2.24.0: from a pause, only resume when there is some margin above the minimum (never more
+        # than the grant itself) – otherwise the next small load pauses it again
+        if prev_target_a < min_ev_a and resume_margin_a > 0 \
+                and raw_target_a < min(float(max_ev_a), float(min_ev_a + resume_margin_a)):
             return 0
 
         target_int = int(raw_target_a)
