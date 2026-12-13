@@ -285,6 +285,17 @@ HUB_NUMBERS: tuple[_HubNumberSpec, ...] = (
         triggers_price=False,
     ),
     _HubNumberSpec(
+        "log_days",
+        "Decision Log Days",
+        "d",
+        0.0,
+        60.0,
+        1.0,
+        lambda c: c.control.log_days,
+        lambda c, v: (setattr(c.control, "log_days", v), setattr(c.decision_log, "days", int(v))),
+        triggers_price=False,
+    ),
+    _HubNumberSpec(
         "vat",
         "VAT",
         "%",

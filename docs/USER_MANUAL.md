@@ -522,13 +522,22 @@ All object cards, grouped by type.
 ### Settings
 | Sub-page | What is there |
 |---|---|
-| **General** | house settings (Mode, Occupancy, Priority profile, Departure and Arrival time, baseload), heating comfort, heater mode & fan, EV charging, limits and command patience – each with a **?** help text |
+| **General** | house settings (Mode, Occupancy, Priority profile, Departure and Arrival time, baseload), heating comfort, heater mode & fan, EV charging, limits and command patience, decision log – each with a **?** help text |
 | **Schedules** | the **house schedule** and Power Controller's own schedules (section 10) |
 | **Presence** | link your presence automation (section 10.4) |
 | **Priorities** | planning and distribution order (drag and drop) |
 | **Prices** | **Energy price** (price model, VAT, comparison, Norgespris / strømstøtte lists), **Grid prices** (capacity step, *Is a higher step worth it?*, grid tariff lists), **Supplier mark-up** (agreements) – section 9 |
 | **Learned models** | thermal models per zone, hot-water models, appliance program registers (with your own program names) |
 | **Notifications** | receivers, *Errors only* per receiver, test message, message log (section 11) |
+
+**Decision log (2.24.0).** Power Controller keeps a log of its own decisions: one line per minute
+with the price, the hour allowance and the energy used so far, the grid power and the phase currents,
+and per device what the plan wanted, what the distributor granted and what the device did (room
+temperature, target, setpoint, the car's state of charge and current, …). Every new plan is stored as a
+snapshot of the next 24 hours with its inputs, and every EV start or pause with its reason. The files
+are in `/config/power_controller_log/` (one per day, about 3–6 MB) and are kept *Decision Log Days*
+(default 14, 0 = off). *Settings → General → Decision log → Download log* gives the last 1–14 days as
+one packed file to hand over for an evaluation of how well the targets are met.
 
 ---
 
@@ -550,7 +559,8 @@ manual_modes: [heat, "off"]                  # which of the device's modes are o
 
 **What the card shows:**
 
-- **Header** – name, state, and the *Committed* badge (tap to switch).
+- **Header** – name, state, and the *Committed* badge (tap to switch). For a heater the state line shows
+  the room (or floor) sensor first – the reading the plan uses – and the device's own reading after it.
 - **Status** – Running, Waiting, Blocked, Shedding, Priority now … and power now / power granted.
 - **Plan strip (24 h)** – bars: planned kWh per hour. For heaters: **green line** = target temperature
   (comfort / eco / out-of-town), **white line** = planned setpoint (higher than the target before a

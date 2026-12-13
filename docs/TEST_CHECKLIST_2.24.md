@@ -17,3 +17,11 @@ Restart Home Assistant after the update and hard-refresh the browser.
 - [ ] Card → EV Details: *Optimal current 16–25 A* and the list of the last starts / pauses / resumes with a reason. After a night, check the reasons of any pause (plan, hour allowance, phase current, safe mode).
 - [ ] A heat pump or oven switching on while the car charges: the car's current goes down, it does not pause for a short load.
 - [ ] Card *Ready by*: a date and time field; set tomorrow 07:30 → the summary shows e.g. "ready Mon 15.12 07:30".
+
+## Heater card
+- [ ] A heater with an external room sensor: the card's top line shows "room 20.8 °C → … · device 22.5 °C" without opening the details; it changes when the room sensor changes.
+
+## Decision log
+- [ ] Settings → General → Decision log: *Decision Log Days* 14; after a few minutes the card shows "1 day(s) on disk · … MB".
+- [ ] *Download log* (3 days) gives `power_controller_log_<date>_3d.jsonl.gz`; it opens as text with `min`, `plan` and `event` lines.
+- [ ] Set Decision Log Days to 0 → "Off"; no new lines are written.

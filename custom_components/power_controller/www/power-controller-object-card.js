@@ -240,11 +240,18 @@ class PowerControllerObjectCard extends HTMLElement {
       ? `Running${pcNum(a.remaining_min) !== null ? ` · ≈ ${Math.max(1, a.remaining_min)} min left` : ""}`
       : `Off · ${pcNum(a.runs_per_day) ?? 0}× per day · ${(pcNum(a.run_kwh) ?? 0).toFixed(2)} kWh per run`;
     if (t === "switch") return `${ctrl ? fmt(ctrl) : "–"} · ${(pcNum(a.live_kw) ?? 0).toFixed(1)} kW`;
-    const cur = pcNum(ctrl?.attributes?.current_temperature) ?? pcNum(a.current_temp);
     const tgt = pcNum(ctrl?.attributes?.temperature);
     const mode = ctrl ? fmt(ctrl) : "–";
     const air = pcNum(a.air_temp);              // 2.22.0: floor heating – the room air next to the floor reading
-    return `${mode}${cur !== null ? ` · ${a.floor_sensor_mode ? "floor " : ""}${cur.toFixed(1)} °C` : ""}${tgt !== null && ctrl?.state !== "off" ? ` → ${tgt.toFixed(1)} °C` : ""}${air !== null ? ` · air ${air.toFixed(1)} °C` : ""}`;
+    const own = pcNum(ctrl?.attributes?.current_temperature);
+    // 2.24.0: a heater's external room (or floor) sensor is what the plan and the regulator use –
+    // shown first, live from HA; the device's own reading next to it
+    const roomId = t === "climate_heating" ? this._ents().room_temp : null;
+    const ext = roomId && roomId !== this._controlId() ? (this._num(roomId) ?? pcNum(a.current_temp)) : null;
+    const cur = ext ?? own ?? pcNum(a.current_temp);
+    const lbl = ext !== null ? (a.floor_sensor_mode ? "floor " : "room ") : (a.floor_sensor_mode ? "floor " : "");
+    const dev = ext !== null && own !== null && Math.abs(own - ext) >= 0.05 ? ` · device ${own.toFixed(1)} °C` : "";
+    return `${mode}${cur !== null ? ` · ${lbl}${cur.toFixed(1)} °C` : ""}${tgt !== null && ctrl?.state !== "off" ? ` → ${tgt.toFixed(1)} °C` : ""}${dev}${air !== null ? ` · air ${air.toFixed(1)} °C` : ""}`;
   }
 
   _distDetail(a) {

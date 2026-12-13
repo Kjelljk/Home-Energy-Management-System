@@ -58,9 +58,22 @@
   allowance, phase current, safe mode, target reached). They are kept over a restart and written to
   the log.
 
+### Decision log
+- New: Power Controller writes what the plan intended, what the distributor granted and what each
+  device did – one line per minute (averaged over the 10-second cycles), a snapshot of every new plan
+  (per device the next 24 hours, with its inputs and the settings) and every EV start / pause / resume
+  / stop with the reason. Daily files in `/config/power_controller_log/`, kept **Decision Log Days**
+  (default 14, 0 = off).
+- *Settings → General → Decision log*: download the last 1–14 days as one packed file
+  (`.jsonl.gz`, admins only) to hand over for an evaluation. Nothing leaves Home Assistant otherwise.
+
 ### Object card
 - The EV deadline (**Ready by**) is set with date and time, and shown with its date
   (e.g. "ready Sun 14.12 07:00").
+- Heaters: the external room sensor (or floor sensor) is shown in the card's top line – the reading
+  the plan and the regulator use – with the device's own reading next to it ("room 20.8 °C → 22.0 °C ·
+  device 22.5 °C"). Before, the top line showed the device's own reading and the room sensor was only
+  in the regulator details.
 
 ## 2.23.3
 

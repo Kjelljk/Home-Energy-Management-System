@@ -242,6 +242,11 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         super().__init__(hass, _LOGGER, name=DOMAIN, update_interval=timedelta(seconds=10))
         self.hub_entry = hub_entry
         self.store = PowerControllerStore(hass)
+        # 2.24.0: decision log (plan vs. distribution vs. reality, per minute) for evaluations
+        from .decision_log import DecisionLog
+        cfg = getattr(hass, "config", None)
+        self.decision_log = DecisionLog(cfg.path() if cfg is not None else None, days=14)
+        self._log_flush_min: str | None = None
 
         self.price_engine = EnergyPriceEngine()
         self.limiters = GridAndTariffLimiters()
@@ -804,6 +809,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.presence = PresenceSettings.from_dict(settings.get("presence"))
         self.control = ControlSettings.from_dict(settings.get("control"))
         self.price_engine.buffer_kwh = max(0.0, min(1.0, float(self.control.tariff_buffer_kwh)))
+        self.decision_log.days = max(0, int(self.control.log_days))
         self.inner_doors = zone_doors.parse_doors(settings.get("inner_doors"))
         self.eco_hold_off = {str(x) for x in (settings.get("eco_hold_off") or []) if x}
 
@@ -991,6 +997,13 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             store.pop(entry_id, None)
 
     async def async_shutdown(self) -> None:
+        try:
+            self.decision_log._flush_minute()
+            lines = self.decision_log.take_lines()
+            if lines:
+                await self.hass.async_add_executor_job(self.decision_log.write, lines, dt_util.now().date())
+        except Exception:  # noqa: BLE001
+            _LOGGER.debug("Decision log: final write failed", exc_info=True)
         for unsub in self._unsubs + self._grid_unsubs:
             unsub()
         self._unsubs.clear()
@@ -2122,6 +2135,10 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.plan_start = now
         self.last_plan_ts = dt_util.now()
         self.plan_baseload_72h = list(self.baseload_72h)
+        try:
+            self._log_plan(real_now, caps, prices, outdoor)
+        except Exception:  # noqa: BLE001 – the log must never disturb the plan
+            _LOGGER.debug("Decision log: plan snapshot failed", exc_info=True)
         self.total_plan_72h = [
             round(self.baseload_72h[t] + sum(float(p[t]) for p in self.plans_72h.values() if t < len(p) and p[t] is not None), 3)
             for t in range(PLANNING_HORIZON_HOURS)
@@ -2799,6 +2816,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             except Exception:  # noqa: BLE001 – one bad device must not stop the loop
                 _LOGGER.exception("Actuation failed for %s", eid)
         await self._async_run_notifications(now)
+        self._log_cycle(now, budget_kw)
         return self._build_state_snapshot()
 
     def _update_day_counters(self, dt_s: float) -> None:
@@ -3723,6 +3741,124 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 self.ev_event(eid, now, "resume", f"{target_a} A")
             await self._send_ev_limit(eid, d, target_a, now)
 
+    # ------------------------------------------------------------------ decision log (2.24.0)
+    def _log_name(self, eid: str) -> str:
+        entry = self.device_entries.get(eid)
+        return entry.title if entry is not None else eid
+
+    def _log_price_now(self, now: datetime) -> float | None:
+        ps = self.price_series
+        if ps is None or not ps.timestamps:
+            return None
+        if ps.total_price_15m:
+            i = int((now - ps.timestamps[0]).total_seconds() // 900)
+            return ps.total_price_15m[i] if 0 <= i < len(ps.total_price_15m) else None
+        i = int((now - ps.timestamps[0]).total_seconds() // 3600)
+        return ps.total_price_72h[i] if 0 <= i < len(ps.total_price_72h) else None
+
+    def _log_device(self, now: datetime, eid: str) -> dict:
+        """One device's line: what the plan wants now, what it was granted, what it does."""
+        d = self.device_cfg(eid)
+        dtype = d.get(CONF_DEVICE_TYPE)
+        idx = self.slot_idx(now)
+        al = self.allocations.get(eid)
+        rec: dict[str, Any] = {
+            "type": dtype, "com": bool(self.committed.get(eid)),
+            "plan_kw": float(value_at(self.plans_15m.get(eid), idx) or 0.0),
+            "grant_kw": al.allowed_kw if al else 0.0,
+            "live_kw": self.get_device_live_power_kw(eid),
+            "st": (al.status.value if hasattr(al.status, "value") else str(al.status)) if al else None,
+            "why": al.reason if al else None,
+        }
+        raw = self.plan_slots
+        if dtype == DeviceType.CLIMATE_HEATING:
+            ctrl = self.hass.states.get(d.get(CONF_TARGET_ENTITY) or "")
+            rec.update(room_c=self._read_float(d.get(CONF_ROOM_TEMP_SENSOR)),
+                       target_c=value_at(raw.targets.get(eid), idx) if raw else None,
+                       pred_c=value_at(raw.predicted_temps.get(eid), idx) if raw else None,
+                       plan_sp_c=value_at(raw.setpoints.get(eid), idx) if raw else None,
+                       dev_sp_c=ctrl.attributes.get("temperature") if ctrl else None,
+                       dev_c=ctrl.attributes.get("current_temperature") if ctrl else None,
+                       action=ctrl.attributes.get("hvac_action") if ctrl else None,
+                       mode=ctrl.state if ctrl else None,
+                       comfort=self._comfort_at(eid, now))
+        elif dtype == DeviceType.CLIMATE_HOTWATER:
+            ctrl = self.hass.states.get(d.get(CONF_TARGET_ENTITY) or "")
+            rec.update(water_c=self._read_float(d.get(CONF_WATER_TEMP_SENSOR)),
+                       plan_sp_c=value_at(raw.setpoints.get(eid), idx) if raw else None,
+                       pred_c=value_at(raw.predicted_temps.get(eid), idx) if raw else None,
+                       state=ctrl.state if ctrl else None)
+        elif dtype == DeviceType.EV_CHARGER:
+            rec.update(soc=self._read_float(d.get(CONF_EV_SOC_SENSOR)), target_soc=self.ev_target_soc(eid),
+                       need_kwh=self.ev_energy_needed_kwh(eid, d), conn=self.ev_status(d)[0],
+                       cmd_a=self._last_ev_target_a.get(eid), offered_a=self._read_float(d.get(CONF_EV_OFFERED_SENSOR)),
+                       meas_a=self._read_float(d.get(CONF_EV_CURRENT_SENSOR)), limit=self.distributor.last_ev_limit,
+                       finishing=self.ev_finishing(eid, d), last=self._ev_last_action.get(eid))
+        elif dtype == DeviceType.SWITCH:
+            st = self.hass.states.get(d.get(CONF_TARGET_ENTITY) or "")
+            rec.update(state=st.state if st else None, runtime_h=self._day_runtime_h.get(eid, 0.0))
+        return {k: v for k, v in rec.items() if v is not None}
+
+    def _log_cycle(self, now: datetime, budget_kw: float) -> None:
+        if not self.decision_log.enabled:
+            return
+        try:
+            self.decision_log.sample(now, {
+                "price": self._log_price_now(now), "allow": self.hour_allowance_kwh,
+                "e_hour": self.energy_this_hour_kwh, "proj": self.energy_projected_kwh,
+                "grid_kw": self.grid_power_kw, "budget_kw": budget_kw,
+                "out_c": self._read_float(self._hub_cfg().get(CONF_OUTDOOR_TEMP_SENSOR)),
+                "mode": str(self.mode.value if hasattr(self.mode, "value") else self.mode),
+                "safe": bool(self.safe_mode_active), "warn": bool(self.warning_active),
+                "ph": {f"{k}_a": float(v) for k, v in self.phase_currents.items()},
+                "dev": {self._log_name(eid): self._log_device(now, eid) for eid in self.device_entries},
+            })
+        except Exception:  # noqa: BLE001 – the log must never disturb the control
+            _LOGGER.debug("Decision log: sample failed", exc_info=True)
+            return
+        minute = now.strftime("%H:%M")
+        if minute != self._log_flush_min:
+            self._log_flush_min = minute
+            lines = self.decision_log.take_lines()
+            self.hass.async_add_executor_job(self.decision_log.write, lines, now.date())
+
+    def _log_plan(self, now: datetime, caps: list, prices: list, outdoor: list) -> None:
+        """Snapshot of a new plan: per device the next 24 h, and the inputs it was made with."""
+        if not self.decision_log.enabled:
+            return
+        raw = self.plan_slots
+        spp = self.plan_spp or 1
+        n = 24 * spp
+        devs = {}
+        for eid in self.device_entries:
+            d = self.device_cfg(eid)
+            dtype = d.get(CONF_DEVICE_TYPE)
+            rec: dict[str, Any] = {"type": dtype, "com": bool(self.committed.get(eid)),
+                                   "kw": [round(float(x or 0.0), 2) for x in (self.plans_15m.get(eid) or [])[:n]],
+                                   "unmet": raw.unmet.get(eid) if raw else None}
+            if dtype == DeviceType.CLIMATE_HEATING and raw:
+                zid = d.get(CONF_ZONE_ID) or "default_zone"
+                rec.update(target_c=[round(float(x), 1) for x in (raw.targets.get(eid) or [])[:n]],
+                           pred_c=[round(float(x), 2) for x in (raw.predicted_temps.get(eid) or [])[:n]],
+                           sp_c=[round(float(x), 1) for x in (raw.setpoints.get(eid) or [])[:n]],
+                           zone_unmet=raw.unmet.get(f"zone:{zid}"),
+                           room_c=self._read_float(d.get(CONF_ROOM_TEMP_SENSOR)))
+            elif dtype == DeviceType.EV_CHARGER:
+                rec.update(soc=self._read_float(d.get(CONF_EV_SOC_SENSOR)), need_kwh=self.ev_energy_needed_kwh(eid, d),
+                           charging=self.ev_is_charging(eid, d), min_unmet=raw.ev_min_unmet.get(eid) if raw else None)
+            devs[self._log_name(eid)] = {k: v for k, v in rec.items() if v is not None}
+        self.decision_log.plan(now, {
+            "start": self.plan_start.isoformat() if self.plan_start else None, "spp": spp,
+            "solver": raw.solver if raw else None, "ms": raw.solve_ms if raw else None,
+            "caps": [round(float(x), 3) for x in (caps or [])[:24]],
+            "base": [round(float(x), 3) for x in (self.baseload_72h or [])[:24]],
+            "price": [round(float(x), 4) for x in (prices or [])[:n]],
+            "out_c": [round(float(x), 1) for x in (outdoor or [])[:24]],
+            "profile": str(getattr(self.priority_profile, "value", self.priority_profile)),
+            "settings": self.control.to_dict(),
+            "dev": devs,
+        })
+
     def _ev_zero_reason(self, eid: str, alloc, urgent: bool) -> str:
         """2.24.0: why the EV gets 0 A right now (for the event list)."""
         if self.safe_mode_active:
@@ -3856,6 +3992,11 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         lst = self._ev_events.setdefault(eid, [])
         lst.append({"ts": now.isoformat(), "kind": kind, "reason": reason})
         del lst[:-30]
+        self.decision_log.event(now, {"dev": self._log_name(eid), "kind": f"ev_{kind}", "reason": reason,
+                                      "soc": self._read_float(self.device_cfg(eid).get(CONF_EV_SOC_SENSOR)),
+                                      "grid_kw": round(self.grid_power_kw, 3),
+                                      "e_hour": round(self.energy_this_hour_kwh, 3),
+                                      "allow": self.hour_allowance_kwh})
         _LOGGER.info("EV %s: %s (%s)", eid, kind, reason)
 
     def ev_planned_kw_now(self, eid: str, d: dict, planned_kw: float) -> float:
@@ -4547,6 +4688,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                              ("number", "ev_delay_penalty"), ("number", "ev_min_step")]),
             ("Limits & command patience", [("number", "internal_limit"), ("number", "cmd_interval"), ("number", "regulated_interval"),
                                            ("number", "setpoint_min_step")]),
+            ("Decision log", [("number", "log_days")]),
         ]
         out = []
         for title, items in groups:

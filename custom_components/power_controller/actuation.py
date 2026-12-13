@@ -40,6 +40,7 @@ class ControlSettings:
     ev_loss_warm_pct: float = 8.0       # 2.24.0: charging loss at the optimal current, +15 °C outdoors
     ev_loss_cold_pct: float = 20.0      # ... and at −10 °C (a cold battery is heated while charging)
     comfort_tolerance_c: float = 0.5    # 2.24.0: at most this far below comfort when a comfort period starts
+    log_days: float = 14.0              # 2.24.0: decision log kept this many days (0 = off)
 
     def to_dict(self) -> dict:
         return asdict(self)
