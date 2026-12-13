@@ -130,6 +130,8 @@ from .const import (
     PLAN_NEXT_HOUR_MIN,
     EV_FINISH_H,
     EV_FINISH_CAR_PAUSE_S,
+    EV_HOUSE_AVG_S,
+    EV_RESUME_MARGIN_A,
     EV_START_MAX_TRIES,
     EV_START_RETRY_S,
     MIN_OCPP_COMMAND_INTERVAL_S,
@@ -406,6 +408,9 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._ocpp_rejected: dict[str, datetime] = {}
         self._ev_pause_since: dict[str, datetime] = {}        # 2.23.0: 0 A sent, pause being checked
         self._ev_car_pause_since: dict[str, datetime] = {}    # 2.23.3: car paused itself (SuspendedEV) while finishing
+        self._ev_warm_ts: dict[str, datetime] = {}            # 2.24.0: last time the battery was warm (plug-in / charging)
+        self._ev_house_hist: dict[str, list] = {}             # 2.24.0: (time, house load without the EV) for the average
+        self._ev_events: dict[str, list] = {}                 # 2.24.0: last starts / pauses / resumes with the reason
         self._ev_pause_failed: dict[str, tuple[datetime, str]] = {}   # Charge Control switched off as last resort
         self.ev_manual_a: dict[str, int] = {}                 # current for manual start/resume while uncommitted
         # 2.18.0: heater mode / fan – too cold since, last nightly reset (date), last set-back (ts, text)
@@ -819,6 +824,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.ev_min_soc_enabled.update({k: bool(v) for k, v in rt.get("ev_min_soc_enabled", {}).items()})
         self.ev_min_soc.update({k: float(v) for k, v in rt.get("ev_min_soc", {}).items()})
         self.ev_session_start.update({k: _dt(v) for k, v in rt.get("ev_session_start", {}).items()})
+        self._ev_events.update({k: list(v)[-30:] for k, v in (rt.get("ev_events") or {}).items() if isinstance(v, list)})
         self.ev_min_since.update({k: _dt(v) for k, v in rt.get("ev_min_since", {}).items()})
         self._ev_was_connected.update({k: bool(v) for k, v in rt.get("ev_connected", {}).items()})
         sel = rt.get("occupancy_selected")
@@ -901,6 +907,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "ev_min_soc_enabled": dict(self.ev_min_soc_enabled),
             "ev_min_soc": dict(self.ev_min_soc),
             "ev_session_start": {k: iso(v) for k, v in self.ev_session_start.items()},
+            "ev_events": {k: list(v)[-30:] for k, v in self._ev_events.items()},
             "ev_min_since": {k: iso(v) for k, v in self.ev_min_since.items()},
             "ev_connected": dict(self._ev_was_connected),
         }
@@ -2353,6 +2360,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 oot_temp=self._read_float(d.get(CONF_OOT_TEMP_ENTITY)) or 10.0,
                 target_temps_72h=[comfort if m else eco for m in mask],
                 eco_temp=eco,
+                comfort_tolerance_c=max(0.0, float(self.control.comfort_tolerance_c)),
                 heater_kind=d.get(CONF_HEATER_KIND, HEATER_ON_OFF),
                 # 2.22.0: a floor sensor zone loses heat to the room air
                 floor=self.zone_is_floor(zid),
@@ -2401,6 +2409,12 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 finish_by=self.finish_by.get(eid) if self.ev_deadline_enabled.get(eid, True) else None,
                 min_energy_kwh=min_need if min_dl else 0.0,
                 min_deadline=min_dl,
+                # 2.24.0: charging losses and the optimal current range
+                loss_warm=max(0.0, float(self.control.ev_loss_warm_pct)) / 100.0,
+                loss_cold=max(0.0, float(self.control.ev_loss_cold_pct)) / 100.0,
+                plugged_h=self.ev_battery_cool_h(eid),
+                opt_min_kw=self.ev_opt_range_kw(d)[0],
+                opt_max_kw=self.ev_opt_range_kw(d)[1],
             )
         elif dtype == DeviceType.APPLIANCE:
             spec["committed"] = False
@@ -2769,6 +2783,8 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "heater_kind": d.get(CONF_HEATER_KIND, HEATER_ON_OFF),
                 # EVs that the plan cannot finish in time may borrow spare capacity
                 "opportunistic_need": self.plan_result.unmet.get(eid, 0.0) > 0.1,
+                # 2.24.0: a charging EV is topped up towards its optimal current from free room
+                "opt_min_kw": self.ev_opt_range_kw(d)[0] if d.get(CONF_DEVICE_TYPE) == DeviceType.EV_CHARGER else 0.0,
             })
         self.allocations = self.distributor.distribute(dist_inputs, budget_kw, phase_limits, self.phase_currents)
         if self.startup_wait:
@@ -2801,6 +2817,8 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 continue
             connected = self.ev_plugged_in(d)
             was = self._ev_was_connected.get(eid, False)
+            if connected and (not was or self.ev_is_charging(eid, d)):
+                self._ev_warm_ts[eid] = now           # 2.24.0: plugged in just now, or charging: warm battery
             if connected and not was:
                 self.ev_session_start[eid] = now
                 self.ev_min_since[eid] = None
@@ -2933,7 +2951,9 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if comfort is None or room is None:
                 continue
             pred = value_at(self.plan_result.predicted_temps.get(eid), max(0, self.plan_idx(now) - 1))
-            if pred is not None and float(pred) < comfort - 0.3:
+            # 2.24.0: the plan may now land within the comfort tolerance – only a plan that expected
+            # to miss even that knew it could not make it
+            if pred is not None and float(pred) < comfort - max(0.0, float(self.control.comfort_tolerance_c)) - 0.3:
                 continue                       # the plan knew it could not make it (e.g. capacity)
             short[zid] = max(short.get(zid, -99.0), comfort - room)
         for zid, sf in short.items():
@@ -3595,11 +3615,14 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 grid_phase_currents_a=self.phase_currents,
                 phase_limits_a=phase_limits,
                 tariff_limit_now_kw=budget_kw,
-                house_non_ev_kw=max(0.0, self.grid_power_kw - ev_kw),
+                # 2.24.0: averaged, so a heater cycling on/off does not start and stop the charge
+                house_non_ev_kw=self.ev_house_avg_kw(eid, now, self.grid_power_kw - ev_kw),
                 min_ev_a=min_a,
                 # never above what the distributor granted (= plan share or lent capacity)
                 max_ev_a=max(min_a, min(max_a, int(alloc.allowed_amps))),
                 ramp=False,   # command patience limits how often the current changes
+                # 2.24.0: after a pause only resume with some margin (else it pauses again at once)
+                resume_margin_a=EV_RESUME_MARGIN_A if self._last_ev_target_a.get(eid) == 0 else 0,
             )
             if 0 < target_a < min_a:
                 target_a = 0  # the charger cannot run below its minimum current
@@ -3630,6 +3653,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     self._ev_pause_since.setdefault(eid, now)
                     if await self._send_ev_limit(eid, d, 0, now):
                         self._last_switch_ts[eid] = now
+                        self.ev_event(eid, now, "pause", self._ev_zero_reason(eid, alloc, urgent))
                         nxt = self.planned_next_start(eid, now)
                         self._ev_last_action[eid] = f"pause {now:%H:%M} (0 A, Charge Control stays on" + (
                             f", next {nxt:%H:%M})" if nxt else ")")
@@ -3646,6 +3670,8 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     await self._send_ev_limit(eid, d, 0, now)
                 if charge_sw and await self._safe_call("switch", "turn_off", {"entity_id": charge_sw}, blocking=True):
                     self._last_switch_ts[eid] = now
+                    self.ev_event(eid, now, "stop", "target reached" if self.ev_soc_target_reached(eid, d)
+                                  else self._ev_zero_reason(eid, alloc, urgent))
                     self._ev_last_action[eid] = f"stop {now:%H:%M}"
             self._ev_pause_since.pop(eid, None)
             self._last_ev_target_a[eid] = 0
@@ -3662,6 +3688,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 if not (pnow or self._can_switch(eid, now, MIN_EV_PAUSE_SECONDS)):
                     self._ev_last_action[eid] = "waiting for restart pause"
                     return
+                self.ev_event(eid, now, "start", f"{target_a} A")
                 await self._ev_begin_start(eid, d, target_a, now)
                 return
             if (now - st["last_try"]).total_seconds() < EV_START_RETRY_S:
@@ -3692,7 +3719,21 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if just_started or tx_new or should_send_command(prev, target_a, last_cmd, now, self.control.ev_min_delta_a,
                                                          self.control.min_interval_s, urgent=self.urgent_now() or pnow,
                                                          lower_is_relief=True):
+            if prev == 0 and target_a > 0 and not just_started:
+                self.ev_event(eid, now, "resume", f"{target_a} A")
             await self._send_ev_limit(eid, d, target_a, now)
+
+    def _ev_zero_reason(self, eid: str, alloc, urgent: bool) -> str:
+        """2.24.0: why the EV gets 0 A right now (for the event list)."""
+        if self.safe_mode_active:
+            return "safe mode"
+        if alloc is None or alloc.allowed_kw <= 0.0:
+            reason = getattr(alloc, "reason", None) if alloc is not None else None
+            return {"blocked": "planned, but no room in the hour allowance / phases",
+                    "not planned": "no charging planned now"}.get(reason or "", "no charging planned now")
+        lim = self.distributor.last_ev_limit
+        return {"phase": "phase current limit", "allowance": "hour allowance used by the rest of the house"}.get(
+            lim, "below the minimum current") + (" (urgent)" if urgent else "")
 
     async def _ev_begin_start(self, eid: str, d: dict, target_a: int, now: datetime) -> None:
         """Start a charging session: availability on, then Charge Control on (RemoteStartTransaction).
@@ -3783,6 +3824,39 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._ev_car_pause_since.pop(eid, None)
         need = self.ev_energy_needed_kwh(eid, d)
         return 0.05 < need <= self.device_nominal_kw(d) * EV_FINISH_H
+
+    def ev_battery_cool_h(self, eid: str, now: datetime | None = None) -> float | None:
+        """2.24.0: hours since the battery was last warm (plug-in or charging); None = unknown."""
+        ts = self._ev_warm_ts.get(eid) or self.ev_session_start.get(eid)
+        if ts is None:
+            return None
+        return max(0.0, ((now or dt_util.now()) - ts).total_seconds() / 3600.0)
+
+    def ev_opt_range_kw(self, d: dict) -> tuple[float, float]:
+        """2.24.0: the optimal charging current range in kW (230 V pair), within the charger's limits."""
+        min_a = float(d.get(CONF_EV_MIN_CURRENT_A) or 6)
+        max_a = self.ev_max_current_a(d)
+        lo = min(max_a, max(min_a, float(self.control.ev_opt_min_a)))
+        hi = min(max_a, max(lo, float(self.control.ev_opt_max_a)))
+        return lo * 230.0 / 1000.0, hi * 230.0 / 1000.0
+
+    def ev_house_avg_kw(self, eid: str, now: datetime, house_kw: float) -> float:
+        """2.24.0: the house load without the EV, averaged over the last minutes (shorter near the end
+        of the hour). A heat pump or oven switching on for a moment no longer pauses the charge."""
+        left_s = 3600.0 - (now.minute * 60 + now.second)
+        window = max(30.0, min(float(EV_HOUSE_AVG_S), left_s / 2.0))
+        hist = [x for x in self._ev_house_hist.get(eid, []) if (now - x[0]).total_seconds() <= EV_HOUSE_AVG_S]
+        hist.append((now, max(0.0, float(house_kw))))
+        self._ev_house_hist[eid] = hist
+        vals = [v for ts, v in hist if (now - ts).total_seconds() <= window]
+        return sum(vals) / len(vals) if vals else max(0.0, float(house_kw))
+
+    def ev_event(self, eid: str, now: datetime, kind: str, reason: str) -> None:
+        """2.24.0: keep the last starts / pauses / resumes / stops with their reason (card, diagnostics)."""
+        lst = self._ev_events.setdefault(eid, [])
+        lst.append({"ts": now.isoformat(), "kind": kind, "reason": reason})
+        del lst[:-30]
+        _LOGGER.info("EV %s: %s (%s)", eid, kind, reason)
 
     def ev_planned_kw_now(self, eid: str, d: dict, planned_kw: float) -> float:
         """The EV's power for the distributor: 0 when the target is reached, the charger's power
@@ -4358,6 +4432,8 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                      "ev_warnings": list(self.ev_warnings.get(eid, {}).values()),
                      **self._ev_finish_attrs(eid, now),
                      "commanded_current_a": self._last_ev_target_a.get(eid),
+                     "ev_events": list(self._ev_events.get(eid, []))[-10:],
+                     "opt_current_a": [round(x * 1000.0 / 230.0) for x in self.ev_opt_range_kw(d)],
                      "min_current_a": int(d.get(CONF_EV_MIN_CURRENT_A) or 6),
                      "manual_current_a": self.ev_manual_current(eid)}
         elif dtype == DeviceType.SIMPLE_APPLIANCE:
@@ -4461,12 +4537,16 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             ("House", [("select", "mode"), ("select", "occupancy_select"), ("select", "priority_profile"),
                        ("datetime", "departure_time"), ("datetime", "arrival_time"),
                        ("number", "baseload_24h"), ("number", "baseload_daytime")]),
+            ("Heating comfort", [("number", "comfort_tolerance")]),
             ("Heater mode & fan", [("number", "climate_shortfall"), ("number", "climate_reset_hour"),
                                    ("number", "window_eco_hold")]),
+            # 2.24.0: everything about EV charging in one place
+            ("EV charging", [("number", "ev_opt_min"), ("number", "ev_opt_max"),
+                             ("number", "ev_loss_warm"), ("number", "ev_loss_cold"),
+                             ("number", "ev_pause_penalty"), ("number", "ev_min_block"),
+                             ("number", "ev_delay_penalty"), ("number", "ev_min_step")]),
             ("Limits & command patience", [("number", "internal_limit"), ("number", "cmd_interval"), ("number", "regulated_interval"),
-                                           ("number", "ev_min_step"), ("number", "setpoint_min_step"),
-                                           ("number", "ev_delay_penalty"), ("number", "ev_pause_penalty"),
-                                           ("number", "ev_min_block")]),
+                                           ("number", "setpoint_min_step")]),
         ]
         out = []
         for title, items in groups:

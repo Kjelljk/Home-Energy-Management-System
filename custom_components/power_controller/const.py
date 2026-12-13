@@ -12,7 +12,7 @@ except ImportError:
 
 DOMAIN = "power_controller"
 
-VERSION = "2.23.3"  # keep in sync with manifest.json (used for frontend cache busting)
+VERSION = "2.24.0"  # keep in sync with manifest.json (used for frontend cache busting)
 
 
 PLATFORMS: list[str] = [
@@ -54,6 +54,16 @@ PLAN_NEXT_HOUR_MIN = 55.0         # 2.23.3: a plan made this late in the hour st
 PLAN_SLOT_MIN_LEFT_MIN = 5.0      # 2.23.3: a quarter with less time left than this takes no new EV energy
 EV_FINISH_H = 1.0                 # 2.23.3: a running charge with at most this long left at the charger's power goes on to the target
 EV_FINISH_CAR_PAUSE_S = 900       # 2.23.3: ... also while the car pauses by itself (SuspendedEV) this long
+# 2.24.0: EV charging losses. A charging car spends a roughly fixed power on the battery heating and
+# its electronics, so the loss share is high at low current and in the cold. The settings give the
+# loss at the optimal "from" current at a warm and a cold outdoor temperature.
+EV_LOSS_WARM_T_C = 15.0           # outdoor temperature of the "warm" loss setting
+EV_LOSS_COLD_T_C = -10.0          # outdoor temperature of the "cold" loss setting
+EV_LOSS_MAX = 0.6                 # never more than this share of the energy is counted as lost
+EV_BATTERY_COOL_H = 3.0           # after plug-in the battery is warm; cold after this many hours
+EV_HIGH_CURRENT_LOSS = 0.05       # above the optimal current: extra cost as this share of the price
+EV_HOUSE_AVG_S = 300              # 2.24.0: the EV share of the hour uses the house load averaged this long
+EV_RESUME_MARGIN_A = 2            # 2.24.0: after a pause for the hour allowance, resume with this much margin
 EV_PAUSE_VERIFY_S = 300            # ... after a planned pause
 EV_START_MAX_TRIES = 3             # ... then give up (notification) until the restart pause has passed
 MIN_OCPP_COMMAND_INTERVAL_S = 15   # 15 seconds between set_charge_rate calls
@@ -67,6 +77,10 @@ SENSOR_STALE_DEFAULT_S = 120       # 2 minutes stale sensor fallback
 # Planner
 PLANNER_TIME_LIMIT_S = 20.0        # hard cap on solver wall time
 MAX_PREHEAT_C = 2.0                # max degrees above target the planner may pre-heat a zone
+# 2.24.0: below "comfort − tolerance" the plan pays this much per °C and hour (bedrooms less than
+# the firm limit on heating while someone sleeps, so a bedroom still waits for the wake-up)
+COMFORT_FIRM_NOK = 5000.0
+COMFORT_FIRM_BEDROOM_NOK = 500.0
 HOTWATER_AMBIENT_C = 20.0
 HOTWATER_LEGIONELLA_C = 70.0
 HOTWATER_LEGIONELLA_HOURS = 2

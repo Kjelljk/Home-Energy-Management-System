@@ -45,6 +45,13 @@ from .const import (
     PriorityProfile,
     TARIFF_BUFFER_KWH,
     PLAN_SLOT_MIN_LEFT_MIN,
+    COMFORT_FIRM_BEDROOM_NOK,
+    COMFORT_FIRM_NOK,
+    EV_BATTERY_COOL_H,
+    EV_HIGH_CURRENT_LOSS,
+    EV_LOSS_COLD_T_C,
+    EV_LOSS_MAX,
+    EV_LOSS_WARM_T_C,
     phase_pair_conductors,
     power_kw_to_it_phase_amps,
 )
@@ -58,6 +65,28 @@ DEFAULT_EV_DELAY_PENALTY = 0.02     # NOK per kWh per hour of delay when the EV 
 def priority_weight(rank: int) -> float:
     """NOK penalty per unit of unmet requirement (°C·h or kWh). Rank 0 = Priority Now."""
     return 5.0 * (2.0 ** max(0, 10 - int(rank)))
+
+
+def ev_loss_shares(dev: dict, t_out: list[float], H: int, dt: float) -> list[float]:
+    """2.24.0: share of the grid energy lost while charging at the optimal current, per slot.
+
+    Linear between the "warm" setting (+15 °C outdoors) and the "cold" one (−10 °C). Right after
+    plug-in the battery is still warm from driving: the warm value, moving to the outdoor-based
+    value over EV_BATTERY_COOL_H. No loss settings -> no loss (as before 2.24.0)."""
+    warm = max(0.0, float(dev.get("loss_warm") or 0.0))
+    cold = max(0.0, float(dev.get("loss_cold") if dev.get("loss_cold") is not None else warm))
+    if warm <= 0.0 and cold <= 0.0:
+        return [0.0] * H
+    ph = dev.get("plugged_h")
+    out = []
+    for t in range(H):
+        temp = float(t_out[t]) if t < len(t_out) else 5.0
+        f = min(1.0, max(0.0, (EV_LOSS_WARM_T_C - temp) / (EV_LOSS_WARM_T_C - EV_LOSS_COLD_T_C)))
+        share = warm + (cold - warm) * f
+        if ph is not None:
+            share = warm + (share - warm) * min(1.0, max(0.0, (float(ph) + t * dt) / EV_BATTERY_COOL_H))
+        out.append(min(EV_LOSS_MAX, share))
+    return out
 
 
 def slots_per_hour_for(n_prices: int) -> int:
@@ -543,7 +572,13 @@ class EnergyPlanner:
             req_end = [req[t] if sleep[t] and not away[t] else req_end[t] for t in range(H)]
             w = max(self._weight(d, profile) for d in zdevs)
             T = V.add(H, lb=-np.inf)
-            s_lo = V.add(H, cost=w * dt)
+            # 2.24.0: comfort tolerance – within it a missed degree costs the priority weight,
+            # below it a firm price (the warm-up is not put off for a dearer morning hour)
+            tols = [float(d["comfort_tolerance_c"]) for d in zdevs if d.get("comfort_tolerance_c") is not None]
+            tol = max(0.0, min(tols)) if tols else None
+            s_lo = V.add(H, cost=w * dt, ub=tol if tol is not None else np.inf)
+            s_firm = V.add(H, cost=(COMFORT_FIRM_BEDROOM_NOK if any(sleep) else COMFORT_FIRM_NOK) * dt) \
+                if tol is not None else None
             s_hi = V.add(H, cost=20.0 * dt)
             s_sleep = V.add(H, cost=1000.0 * dt) if any(sleep) else s_hi
             # 2.15.1: the warmest the room may be without storing extra heat: it is kept at its
@@ -563,14 +598,18 @@ class EnergyPlanner:
                 for d in zdevs:
                     eq[p_idx[d["entry_id"]] + t] = -gain * float(d.get("heating_coefficient", 1.0))
                 E.add(eq, cout * t_ref[t] + (decay * temp0 if t == 0 else 0.0))
-                R.add({T + t: -1.0, s_lo + t: -1.0}, -req_end[t])
+                lo = {T + t: -1.0, s_lo + t: -1.0}
+                if s_firm is not None:
+                    lo[s_firm + t] = -1.0
+                R.add(lo, -req_end[t])
                 if sleep[t] and not away[t]:
                     # a firm limit: dearer than missing comfort, so the warm-up waits for the wake-up
                     R.add({T + t: 1.0, s_hi + t: -1.0, s_sleep + t: -1.0}, max(req[t], ref[t]))
                     R.add({s_hi + t: 1.0}, 0.0)
                 else:
                     R.add({T + t: 1.0, s_hi + t: -1.0}, max(req_end[t] + preheat, ref[t]))
-            zone_meta[zid] = dict(decay=decay, gain=gain, cout=cout, temp0=temp0, req=req, s_lo=s_lo, t_ref=t_ref)
+            zone_meta[zid] = dict(decay=decay, gain=gain, cout=cout, temp0=temp0, req=req, s_lo=s_lo, t_ref=t_ref,
+                                  s_firm=s_firm)
 
         # --- device specific constraints
         ev_info: dict[str, dict] = {}
@@ -593,15 +632,24 @@ class EnergyPlanner:
                     ub_zero(eid, t)
                 for t in range(min(past, H)):
                     ub_zero(eid, t)
+                # 2.24.0: the need is battery energy; the grid delivers it with the charging loss
+                loss = ev_loss_shares(dev, t_out, H, dt)
                 s = V.add(1, cost=w)
-                R.add({**{base_i + t: -dt for t in range(dl)}, s: -1.0}, -need)
-                info = dict(deadline=dl, need=need, slack=s)
+                R.add({**{base_i + t: -dt * (1.0 - loss[t]) for t in range(dl)}, s: -1.0}, -need)
+                info = dict(deadline=dl, need=need, slack=s, loss=loss)
+                # 2.24.0: above the optimal current the losses grow again (soft limit)
+                p_hi = float(dev.get("opt_max_kw") or 0.0)
+                if 0.0 < p_hi < p_nom - 0.05:
+                    e = V.add(H, cost=[EV_HIGH_CURRENT_LOSS * max(0.05, prices[t]) * dt for t in range(H)],
+                              ub=p_nom - p_hi)
+                    for t in range(dl):
+                        R.add({base_i + t: 1.0, e + t: -1.0}, p_hi)
                 # minimum state of charge before a fixed deadline (e.g. within 24 h of plugging in)
                 min_need = min(need, max(0.0, float(dev.get("min_energy_kwh", 0.0))))
                 if min_need > 0.05 and dev.get("min_deadline") is not None:
                     dl_min = min(dl, self._deadline_index(now, dev["min_deadline"], H, dt))
                     s_min = V.add(1, cost=priority_weight(EV_MIN_SOC_WEIGHT_RANK))
-                    R.add({**{base_i + t: -dt for t in range(dl_min)}, s_min: -1.0}, -min_need)
+                    R.add({**{base_i + t: -dt * (1.0 - loss[t]) for t in range(dl_min)}, s_min: -1.0}, -min_need)
                     info.update(min_need=min_need, min_deadline=dl_min, min_slack=s_min)
                 ev_info[eid] = info
 
@@ -645,32 +693,46 @@ class EnergyPlanner:
                             for t in range(H)]
             for d in devices
         }
+        def room_for(eid: str) -> list[float]:
+            """Energy per clock hour left for ``eid``: allowance minus baseload and all other devices."""
+            others_h = [0.0] * NH
+            for o, plan in raw.items():
+                if o != eid:
+                    for t in range(H):
+                        others_h[t // spp] += plan[t] * dt
+            return [max(0.0, caps[h] - sum(base[t] * dt for t in range(h * spp, min(H, (h + 1) * spp))) - others_h[h])
+                    for h in range(NH)]
+
         for dev in devices:  # relays first (whole slots), then EVs fill around them
             if DeviceType(dev["device_type"]) == DeviceType.SWITCH:
+                # 2.24.0: whole slots only where the hour allowance has room for them
                 raw[dev["entry_id"]] = self._postprocess_switch(raw[dev["entry_id"]], float(dev.get("nominal_power_kw", 1.0)),
-                                                                prices, now, dt)
+                                                                prices, now, dt, room_for(dev["entry_id"]), spp)
         for dev in devices:
             eid = dev["entry_id"]
             if DeviceType(dev["device_type"]) == DeviceType.EV_CHARGER and eid in ev_info:
-                others_h = [0.0] * NH
-                for o, plan in raw.items():
-                    if o != eid:
-                        for t in range(H):
-                            others_h[t // spp] += plan[t] * dt
-                room_h = [max(0.0, caps[h] - sum(base[t] * dt for t in range(h * spp, min(H, (h + 1) * spp))) - others_h[h])
-                          for h in range(NH)]
+                room_h = room_for(eid)
                 info = ev_info[eid]
-                raw[eid] = self._postprocess_ev(raw[eid], float(dev.get("min_power_kw", 1.38)),
-                                                float(dev.get("nominal_power_kw", 1.0)), prices,
+                p_nom = float(dev.get("nominal_power_kw", 1.0))
+                min_kw = float(dev.get("min_power_kw", 1.38))
+                pref_kw = min(p_nom, max(min_kw, float(dev.get("opt_min_kw") or min_kw)))
+                hi_kw = min(p_nom, max(pref_kw, float(dev.get("opt_max_kw") or p_nom)))
+                raw[eid] = self._postprocess_ev(raw[eid], min_kw, p_nom, prices,
                                                 info["deadline"], room_h, spp, first=past)
-                raw[eid] = self._merge_ev_blocks(raw[eid], prices, info["deadline"], room_h, spp,
-                                                 float(dev.get("nominal_power_kw", 1.0)),
-                                                 float(dev.get("min_power_kw", 1.38)),
-                                                 ev_blocks[0], ev_blocks[1], first=past)
-                delivered = sum(raw[eid]) * dt
+                # 2.24.0: one even current through each hour (no on/off inside the hour), then the
+                # optimal current range at the ends of a block, then fewer blocks
+                for _ in range(2):
+                    raw[eid] = self._ev_shape_hours(raw[eid], prices, spp, min_kw, ev_blocks[0], first=past)
+                    raw[eid] = self._merge_ev_blocks(raw[eid], prices, info["deadline"], room_h, spp, p_nom, min_kw,
+                                                     ev_blocks[0], ev_blocks[1], first=past,
+                                                     running=bool(dev.get("charging")))
+                raw[eid] = self._ev_shape_hours(raw[eid], prices, spp, min_kw, ev_blocks[0], first=past)
+                raw[eid] = self._ev_prefer_power(raw[eid], prices, room_h, spp, p_nom, pref_kw, hi_kw, first=past)
+                loss = info.get("loss") or [0.0] * H
+                delivered = sum(raw[eid][t] * (1.0 - loss[t]) for t in range(H)) * dt
                 result.unmet[eid] = round(max(0.0, info["need"] - delivered), 3)
                 if "min_need" in info:
-                    early = sum(raw[eid][:info["min_deadline"]]) * dt
+                    early = sum(raw[eid][t] * (1.0 - loss[t]) for t in range(info["min_deadline"])) * dt
                     result.ev_min_unmet[eid] = round(max(0.0, info["min_need"] - early), 3)
         for eid, plan in raw.items():
             result.plans[eid] = [round(v, 3) for v in plan]
@@ -684,7 +746,9 @@ class EnergyPlanner:
                 eid = d["entry_id"]
                 result.predicted_temps[eid] = [round(v, 2) for v in temps]
                 result.setpoints[eid] = self._heating_setpoints(result.plans[eid], meta["req"], temps)
-            result.unmet[f"zone:{zid}"] = round(float(sum(x[meta["s_lo"] + t] for t in range(H))) * dt, 3)
+            miss = sum(x[meta["s_lo"] + t] + (x[meta["s_firm"] + t] if meta.get("s_firm") is not None else 0.0)
+                       for t in range(H))
+            result.unmet[f"zone:{zid}"] = round(float(miss) * dt, 3)
 
         for eid, info in hw_info.items():
             dev = next(d for d in devices if d["entry_id"] == eid)
@@ -789,10 +853,26 @@ class EnergyPlanner:
         dt = 1.0 / spp
         NH = (H + spp - 1) // spp
         room = list(room_h) if room_h is not None else [p_nom] * NH
+        # 2.24.0: an hour where the EV's LP share no longer fits (whole relay slots took room) gives
+        # back its dearest part first; that energy is placed again below
+        energy = 0.0
+        if room_h is not None:
+            used = [0.0] * NH
+            for t in range(H):
+                used[t // spp] += plan[t] * dt
+            for h in range(NH):
+                over = used[h] - room[h]
+                for t in sorted(range(h * spp, min(H, (h + 1) * spp)), key=lambda t: -prices[t]):
+                    if over <= 1e-6:
+                        break
+                    cut = min(plan[t], over / dt)
+                    plan[t] -= cut
+                    energy += cut * dt
+                    over -= cut * dt
         small = [t for t in range(H) if 1e-3 < plan[t] < min_kw]
-        if not small:
+        if not small and energy <= 1e-6:
             return plan
-        energy = sum(plan[t] for t in small) * dt
+        energy += sum(plan[t] for t in small) * dt
         for t in small:
             plan[t] = 0.0
         used = [0.0] * NH
@@ -834,7 +914,7 @@ class EnergyPlanner:
 
     @staticmethod
     def _merge_ev_blocks(plan, prices, deadline, room_h, spp, p_nom, min_kw, penalty_nok, min_block_h,
-                         first: int = 0) -> list[float]:
+                         first: int = 0, running: bool = False) -> list[float]:
         """2.23.3: fewer charging blocks. Each start of a (cold) battery costs energy and wear.
 
         Repeatedly takes the block whose energy is cheapest to move into the other blocks (first
@@ -843,7 +923,10 @@ class EnergyPlanner:
         1. the block is shorter than ``min_block_h`` – whatever it costs, or
         2. the extra cost is below ``penalty_nok`` (a pause has to save at least that much).
         The hour room (allowance minus baseload and the other devices), the charger's minimum power
-        and the deadline are kept; a block that cannot be moved without breaking them stays."""
+        and the deadline are kept; a block that cannot be moved without breaking them stays.
+
+        2.24.0: a charge that is running now and that the plan would pause counts as a block too:
+        the next block is moved to go on from now when that costs less than ``penalty_nok``."""
         if penalty_nok <= 0 and min_block_h <= 0:
             return plan
         H = len(plan)
@@ -899,6 +982,15 @@ class EnergyPlanner:
             return new, cost
 
         plan = list(plan)
+        ANCHOR = 2e-3
+        if running and first < last and plan[first] <= 1e-3 and any(v > 1e-3 for v in plan[first:last]):
+            anchored = list(plan)
+            anchored[first] = ANCHOR
+            blocks = EnergyPlanner.ev_blocks(anchored, first)
+            if len(blocks) >= 2:
+                res = relocate(anchored, blocks[1])
+                if res is not None and res[0][first] >= min_kw - 1e-6 and res[1] < penalty_nok:
+                    plan = res[0]
         while True:
             blocks = EnergyPlanner.ev_blocks(plan, first)
             if len(blocks) <= 1:
@@ -921,15 +1013,113 @@ class EnergyPlanner:
                 return plan
 
     @staticmethod
-    def _postprocess_switch(plan, p_nom, prices, now, dt: float = 1.0) -> list[float]:
-        """Relays run whole slots: per day keep ceil(energy / slot energy) slots, highest LP share first."""
+    def _ev_shape_hours(plan, prices, spp, min_kw, penalty_nok: float = 0.0, first: int = 0) -> list[float]:
+        """2.24.0: the EV's energy of each clock hour as ONE even current through the hour.
+
+        The LP only sees the hour's energy (the allowance is per clock hour) and put it into one or
+        two quarters at full power – on/off inside every hour when the room is small. Spread evenly
+        the charge runs on at a lower current instead (that is better than stopping). An hour with too
+        little energy for the minimum current over the whole hour gets a few quarters next to the
+        neighbouring charging hour (or its cheapest quarters in one piece). An hour is only reshaped
+        when that costs less than the pause penalty (15-minute prices can differ within the hour);
+        penalty 0 = off."""
+        H = len(plan)
+        if spp <= 1 or H == 0 or penalty_nok <= 0:
+            return plan
+        dt = 1.0 / spp
+        NH = (H + spp - 1) // spp
+        plan = list(plan)
+        slots = [[t for t in range(h * spp, min(H, (h + 1) * spp)) if t >= first] for h in range(NH)]
+        energy = [sum(plan[t] for t in sl) * dt for sl in slots]
+        for h in range(NH):
+            sl, e = slots[h], energy[h]
+            if e <= 1e-6 or not sl:
+                continue
+            new = {t: 0.0 for t in sl}
+            if e / (len(sl) * dt) >= min_kw - 1e-6:
+                for t in sl:
+                    new[t] = e / (len(sl) * dt)
+            else:
+                k = max(1, min(len(sl), int(e / (min_kw * dt) + 1e-9)))
+                if h + 1 < NH and energy[h + 1] > 1e-6:
+                    use = sl[-k:]
+                elif h > 0 and energy[h - 1] > 1e-6:
+                    use = sl[:k]
+                else:
+                    i = min(range(len(sl) - k + 1), key=lambda i: sum(prices[t] for t in sl[i:i + k]))
+                    use = sl[i:i + k]
+                for t in use:
+                    new[t] = e / (k * dt)
+            extra = sum(prices[t] * (new[t] - plan[t]) for t in sl) * dt
+            if extra < penalty_nok:
+                for t in sl:
+                    plan[t] = new[t]
+        return plan
+
+    @staticmethod
+    def _ev_prefer_power(plan, prices, room_h, spp, p_nom, pref_kw, hi_kw, first: int = 0) -> list[float]:
+        """2.24.0: charge in the optimal current range. A block with slots below ``pref_kw`` gives
+        up its weakest edge slot and its energy goes to the block's other slots (up to ``hi_kw``,
+        then the charger's power), as long as the hour room allows. Blocks only get shorter – no
+        new pause. Where the hour room is too small the lower power stays: charging on slowly is
+        better than stopping."""
+        H = len(plan)
+        if pref_kw <= 0 or H == 0:
+            return plan
+        dt = 1.0 / spp
+        NH = (H + spp - 1) // spp
+        room = list(room_h) if room_h is not None else [p_nom] * NH
+        plan = list(plan)
+        for a, b in EnergyPlanner.ev_blocks(plan, first):
+            while b - a > 1:
+                lows = [t for t in (a, b - 1) if plan[t] < pref_kw - 1e-6]
+                if not lows:
+                    break
+                edge = min(lows, key=lambda t: (plan[t], -prices[t]))
+                new = list(plan)
+                energy = new[edge] * dt
+                new[edge] = 0.0
+                used = [0.0] * NH
+                for t in range(H):
+                    used[t // spp] += new[t] * dt
+                rest = [t for t in range(a, b) if t != edge]
+                for cap in (hi_kw, p_nom):
+                    for t in sorted(rest, key=lambda t: (new[t] >= pref_kw - 1e-6, prices[t])):
+                        if energy <= 1e-6:
+                            break
+                        add = min(energy / dt, max(0.0, cap - new[t]), max(0.0, (room[t // spp] - used[t // spp]) / dt))
+                        if add > 1e-6:
+                            new[t] += add
+                            used[t // spp] += add * dt
+                            energy -= add * dt
+                if energy > 1e-6:
+                    break
+                plan = new
+                a, b = (a + 1, b) if edge == a else (a, b - 1)
+        return plan
+
+    @staticmethod
+    def _postprocess_switch(plan, p_nom, prices, now, dt: float = 1.0, room_h=None, spp: int = 1) -> list[float]:
+        """Relays run whole slots: per day keep ceil(energy / slot energy) slots, highest LP share first.
+
+        2.24.0: with ``room_h`` (energy per clock hour left for this relay) a whole slot is only
+        placed where the hour allowance has room for it – rounding up never plans above the allowance."""
         H = len(plan)
         out = [0.0] * H
+        room = list(room_h) if room_h is not None else None
         for bucket in EnergyPlanner._day_buckets(now, H, dt):
             energy = sum(plan[t] for t in bucket) * dt
             n_slots = int(math.ceil(energy / (p_nom * dt) - 0.05)) if energy > 0.05 * p_nom * dt else 0
-            for t in sorted(bucket, key=lambda t: (-round(plan[t], 3), prices[t]))[:n_slots]:
+            for t in sorted(bucket, key=lambda t: (-round(plan[t], 3), prices[t])):
+                if n_slots <= 0:
+                    break
+                if room is not None:
+                    h = t // spp
+                    if h >= len(room) or room[h] < p_nom * dt - 1e-6:
+                        continue
+                    room[h] -= p_nom * dt
                 out[t] = p_nom
+                n_slots -= 1
         return out
 
     @staticmethod
@@ -1015,9 +1205,11 @@ class EnergyPlanner:
             plan = [0.0] * H
             if dtype == DeviceType.EV_CHARGER and dev.get("connected"):
                 dl = self._deadline_index(now, dev.get("finish_by"), H, dt)
-                left = place(dev, plan, [t for t in order if past <= t < dl], float(dev.get("energy_needed_kwh", 0.0)),
+                loss = ev_loss_shares(dev, t_out, H, dt)
+                f = 1.0 - (sum(loss[:dl]) / max(1, dl))
+                left = place(dev, plan, [t for t in order if past <= t < dl], float(dev.get("energy_needed_kwh", 0.0)) / max(0.4, f),
                              float(dev.get("min_power_kw", 1.38)))
-                result.unmet[eid] = round(left, 3)
+                result.unmet[eid] = round(left * f, 3)
             elif dtype == DeviceType.SWITCH:
                 mask = self._hourly_series(dev.get("schedule_mask_72h"), H, spp, True)
                 for bucket in self._day_buckets(now, H, dt):

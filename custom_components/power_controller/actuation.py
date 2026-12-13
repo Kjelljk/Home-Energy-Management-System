@@ -35,6 +35,11 @@ class ControlSettings:
     tariff_buffer_kwh: float = 0.15     # 2.23.2: margin below the capacity step, kWh per hour
     ev_pause_penalty_nok: float = 3.0   # 2.23.3: a pause between EV charging blocks must save this much
     ev_min_block_h: float = 1.0         # 2.23.3: EV charging blocks shorter than this are merged
+    ev_opt_min_a: float = 16.0          # 2.24.0: optimal EV charging current, from ...
+    ev_opt_max_a: float = 25.0          # ... to (amps)
+    ev_loss_warm_pct: float = 8.0       # 2.24.0: charging loss at the optimal current, +15 °C outdoors
+    ev_loss_cold_pct: float = 20.0      # ... and at −10 °C (a cold battery is heated while charging)
+    comfort_tolerance_c: float = 0.5    # 2.24.0: at most this far below comfort when a comfort period starts
 
     def to_dict(self) -> dict:
         return asdict(self)

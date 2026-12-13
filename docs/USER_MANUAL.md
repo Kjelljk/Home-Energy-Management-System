@@ -214,9 +214,9 @@ has no slot at the moment. Since 2.23.3 a charge that is running and has at most
 goes on until the target is reached, also past the end of its planned block (a cold battery takes some
 energy to warm up before its level rises); the hour allowance, fuse and phases still limit it.
 
-**Fewer charging blocks (2.23.3).** Every pause means one more stop and start: wear on the charger, and
-a cold battery spends energy warming up again. Two settings under *Settings → General → Limits &
-command patience* keep a charge in few, long blocks:
+**Fewer charging blocks (2.23.3, 2.24.0).** Every pause means one more stop and start: wear on the
+charger, and a cold battery spends energy warming up again. The settings under *Settings → General →
+EV charging* keep a charge in few, long blocks:
 
 | Setting | Default | Effect |
 |---|---|---|
@@ -224,7 +224,37 @@ command patience* keep a charge in few, long blocks:
 | EV Minimum Charging Block | 1 h | Blocks shorter than this are merged into another block whatever the price. A charge smaller than one block stays one short block. 0 = off. |
 
 The hour allowance, main fuse, phases and a deadline still decide: a block that cannot be merged
-within them stays as it is.
+within them stays as it is. Since 2.24.0:
+
+- **One even current through the hour.** When the hour allowance leaves little room for the car (at
+  night often 2–3 kWh per hour next to the house and the heaters), each hour's energy is spread over
+  the whole hour as one even current instead of one or two quarters at full power. The charge runs on
+  at e.g. 10 A instead of starting and pausing inside every hour. This is only done when it costs less
+  than the pause penalty (15-minute prices may differ within the hour).
+- **A running charge goes on.** A new plan does not pause a charge that is running to continue it
+  later, unless that saves more than the pause penalty.
+
+**Charging losses and the optimal current (2.24.0).** A charging car spends a roughly fixed power on
+heating the battery and on its electronics. At a low current that is a large share of the energy – in
+the cold up to a quarter. Settings under *Settings → General → EV charging*:
+
+| Setting | Default | Effect |
+|---|---|---|
+| EV Optimal Current From | 16 A | The plan charges at this current or more where the hour allowance has room. Lower currents only keep a charge going instead of pausing it. While charging, room nobody else uses in the hour tops the car up to this current. |
+| EV Optimal Current To | 25 A | Above this the losses grow again; the plan only goes higher when the hours are too few. |
+| EV Charging Loss Warm | 8 % | Share of the grid energy that does not reach the battery at the optimal current, +15 °C outdoors. |
+| EV Charging Loss Cold | 20 % | The same at −10 °C. In between it follows the outdoor forecast. |
+
+The plan buys the battery's need plus this loss, so the car reaches its target. Right after plug-in
+the battery is still warm from driving: the warm value is used, moving to the outdoor-based value over
+3 hours without charging. Set both losses to 0 to plan as before 2.24.0.
+
+**While charging (2.24.0).** The car's share of the hour is the hour allowance minus the rest of the
+house. The house load is averaged over the last 5 minutes (shorter near the end of the hour), so a heat
+pump or an oven switching on and off does not start and stop the charge. After a pause for the hour
+allowance the charge resumes only with 2 A of margin above the minimum current. The phases are still
+protected from the instantaneous currents. The card's EV **Details** list the last starts, pauses,
+resumes and stops with their reason.
 
 A **pause** (0 A) keeps the session: the charger waits (*SuspendedEVSE*), and the transaction id and the
 session energy continue when charging resumes. If the car still charges after 0 A, Power Controller
@@ -330,6 +360,18 @@ Each heater has three temperatures:
 Living rooms are warm **when** the comfort period starts: heating starts in time, with a learned
 start margin per room. When power is cheap a room may be heated up to 2 °C above its target to store
 heat. Bedrooms are never heated above eco while someone sleeps.
+
+**Comfort tolerance (2.24.0).** *Settings → General → Heating comfort → Comfort Tolerance At Start*
+(default 0.5 °C) is how far below comfort a room may be when a comfort period starts, and during it.
+Below that the plan pays a very high price, so it starts the warm-up early enough even when the morning
+hours are dear – and a slow heater (a heat pump on a cold night) is kept closer to comfort overnight
+instead of being planned to reach it hours after the period starts. Within the tolerance the room's
+priority decides as before. Smaller = warmer mornings and more energy.
+
+*Night setback with a heat pump.* Letting a house cool at night saves heat loss, but the recovery
+in the morning runs the heat pump hard, often in the coldest and dearest hours, with a lower
+efficiency (COP). With a heat pump a shallow setback (eco 1–1.5 °C below comfort) is usually as cheap
+as a deep one and much more comfortable; Power Controller does not model the COP.
 
 ### 5.6 Warmer / colder
 
@@ -480,7 +522,7 @@ All object cards, grouped by type.
 ### Settings
 | Sub-page | What is there |
 |---|---|
-| **General** | house settings (Mode, Occupancy, Priority profile, Departure and Arrival time, baseload), heater mode & fan, limits and command patience – each with a **?** help text |
+| **General** | house settings (Mode, Occupancy, Priority profile, Departure and Arrival time, baseload), heating comfort, heater mode & fan, EV charging, limits and command patience – each with a **?** help text |
 | **Schedules** | the **house schedule** and Power Controller's own schedules (section 10) |
 | **Presence** | link your presence automation (section 10.4) |
 | **Priorities** | planning and distribution order (drag and drop) |
@@ -515,7 +557,8 @@ manual_modes: [heat, "off"]                  # which of the device's modes are o
   comfort period or while storing cheap heat), **dashed blue** = expected room temperature. Tap an hour
   for the values.
 - **Next action** – e.g. "Heating now until 20:00 to 30.0 °C", "Charging 01:00–05:00 · done ≈ 05:10".
-- **Controls** – comfort / eco, warmer / colder, bedroom buttons, EV target and deadline, runtime.
+- **Controls** – comfort / eco, warmer / colder, bedroom buttons, EV target and deadline (date and
+  time since 2.24.0), runtime.
 - **Priority now** and, while a command is held back, when the next change is allowed.
 - **Not committed:** the device's own controls (modes, temperature, preset, fan, swing, on/off). In the
   card editor, *Controls shown when not controlled* lists only the controls the device has, and *Modes
