@@ -2144,3 +2144,40 @@ def test_v2240_decision_log_minutes_plan_and_export(coordinator, tmp_path):
     coordinator.decision_log.cleanup(NOW.date())
     assert not old.exists() and path.exists()
     assert date.fromisoformat(coordinator.decision_log.files()[0]["day"]) == NOW.date()
+
+
+def test_v2241_hh59_plan_uses_prices_and_baseload_of_the_planned_hour(coordinator):
+    """The hh:59 plan starts with the next hour but used the ending hour's price series
+    and baseload – every price one hour late (06:00 planned at the night price)."""
+    import asyncio
+    from custom_components.power_controller import coordinator as cmod
+    coordinator.hass.async_create_task = lambda c: getattr(c, "close", lambda: None)()
+    coordinator.hass.async_add_executor_job = lambda f, *a: asyncio.sleep(0, f(*a))
+    coordinator.schedule_save = lambda: None
+    clock = {"t": NOW.replace(minute=59, second=0)}
+    real_now, real_utc = cmod.dt_util.now, cmod.dt_util.utcnow
+    cmod.dt_util.now = lambda: clock["t"]
+    cmod.dt_util.utcnow = lambda: clock["t"]
+    seen = {}
+    real_opt = coordinator.planner.optimize_72h
+
+    def _opt(now, mode, prices, outdoor, base, *a, **k):
+        seen.update(now=now, prices=list(prices), base=list(base))
+        return real_opt(now, mode, prices, outdoor, base, *a, **k)
+    coordinator.planner.optimize_72h = _opt
+    try:
+        asyncio.run(coordinator.async_run_price_update())
+        live = coordinator.price_series
+        asyncio.run(coordinator.async_run_planner())
+        next_hour = NOW.replace(minute=0, second=0) + timedelta(hours=1)
+        assert seen["now"] == next_hour and coordinator.plan_start == next_hour
+        base_next, series_next, _ = asyncio.run(coordinator._async_price_inputs(next_hour))
+        want = series_next.total_price_15m or series_next.total_price_72h
+        assert seen["prices"] == pytest.approx(want)
+        old = live.total_price_15m or live.total_price_72h
+        assert old[:len(want)] != pytest.approx(want)                   # the ending hour's series differs
+        assert seen["base"] == pytest.approx(base_next)
+        assert coordinator.plan_baseload_72h == pytest.approx(base_next)
+        assert coordinator.price_series is live and live.timestamps[0] == NOW.replace(minute=0, second=0)
+    finally:
+        cmod.dt_util.now, cmod.dt_util.utcnow = real_now, real_utc

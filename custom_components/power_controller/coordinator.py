@@ -353,6 +353,10 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._safe_mode_since: datetime | None = None
         self.last_plan_ts: datetime | None = None
         self.plan_start: datetime | None = None   # timestamp of index 0 in plans_72h
+        # 2.24.1: baseload / prices / 15-min spot aligned with the plan being made (see the planner)
+        self._plan_base: list[float] = []
+        self._plan_series: PriceSeries72h | None = None
+        self._plan_sq: list = []
         # 15-minute plan (kW per slot) used by the real-time loop; plans_72h is the hourly view
         self.plans_15m: dict[str, list[float | None]] = {}
         self.plan_slots: PlanResult = PlanResult()
@@ -2040,10 +2044,17 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     async def async_run_price_update(self) -> None:
         now = dt_util.now().replace(minute=0, second=0, microsecond=0)
+        self.baseload_72h, self.price_series, self._spot_quarters = await self._async_price_inputs(now)
+        self.async_set_updated_data(self._build_state_snapshot())
+
+    async def _async_price_inputs(self, now: datetime) -> tuple[list[float], PriceSeries72h, list]:
+        """Baseload, price series and 15-minute spot prices from the hour ``now`` on (2.24.1: also
+        for the hour after the current one – the hh:59 plan starts there)."""
         known = self._read_spot_prices(now)
+        spot_quarters = self._spot_quarters
         workday_mask = self._workday_mask(now)
         self._update_occupancy(now)
-        self.baseload_72h = self.price_engine.build_baseload_series_72h(
+        baseload = self.price_engine.build_baseload_series_72h(
             now, workday_mask, away_mask_72h=self.planner._away_mask(
                 now, PLANNING_HORIZON_HOURS, self.mode, self.arrival_time, self.departure_time
             ),
@@ -2054,7 +2065,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         off = int((now - self.plan_start).total_seconds() // 3600) if self.plan_start else None
         expected = [
             self.total_plan_72h[t + off] if off is not None and 0 <= t + off < len(self.total_plan_72h)
-            else self.baseload_72h[t]
+            else baseload[t]
             for t in range(PLANNING_HORIZON_HOURS)
         ]
         # 2.19.0: inputs for the spot forecast (outdoor forecast, optional external forecast entity)
@@ -2065,15 +2076,15 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         fc_ent = self._hub_cfg().get(CONF_SPOT_FORECAST_ENTITY)
         fc_st = self.hass.states.get(fc_ent) if fc_ent else None
         self.price_engine.external_forecast = external_prices(dict(fc_st.attributes)) if fc_st else {}
-        self.price_series = self.price_engine.build_72h_price_series(
+        series = self.price_engine.build_72h_price_series(
             start_time=now,
             spot_prices_72h=known,
             workday_mask_72h=workday_mask,
             monthly_kwh_used=self.price_engine.monthly_energy_kwh + self.energy_this_hour_kwh,
             expected_load_kwh_72h=expected,
-            spot_quarters=self._spot_quarters,
+            spot_quarters=spot_quarters,
         )
-        self.async_set_updated_data(self._build_state_snapshot())
+        return baseload, series, spot_quarters
 
     # ------------------------------------------------------------------
     # Loop 2: planner
@@ -2106,6 +2117,15 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # 2.23.3: the scheduled run at hh:59 plans the hour that is about to start. Planned from
             # the ending hour, a small EV need went into its last minute: start at hh:59, pause at hh:00.
             now, elapsed_min = now + timedelta(hours=1), 0.0
+        if self.price_series.timestamps and self.price_series.timestamps[0] != now:
+            # 2.24.1: inputs that start with the planned hour. The series of the ending hour put
+            # every price and baseload one hour late (the night price on the first day hour).
+            # The live series stays with the current hour until the hour is booked.
+            spot_keep = self._spot_quarters
+            self._plan_base, self._plan_series, self._plan_sq = await self._async_price_inputs(now)
+            self._spot_quarters = spot_keep
+        else:
+            self._plan_base, self._plan_series, self._plan_sq = self.baseload_72h, self.price_series, self._spot_quarters
         if self.occ_start != now:
             self._update_occupancy(now)
         outdoor = await self._async_outdoor_forecast(now)
@@ -2118,10 +2138,10 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         specs = [self._device_spec(eid, masks) for eid in self.device_entries]
         caps = self.price_engine.hourly_cap_series_72h(now)
-        prices = self.price_series.total_price_15m or self.price_series.total_price_72h
+        prices = self._plan_series.total_price_15m or self._plan_series.total_price_72h
         result_plans = await self.hass.async_add_executor_job(
             lambda: self.planner.optimize_72h(
-                now, self.mode, prices, outdoor, self.baseload_72h,
+                now, self.mode, prices, outdoor, self._plan_base,
                 self.price_engine.active_tariff_kw,
                 min(self.limiters.effective_phase_limits_a().values()),
                 specs, self.arrival_time, self.departure_time, caps, self.priority_profile,
@@ -2134,13 +2154,13 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._apply_plan_result(self.planner.last_result, result_plans)
         self.plan_start = now
         self.last_plan_ts = dt_util.now()
-        self.plan_baseload_72h = list(self.baseload_72h)
+        self.plan_baseload_72h = list(self._plan_base)
         try:
             self._log_plan(real_now, caps, prices, outdoor)
         except Exception:  # noqa: BLE001 – the log must never disturb the plan
             _LOGGER.debug("Decision log: plan snapshot failed", exc_info=True)
         self.total_plan_72h = [
-            round(self.baseload_72h[t] + sum(float(p[t]) for p in self.plans_72h.values() if t < len(p) and p[t] is not None), 3)
+            round(self._plan_base[t] + sum(float(p[t]) for p in self.plans_72h.values() if t < len(p) and p[t] is not None), 3)
             for t in range(PLANNING_HORIZON_HOURS)
         ]
         _LOGGER.debug("Plan solved by %s in %.0f ms", self.plan_result.solver, self.plan_result.solve_ms)
@@ -2174,7 +2194,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         caps_hi = pe.hourly_cap_series_72h(now, step_kw=nxt)
         plans_hi = await self.hass.async_add_executor_job(
             lambda: self.advice_planner.optimize_72h(
-                now, self.mode, prices, outdoor, self.baseload_72h, nxt,
+                now, self.mode, prices, outdoor, self._plan_base, nxt,
                 min(self.limiters.effective_phase_limits_a().values()),
                 specs, self.arrival_time, self.departure_time, caps_hi, self.priority_profile,
                 ev_delay_penalty=self.control.ev_delay_penalty_nok,
@@ -2458,16 +2478,16 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             eng = self.shadow.shadow_engine(self.price_engine)
             series = eng.build_72h_price_series(
                 start_time=now,
-                spot_prices_72h=self.price_series.raw_spot_72h,
+                spot_prices_72h=self._plan_series.raw_spot_72h,
                 workday_mask_72h=self._workday_mask(now),
                 monthly_kwh_used=eng.monthly_energy_kwh,
                 expected_load_kwh_72h=self.total_plan_72h,
-                spot_quarters=self._spot_quarters,
+                spot_quarters=self._plan_sq,
             )
             shadow_specs = self.shadow.shadow_specs(specs)
             plans = await self.hass.async_add_executor_job(
                 lambda: self.shadow_planner.optimize_72h(
-                    now, self.mode, series.total_price_15m or series.total_price_72h, outdoor, self.baseload_72h,
+                    now, self.mode, series.total_price_15m or series.total_price_72h, outdoor, self._plan_base,
                     eng.active_tariff_kw, min(self.limiters.effective_phase_limits_a().values()),
                     shadow_specs, self.arrival_time, self.departure_time,
                     eng.hourly_cap_series_72h(now), self.priority_profile,
@@ -2540,7 +2560,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             H = PLANNING_HORIZON_HOURS
             plans = await self.hass.async_add_executor_job(
                 lambda: self.reference_planner.optimize_72h(
-                    now, self.mode, [1.0] * H, outdoor, self.baseload_72h, 999.0,
+                    now, self.mode, [1.0] * H, outdoor, self._plan_base, 999.0,
                     min(self.limiters.effective_phase_limits_a().values()),
                     ref_specs, self.arrival_time, self.departure_time, [999.0] * H, self.priority_profile,
                     ev_delay_penalty=self.control.ev_delay_penalty_nok,
@@ -3843,6 +3863,10 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                            sp_c=[round(float(x), 1) for x in (raw.setpoints.get(eid) or [])[:n]],
                            zone_unmet=raw.unmet.get(f"zone:{zid}"),
                            room_c=self._read_float(d.get(CONF_ROOM_TEMP_SENSOR)))
+                zone = self.zones.get(zid)
+                if zone is not None:   # 2.24.1: the model the plan used, to compare with the reality
+                    a, b = zone.plan_params
+                    rec.update(alpha=round(float(a), 4), beta=round(float(b), 4), zone=zid)
             elif dtype == DeviceType.EV_CHARGER:
                 rec.update(soc=self._read_float(d.get(CONF_EV_SOC_SENSOR)), need_kwh=self.ev_energy_needed_kwh(eid, d),
                            charging=self.ev_is_charging(eid, d), min_unmet=raw.ev_min_unmet.get(eid) if raw else None)
@@ -3851,7 +3875,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "start": self.plan_start.isoformat() if self.plan_start else None, "spp": spp,
             "solver": raw.solver if raw else None, "ms": raw.solve_ms if raw else None,
             "caps": [round(float(x), 3) for x in (caps or [])[:24]],
-            "base": [round(float(x), 3) for x in (self.baseload_72h or [])[:24]],
+            "base": [round(float(x), 3) for x in (self.plan_baseload_72h or [])[:24]],
             "price": [round(float(x), 4) for x in (prices or [])[:n]],
             "out_c": [round(float(x), 1) for x in (outdoor or [])[:24]],
             "profile": str(getattr(self.priority_profile, "value", self.priority_profile)),

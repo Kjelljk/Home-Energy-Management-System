@@ -14,7 +14,7 @@
  * Data: websocket "power_controller/overview" every 10 s; recorder history/statistics every 60 s.
  * Styling: Home Assistant theme variables only. No external dependencies.
  */
-const PCP_VERSION = "2.24.0";
+const PCP_VERSION = "2.24.1";
 const PCP_IMG = "/power_controller_frontend/img";
 const PCP_COLORS = ["#f97316", "#8b5cf6", "#06b6d4", "#22c55e", "#ec4899", "#eab308", "#3b82f6", "#14b8a6", "#ef4444", "#a855f7"];
 const PCP_STATUS = {
@@ -130,6 +130,8 @@ const pLive = (x) => (x.committed ? `${pF(x.live_kw)}${pEst(x)} / ${pF(x.allocat
 const pNok = (v) => (pN(v) === null ? "–" : Math.round(v).toLocaleString("nb-NO"));
 const pDay = (d) => d.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" });
 const pMs = (v) => (typeof v === "number" ? (v > 1e12 ? v : v * 1000) : Date.parse(v));
+// 2.24.1: an axis label shows its real value (4.5, not a rounded 5)
+const pcTick = (v) => String(+v.toFixed(2));
 const niceMax = (m) => { const s = m <= 1 ? 0.25 : m <= 3 ? 0.5 : m <= 10 ? 1 : m <= 30 ? 5 : 10; return Math.max(s, Math.ceil(m / s) * s); };
 
 /* ---------------------------------------------------------------- chart helpers (SVG) */
@@ -166,7 +168,7 @@ function pcBarChart(svg, width, o) {
   let s = "";
   for (let g = 0; g <= 4; g++) {
     const y = T + ih - ih * g / 4;
-    s += `<line x1="${L}" x2="${L + iw}" y1="${y}" y2="${y}" class="gl"/><text x="${L - 6}" y="${y + 4}" text-anchor="end" class="tx">${(kmax * g / 4).toFixed(kmax < 4 ? 1 : 0)}</text>`;
+    s += `<line x1="${L}" x2="${L + iw}" y1="${y}" y2="${y}" class="gl"/><text x="${L - 6}" y="${y + 4}" text-anchor="end" class="tx">${pcTick(kmax * g / 4)}</text>`;
     if (R > 20) s += `<text x="${L + iw + 6}" y="${y + 4}" class="tx">${(pmax * g / 4).toFixed(2)}</text>`;
   }
   if (o.yLabel) s += `<text x="${L}" y="${T - 4}" class="tx">${o.yLabel}</text>`;
@@ -230,7 +232,7 @@ function pcTsChart(svg, width, o) {
   let s = "";
   for (let g = 0; g <= 4; g++) {
     const y = T + ih - ih * g / 4;
-    s += `<line x1="${L}" x2="${L + iw}" y1="${y}" y2="${y}" class="gl"/><text x="${L - 6}" y="${y + 4}" text-anchor="end" class="tx">${(lmax * g / 4).toFixed(lmax < 4 ? 1 : 0)}</text>`;
+    s += `<line x1="${L}" x2="${L + iw}" y1="${y}" y2="${y}" class="gl"/><text x="${L - 6}" y="${y + 4}" text-anchor="end" class="tx">${pcTick(lmax * g / 4)}</text>`;
     if (R > 20) s += `<text x="${L + iw + 6}" y="${y + 4}" class="tx">${(rmin + (rmax - rmin) * g / 4).toFixed(rmax - rmin < 8 ? 1 : 0)}</text>`;
   }
   if (o.yLabel) s += `<text x="${L}" y="${T - 4}" class="tx">${o.yLabel}</text>`;

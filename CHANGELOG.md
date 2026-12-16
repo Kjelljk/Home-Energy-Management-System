@@ -1,5 +1,33 @@
 # Changelog
 
+## 2.24.1
+
+### EV charger: no more pause at the top of every hour
+- The car paused at hh:59 and charged again at hh:15, every hour of the night. With about 3.6 kW of
+  room per hour (just below the optimal 16 A = 3.68 kW) the last plan step moved the weak first
+  quarter of the charging block into the rest of the hour. That first quarter is "now", and each hourly
+  plan cut it again. A charge that is running now keeps the quarter that starts now; a charge that has
+  not started may still begin a quarter later.
+
+### Plan made at hh:59: prices and baseload of the right hour
+- The plan made at hh:59 starts with the next hour (2.23.3), but it used the price series and the
+  baseload built for the hour that was ending: every price and every baseload value one hour late. For
+  example, the 06:00 hour was planned at the night price, and the night's last hour at the day price.
+  The hh:59 plan now gets its own prices and baseload from the planned hour on (also the shadow,
+  benchmark and capacity-step-advice plans made with it). The live price series stays with the current
+  hour until the hour is booked.
+
+### Charts and card
+- Plan and history charts: the kWh/h axis labels show their real value. With a 6 kWh/h scale the
+  lines are 1.5 apart and were labelled rounded (2, 3, 5, 6), so the 4.5 line read "5" and bars just under
+  5 kWh/h looked like they went above 5. The bars themselves were drawn to scale.
+- EV card: *Ready by* (date and time) has its own full-width row under the target; next to the target it
+  was wider than the card and squeezed the target stepper.
+
+### Decision log
+- Each plan snapshot now has every heated zone's model (alpha, beta) the plan used, to compare the
+  planned heating energy with the measured one.
+
 ## 2.24.0
 
 ### Plan: never above the hour allowance
