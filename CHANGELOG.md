@@ -17,6 +17,13 @@
   benchmark and capacity-step-advice plans made with it). The live price series stays with the current
   hour until the hour is booked.
 
+### Charts and card
+- Plan and history charts: the kWh/h axis labels show their real value. With a 6 kWh/h scale the
+  lines are 1.5 apart and were labelled rounded (2, 3, 5, 6), so the 4.5 line read "5" and bars just under
+  5 kWh/h looked like they went above 5. The bars themselves were drawn to scale.
+- EV card: *Ready by* (date and time) has its own full-width row under the target; next to the target it
+  was wider than the card and squeezed the target stepper.
+
 ### Decision log
 - Each plan snapshot now has every heated zone's model (alpha, beta) the plan used, to compare the
   planned heating energy with the measured one.

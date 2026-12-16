@@ -574,8 +574,8 @@ class PowerControllerObjectCard extends HTMLElement {
              ${this._evInfo(a)}
              ${this._evSensors(a)}
              ${e.car_current_limit ? this._stepper("car_limit", this._val("car_limit", a.car_current_limit_a), "A", "Car current limit", 0) : ""}
-             <div class="row2">${e.target_soc ? this._stepper("target_soc", tgt, "%", a.target_soc_source === "car" ? "Car target" : "Target", 0) : ""}
-             ${e.finish_by ? `<label class="sel${a.deadline_enabled === false ? " dim" : ""}"><ha-icon icon="mdi:clock-check-outline"></ha-icon><span class="sr">Ready by</span><input type="datetime-local" data-act="finish" value="${fin}" aria-label="Ready by (date and time)" ${a.deadline_enabled === false ? "disabled" : ""}></label>` : ""}</div>
+             ${e.target_soc ? this._stepper("target_soc", tgt, "%", a.target_soc_source === "car" ? "Car target" : "Target", 0) : ""}
+             ${e.finish_by ? `<label class="sel${a.deadline_enabled === false ? " dim" : ""}"><ha-icon icon="mdi:clock-check-outline"></ha-icon><span class="sr">Ready by</span><input type="datetime-local" data-act="finish" value="${fin}" aria-label="Ready by (date and time)" ${a.deadline_enabled === false ? "disabled" : ""}></label>` : ""}
              <div class="chips">${e.deadline_enabled ? `<button type="button" class="chip2" data-act="tog" data-key="deadline_enabled" aria-pressed="${a.deadline_enabled !== false}"><ha-icon icon="mdi:clock-end"></ha-icon>${a.deadline_enabled !== false ? "Deadline on" : "No deadline"}</button>` : ""}
              ${e.min_soc_enabled ? `<button type="button" class="chip2" data-act="tog" data-key="min_soc_enabled" aria-pressed="${!!a.min_soc_enabled}"><ha-icon icon="mdi:battery-clock-outline"></ha-icon>Min ${pcNum(a.min_soc) ?? 30} %${a.min_soc_enabled && a.min_soc_deadline ? ` by ${new Date(a.min_soc_deadline).toLocaleDateString(undefined, { weekday: "short" })} ${pcHHMM(new Date(a.min_soc_deadline))}` : a.min_soc_enabled ? " within 24 h" : " off"}</button>` : ""}</div>
              </div></details>`;
@@ -854,11 +854,12 @@ class PowerControllerObjectCard extends HTMLElement {
       .stp output{flex:1;text-align:center;font-size:14px;color:var(--ink);font-variant-numeric:tabular-nums}
       .stp output small{display:block;font-size:10.5px;color:var(--mut);line-height:1.1}
       .sel{display:flex;align-items:center;gap:10px;height:44px;border-radius:calc(var(--r) * .9);background:var(--soft);padding:0 12px;color:var(--mut);--mdc-icon-size:18px}
-      .sel select,.sel input{flex:1;border:0;background:transparent;font:inherit;font-size:14px;padding:0;color:var(--ink);min-width:0;color-scheme:inherit}
+      .sel{min-width:0;max-width:100%;box-sizing:border-box}
+      .sel select,.sel input{flex:1;width:100%;border:0;background:transparent;font:inherit;font-size:14px;padding:0;color:var(--ink);min-width:0;color-scheme:inherit}
       .sel select{appearance:none;cursor:pointer}
       .sel select option{background:var(--card-background-color);color:var(--ink)}
       .sel:has(select)::after{content:'';border:5px solid transparent;border-top-color:var(--mut);margin-top:5px}
-      .row2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+      .row2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px}
       .acts{display:flex;gap:8px;align-items:center;justify-content:space-between;margin-top:10px;flex-wrap:wrap}
       .pn{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:600;border-radius:999px;padding:6px 12px;cursor:pointer;border:1px solid var(--divider-color);background:transparent;color:var(--mut);--mdc-icon-size:14px}
       .pn[aria-pressed=true]{background:var(--warning-color, #ffa600);border-color:var(--warning-color, #ffa600);color:#fff}
