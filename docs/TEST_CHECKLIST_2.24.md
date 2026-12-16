@@ -25,3 +25,8 @@ Restart Home Assistant after the update and hard-refresh the browser.
 - [ ] Settings → General → Decision log: *Decision Log Days* 14; after a few minutes the card shows "1 day(s) on disk · … MB".
 - [ ] *Download log* (3 days) gives `power_controller_log_<date>_3d.jsonl.gz`; it opens as text with `min`, `plan` and `event` lines.
 - [ ] Set Decision Log Days to 0 → "Off"; no new lines are written.
+
+## 2.24.1
+- [ ] A night charge with the house using most of the allowance: card → EV Details lists no pause at hh:59 / resume at hh:15; the charge runs through the hour changes.
+- [ ] After an hh:59 plan at 05:59 (or 21:59): the plan strip's price for 06:00 (22:00) is the new hour's price, not the ending hour's.
+- [ ] A downloaded decision log: `plan` lines have `alpha` and `beta` for each heater.

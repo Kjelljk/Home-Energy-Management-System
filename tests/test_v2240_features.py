@@ -149,3 +149,28 @@ def test_small_hour_room_gives_one_even_charge_not_bursts():
     assert max(on) <= 2.35 + 1e-3                                  # even per hour, no full-power bursts
     for h in range(72):
         assert sum(plan[h * 4:(h + 1) * 4]) * 0.25 + 2.5 <= 4.85 + 1e-6
+
+
+def test_running_charge_keeps_the_slot_that_starts_now():
+    """2.24.1: about 3.6 kW of room per hour, just below 16 A. Each hourly
+    plan cut its first quarter (below the optimal current) and moved it into the hour – the car
+    paused at hh:59 and resumed at hh:15 every hour. A running charge keeps the slot of now."""
+    prices = [0.75] * 288
+    for running in (True, False):
+        plan = EnergyPlanner().optimize_72h(NOW, GridMode.HOME, prices, [7.0] * 72, [1.25] * 72, 5.0, 63.0,
+                                            [_ev(21.0, charging=running, opt_min_kw=3.68, opt_max_kw=5.75)],
+                                            hourly_cap_kwh_72h=[4.85] * 72,
+                                            ev_pause_penalty=3.0, ev_min_block_h=1.0)["ev"]
+        if running:
+            assert plan[0] > 0.0, plan[:8]
+            assert len(EnergyPlanner.ev_blocks(plan)) == 1
+        for h in range(72):
+            assert sum(plan[h * 4:(h + 1) * 4]) * 0.25 + 1.25 <= 4.85 + 1e-6
+
+
+def test_prefer_power_does_not_cut_now_for_a_running_charge():
+    plan = [3.6] * 8
+    cut = EnergyPlanner._ev_prefer_power(plan, [1.0] * 8, [3.6, 3.6], 4, 7.36, 3.68, 5.75)
+    assert cut[0] == 0.0                                            # not charging: a later start is fine
+    kept = EnergyPlanner._ev_prefer_power(plan, [1.0] * 8, [3.6, 3.6], 4, 7.36, 3.68, 5.75, running=True)
+    assert kept[0] > 0.0

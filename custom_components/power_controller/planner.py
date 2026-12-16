@@ -727,7 +727,8 @@ class EnergyPlanner:
                                                      ev_blocks[0], ev_blocks[1], first=past,
                                                      running=bool(dev.get("charging")))
                 raw[eid] = self._ev_shape_hours(raw[eid], prices, spp, min_kw, ev_blocks[0], first=past)
-                raw[eid] = self._ev_prefer_power(raw[eid], prices, room_h, spp, p_nom, pref_kw, hi_kw, first=past)
+                raw[eid] = self._ev_prefer_power(raw[eid], prices, room_h, spp, p_nom, pref_kw, hi_kw, first=past,
+                                                 running=bool(dev.get("charging")))
                 loss = info.get("loss") or [0.0] * H
                 delivered = sum(raw[eid][t] * (1.0 - loss[t]) for t in range(H)) * dt
                 result.unmet[eid] = round(max(0.0, info["need"] - delivered), 3)
@@ -1057,12 +1058,14 @@ class EnergyPlanner:
         return plan
 
     @staticmethod
-    def _ev_prefer_power(plan, prices, room_h, spp, p_nom, pref_kw, hi_kw, first: int = 0) -> list[float]:
+    def _ev_prefer_power(plan, prices, room_h, spp, p_nom, pref_kw, hi_kw, first: int = 0,
+                         running: bool = False) -> list[float]:
         """2.24.0: charge in the optimal current range. A block with slots below ``pref_kw`` gives
         up its weakest edge slot and its energy goes to the block's other slots (up to ``hi_kw``,
         then the charger's power), as long as the hour room allows. Blocks only get shorter – no
         new pause. Where the hour room is too small the lower power stays: charging on slowly is
-        better than stopping."""
+        better than stopping. 2.24.1: a running charge keeps the slot that starts now – cutting it
+        paused the car for a quarter every hour (each hourly plan cut its first slot again)."""
         H = len(plan)
         if pref_kw <= 0 or H == 0:
             return plan
@@ -1072,7 +1075,8 @@ class EnergyPlanner:
         plan = list(plan)
         for a, b in EnergyPlanner.ev_blocks(plan, first):
             while b - a > 1:
-                lows = [t for t in (a, b - 1) if plan[t] < pref_kw - 1e-6]
+                lows = [t for t in (a, b - 1) if plan[t] < pref_kw - 1e-6
+                        and not (running and t == first)]
                 if not lows:
                     break
                 edge = min(lows, key=lambda t: (plan[t], -prices[t]))

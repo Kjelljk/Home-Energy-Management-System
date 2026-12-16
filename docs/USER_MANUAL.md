@@ -240,7 +240,7 @@ the cold up to a quarter. Settings under *Settings → General → EV charging*:
 
 | Setting | Default | Effect |
 |---|---|---|
-| EV Optimal Current From | 16 A | The plan charges at this current or more where the hour allowance has room. Lower currents only keep a charge going instead of pausing it. While charging, room nobody else uses in the hour tops the car up to this current. |
+| EV Optimal Current From | 16 A | The plan charges at this current or more where the hour allowance has room. Lower currents only keep a charge going instead of pausing it; a charge that is running is never paused at the top of the hour to reach this current later (2.24.1). While charging, room nobody else uses in the hour tops the car up to this current. |
 | EV Optimal Current To | 25 A | Above this the losses grow again; the plan only goes higher when the hours are too few. |
 | EV Charging Loss Warm | 8 % | Share of the grid energy that does not reach the battery at the optimal current, +15 °C outdoors. |
 | EV Charging Loss Cold | 20 % | The same at −10 °C. In between it follows the outdoor forecast. |
