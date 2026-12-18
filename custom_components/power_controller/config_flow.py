@@ -15,6 +15,10 @@ from .const import (
     CONF_COMFORT_DURING,
     CONF_COMFORT_TEMP_ENTITY,
     CONF_CURRENT_L1_SENSOR,
+    CONF_GRID_SYSTEM,
+    GRID_IT_1PH,
+    GRID_IT_3PH,
+    GRID_SYSTEM_LABELS,
     CONF_CURRENT_L2_SENSOR,
     CONF_CURRENT_L3_SENSOR,
     CONF_DAILY_QUOTA_HOURS,
@@ -91,6 +95,19 @@ from .const import (
     CONF_CONTROL_HVAC_MODE,
     CONF_CONTROL_FAN_MODE,
     CONF_PRESENCE_ENTITY,
+    CONF_BOOKING_CALENDAR,
+    CONF_BOOKING_ECO_GAP_H,
+    CONF_BOOKING_ALLDAY_ARRIVAL,
+    CONF_BOOKING_ALLDAY_DEPARTURE,
+    CONF_PIPE_TEMP_SENSOR,
+    CONF_PIPE_OUTDOOR_SENSOR,
+    CONF_PIPE_ON_C,
+    CONF_PIPE_OFF_C,
+    CONF_PIPE_CRITICAL_C,
+    CONF_PIPE_HOURS_TABLE,
+    CONF_PIPE_WIND_FACTOR,
+    CONF_PIPE_MAX_SWITCH_HOUR,
+    CONF_PIPE_MAX_SWITCH_DAY,
     CONF_ZONE_AREA_M2,
     CONF_ZONE_ID,
     CONF_ZONE_NAME,
@@ -193,15 +210,15 @@ def _hub_schema(defaults: dict[str, Any] | None = None,
                 selector.EntitySelectorConfig(domain="sensor")
             ),
             _opt(CONF_HOUR_ENERGY_SENSOR, d): selector.EntitySelector(selector.EntitySelectorConfig(domain="sensor")),
+            # 2.25.0: grid system – three-phase (as before) or single-phase 230 V IT (L2 / L3 optional)
+            vol.Required(CONF_GRID_SYSTEM, default=d.get(CONF_GRID_SYSTEM) or GRID_IT_3PH): selector.SelectSelector(
+                selector.SelectSelectorConfig(options=[{"value": k, "label": v} for k, v in GRID_SYSTEM_LABELS.items()],
+                                              mode="dropdown")),
             vol.Required(CONF_CURRENT_L1_SENSOR, default=d.get(CONF_CURRENT_L1_SENSOR)): selector.EntitySelector(
                 selector.EntitySelectorConfig(domain="sensor")
             ),
-            vol.Required(CONF_CURRENT_L2_SENSOR, default=d.get(CONF_CURRENT_L2_SENSOR)): selector.EntitySelector(
-                selector.EntitySelectorConfig(domain="sensor")
-            ),
-            vol.Required(CONF_CURRENT_L3_SENSOR, default=d.get(CONF_CURRENT_L3_SENSOR)): selector.EntitySelector(
-                selector.EntitySelectorConfig(domain="sensor")
-            ),
+            _opt(CONF_CURRENT_L2_SENSOR, d): selector.EntitySelector(selector.EntitySelectorConfig(domain="sensor")),
+            _opt(CONF_CURRENT_L3_SENSOR, d): selector.EntitySelector(selector.EntitySelectorConfig(domain="sensor")),
             vol.Required(CONF_NORDPOOL_SENSOR, default=d.get(CONF_NORDPOOL_SENSOR)): selector.EntitySelector(
                 selector.EntitySelectorConfig(domain="sensor")
             ),
@@ -210,6 +227,12 @@ def _hub_schema(defaults: dict[str, Any] | None = None,
             **_operator_field(d, operator_options),
             _opt(CONF_PRESENCE_ENTITY, d): selector.EntitySelector(
                 selector.EntitySelectorConfig(domain=["input_text", "input_select", "sensor"])),
+            # 2.25.0: booking calendar – a house used now and then (empty = Mode / Arrival / Departure as before)
+            _opt(CONF_BOOKING_CALENDAR, d): selector.EntitySelector(selector.EntitySelectorConfig(domain="calendar")),
+            vol.Optional(CONF_BOOKING_ECO_GAP_H, default=_dv(d, CONF_BOOKING_ECO_GAP_H, 12.0, float)): selector.NumberSelector(
+                selector.NumberSelectorConfig(min=0, max=72, step=0.5, mode="box", unit_of_measurement="h")),
+            vol.Optional(CONF_BOOKING_ALLDAY_ARRIVAL, default=d.get(CONF_BOOKING_ALLDAY_ARRIVAL) or "12:00"): str,
+            vol.Optional(CONF_BOOKING_ALLDAY_DEPARTURE, default=d.get(CONF_BOOKING_ALLDAY_DEPARTURE) or "16:00"): str,
             vol.Required(CONF_OUTDOOR_TEMP_SENSOR, default=d.get(CONF_OUTDOOR_TEMP_SENSOR)): selector.EntitySelector(
                 selector.EntitySelectorConfig(domain="sensor")
             ),
@@ -242,6 +265,23 @@ def _hub_schema(defaults: dict[str, Any] | None = None,
             **_oa_fields(d),
         }
     )
+
+
+def _phase_errors(user_input: dict[str, Any]) -> dict[str, str]:
+    """2.25.0: a three-phase grid needs all three current sensors."""
+    if (user_input.get(CONF_GRID_SYSTEM) or GRID_IT_3PH) == GRID_IT_3PH and not (
+            user_input.get(CONF_CURRENT_L2_SENSOR) and user_input.get(CONF_CURRENT_L3_SENSOR)):
+        return {"base": "phase_sensors_missing"}
+    return {}
+
+
+def _single_phase(hass) -> bool:
+    """The hub is set up for a single-phase supply."""
+    for entry in hass.config_entries.async_entries(DOMAIN):
+        d = {**entry.data, **entry.options}
+        if d.get("entry_type") == ENTRY_TYPE_HUB:
+            return d.get(CONF_GRID_SYSTEM) == GRID_IT_1PH
+    return False
 
 
 def _oa_fields(d: dict[str, Any]) -> dict:
@@ -289,10 +329,13 @@ def _device_schema(
     device_type: DeviceType,
     zone_options: list[selector.SelectOptionDict],
     defaults: dict[str, Any] | None = None,
+    single_phase: bool = False,
 ) -> vol.Schema:
     d = defaults or {}
+    # 2.25.0: a single-phase supply has one conductor pair only
     phase_sel = selector.SelectSelector(
-        selector.SelectSelectorConfig(options=[p.value for p in PhasePair], mode="dropdown")
+        selector.SelectSelectorConfig(options=[PhasePair.L1_L2.value] if single_phase else [p.value for p in PhasePair],
+                                      mode="dropdown")
     )
 
     if device_type == DeviceType.EV_CHARGER:
@@ -476,6 +519,32 @@ def _device_schema(
             }
         )
 
+    if device_type == DeviceType.PIPE_HEATING:
+        from .pipe_heating import (DEFAULT_CRITICAL_C, DEFAULT_MAX_SWITCH_DAY, DEFAULT_MAX_SWITCH_HOUR, DEFAULT_OFF_C,
+                                   DEFAULT_ON_C, DEFAULT_TABLE, DEFAULT_WIND_FACTOR)
+        num = lambda lo, hi, st, unit=None: selector.NumberSelector(  # noqa: E731
+            selector.NumberSelectorConfig(min=lo, max=hi, step=st, mode="box", unit_of_measurement=unit))
+        return vol.Schema(
+            {
+                vol.Required("name", default=d.get("name", "Pipe heating")): str,
+                _opt(CONF_STATUS_NAME, d): str,
+                vol.Required(CONF_TARGET_ENTITY, default=d.get(CONF_TARGET_ENTITY)): selector.EntitySelector(
+                    selector.EntitySelectorConfig(domain=["switch", "input_boolean"])),
+                _opt(CONF_POWER_SENSOR, d): selector.EntitySelector(selector.EntitySelectorConfig(domain="sensor")),
+                vol.Required(CONF_PHASE_PAIR, default=d.get(CONF_PHASE_PAIR, PhasePair.L1_L2)): phase_sel,
+                vol.Required(CONF_NOMINAL_POWER_KW, default=_dv(d, CONF_NOMINAL_POWER_KW, 0.2, float)): vol.Coerce(float),
+                _opt(CONF_PIPE_TEMP_SENSOR, d): selector.EntitySelector(selector.EntitySelectorConfig(domain="sensor")),
+                _opt(CONF_PIPE_OUTDOOR_SENSOR, d): selector.EntitySelector(selector.EntitySelectorConfig(domain="sensor")),
+                vol.Required(CONF_PIPE_ON_C, default=_dv(d, CONF_PIPE_ON_C, DEFAULT_ON_C, float)): num(-10, 20, 0.5, "°C"),
+                vol.Required(CONF_PIPE_OFF_C, default=_dv(d, CONF_PIPE_OFF_C, DEFAULT_OFF_C, float)): num(-10, 25, 0.5, "°C"),
+                vol.Required(CONF_PIPE_CRITICAL_C, default=_dv(d, CONF_PIPE_CRITICAL_C, DEFAULT_CRITICAL_C, float)): num(-10, 10, 0.5, "°C"),
+                vol.Required(CONF_PIPE_HOURS_TABLE, default=d.get(CONF_PIPE_HOURS_TABLE) or DEFAULT_TABLE): str,
+                vol.Required(CONF_PIPE_WIND_FACTOR, default=_dv(d, CONF_PIPE_WIND_FACTOR, DEFAULT_WIND_FACTOR, float)): num(0, 2, 0.05),
+                vol.Required(CONF_PIPE_MAX_SWITCH_HOUR, default=_dv(d, CONF_PIPE_MAX_SWITCH_HOUR, DEFAULT_MAX_SWITCH_HOUR, int)): num(0, 60, 1),
+                vol.Required(CONF_PIPE_MAX_SWITCH_DAY, default=_dv(d, CONF_PIPE_MAX_SWITCH_DAY, DEFAULT_MAX_SWITCH_DAY, int)): num(0, 400, 1),
+            }
+        )
+
     # DeviceType.SWITCH
     return vol.Schema(
         {
@@ -524,11 +593,13 @@ class PowerControllerConfigFlow(ConfigFlow, domain=DOMAIN):
         """Step 1: Set up central Power Controller if absent, else pick object/zone type."""
         hub = self._get_hub_entry()
         if hub is None:
-            if user_input is not None:
+            errors = _phase_errors(user_input) if user_input is not None else {}
+            if user_input is not None and not errors:
                 user_input["entry_type"] = ENTRY_TYPE_HUB
                 user_input[CONF_ZONE_ID] = f"zone_{uuid.uuid4().hex[:8]}"
                 return self.async_create_entry(title="Power Controller", data=user_input)
-            return self.async_show_form(step_id="user", data_schema=_hub_schema(None, await _external_statistics(self.hass)))
+            return self.async_show_form(step_id="user", data_schema=_hub_schema(user_input, await _external_statistics(self.hass)),
+                                        errors=errors)
 
         if user_input is not None:
             self._selected_type = user_input["object_type"]
@@ -541,6 +612,7 @@ class PowerControllerConfigFlow(ConfigFlow, domain=DOMAIN):
             {"value": DeviceType.CLIMATE_HEATING.value, "label": "Climate (Heating)"},
             {"value": DeviceType.CLIMATE_HOTWATER.value, "label": "Climate (Hotwater)"},
             {"value": DeviceType.SWITCH.value, "label": "Switch"},
+            {"value": DeviceType.PIPE_HEATING.value, "label": "Pipe heating (frost-protection cable on a switch)"},
             {"value": DeviceType.APPLIANCE.value, "label": "Household appliance (read only – dishwasher, oven, washer)"},
             {"value": DeviceType.SIMPLE_APPLIANCE.value, "label": "Simple appliance (read only – coffee maker, kettle, toaster)"},
             {"value": ENTRY_TYPE_ZONE, "label": "Thermal Zone (Thermodynamic Model)"},
@@ -577,7 +649,7 @@ class PowerControllerConfigFlow(ConfigFlow, domain=DOMAIN):
 
         return self.async_show_form(
             step_id="device_details",
-            data_schema=_device_schema(dtype, self._get_zone_options()),
+            data_schema=_device_schema(dtype, self._get_zone_options(), None, _single_phase(self.hass)),
         )
 
     @staticmethod
@@ -648,7 +720,7 @@ class PowerControllerOptionsFlow(OptionsFlow):
         if not zone_opts:
             zone_opts = [{"value": "default_zone", "label": "Main Living Zone"}]
         merged.setdefault("name", self._entry.title)
-        schema = _device_schema(dtype, zone_opts, merged)
+        schema = _device_schema(dtype, zone_opts, merged, _single_phase(self.hass))
         if user_input is not None:
             return self.async_create_entry(title="", data=_cleared(schema, user_input))
         return self.async_show_form(step_id="init", data_schema=schema,
@@ -657,9 +729,12 @@ class PowerControllerOptionsFlow(OptionsFlow):
     async def async_step_hub_settings(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         merged = {**self._entry.data, **self._entry.options}
         schema = _hub_schema(merged, await _external_statistics(self.hass))
-        if user_input is not None:
+        errors = _phase_errors(user_input) if user_input is not None else {}
+        if user_input is not None and not errors:
             return self.async_create_entry(title="", data={**self._entry.options, **_cleared(schema, user_input)})
-        return self.async_show_form(step_id="hub_settings", data_schema=schema,
+        if errors:
+            schema = _hub_schema({**merged, **user_input}, await _external_statistics(self.hass))
+        return self.async_show_form(step_id="hub_settings", data_schema=schema, errors=errors,
                                     description_placeholders={"current": _entity_summary(merged)})
 
     async def async_step_occupancy(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:

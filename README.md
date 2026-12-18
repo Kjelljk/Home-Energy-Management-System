@@ -85,6 +85,11 @@ records **plan vs. actual** and runs the **Norgespris vs. spot** shadow evaluati
   temperature while sleeping, with its own **Sleeping / Awake / Follow the house** select.
 - **Hot water safety:** a warning when the switch or tank sensor has been silent for 30 minutes;
   after 2 hours without a temperature the heater goes into hot-water safe mode and heats.
+- **Pipe heating** (2.25.0): a frost-protection cable – a thermostat with a pipe sensor, otherwise
+  hours per day from outdoor temperature and wind as 15-minute blocks spread over the day, with
+  switching limits per hour and day.
+- **Booking calendar** (2.25.0, optional): for a house used now and then, the stays in a calendar set
+  Away / Home, with pre-heating for each arrival and eco between stays that are close together.
 - **Household appliances** (dishwasher, washer, oven) are read only: a learned energy register per
   program – for washers per program **and temperature**. **Simple appliances** (coffee maker,
   kettle) only need power, energy per run and runs per day; a short run does not trigger the
@@ -110,8 +115,9 @@ records **plan vs. actual** and runs the **Norgespris vs. spot** shadow evaluati
 - **Presence from your own automation** (2.16.0): choose a text entity (input_text) under *Configure →
   Sensors and general settings*. On the panel (*Settings → Presence*) you list, for each Mode and each
   Occupancy choice, the texts that mean it (e.g. `away` → Mode Away and Occupancy Away, `night` →
-  Sleeping). With *Auto change* on, Power Controller sets Mode and Occupancy as soon as the text changes
+  Sleeping). With *Presence input* chosen, Power Controller sets Mode and Occupancy as soon as the text changes
   to one of them. Case and surrounding spaces are ignored; within one select a text belongs to one choice.
+  Without a presence input, choose *Follow the schedule* (2.25.0): Occupancy then follows the house schedule.
 - **Warmer / colder:** each heating device has a ± 2.5 °C correction (`number.pc_<device>_temp_offset`)
   on top of comfort and eco, reset at bedtime. Show it on a dashboard card with the card option
   *Show warmer / colder*.

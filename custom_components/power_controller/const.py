@@ -12,7 +12,7 @@ except ImportError:
 
 DOMAIN = "power_controller"
 
-VERSION = "2.24.1"  # keep in sync with manifest.json (used for frontend cache busting)
+VERSION = "2.25.0"  # keep in sync with manifest.json (used for frontend cache busting)
 
 
 PLATFORMS: list[str] = [
@@ -123,6 +123,7 @@ class DeviceType(StrEnum):
     SWITCH = "switch"
     APPLIANCE = "appliance"          # read-only household appliance (dishwasher, oven, washer …)
     SIMPLE_APPLIANCE = "simple_appliance"   # 2.14.0: simple uncontrolled consumer (coffee maker, kettle …)
+    PIPE_HEATING = "pipe_heating"    # 2.25.0: frost-protection cable on water pipes (switch)
 
 
 # never controlled by Power Controller – only planned around (forecast) and shown
@@ -154,6 +155,13 @@ class InsulationClass(StrEnum):
 # Config keys - Hub sensors
 CONF_ACTIVE_POWER_SENSOR = "active_power_sensor"
 CONF_MONTHLY_ENERGY_SENSOR = "monthly_energy_sensor"
+# 2.25.0: the grid system (230 V IT three-phase as before, or single-phase 230 V IT: one conductor
+# pair L1-L2 – both conductors carry the same current, there is no L3)
+CONF_GRID_SYSTEM = "grid_system"
+GRID_IT_3PH = "it_3ph"
+GRID_IT_1PH = "it_1ph"
+GRID_SYSTEM_LABELS = {GRID_IT_3PH: "230 V IT, three-phase (L1, L2, L3)",
+                      GRID_IT_1PH: "230 V IT, single-phase (L1-L2)"}
 CONF_CURRENT_L1_SENSOR = "current_l1_sensor"
 CONF_CURRENT_L2_SENSOR = "current_l2_sensor"
 CONF_CURRENT_L3_SENSOR = "current_l3_sensor"
@@ -165,6 +173,11 @@ CONF_OPERATOR_STATISTIC = "operator_statistic"   # 2.23.0: grid operator's hourl
 CONF_SPOT_FORECAST_ENTITY = "spot_forecast_entity"   # 2.19.0: optional external spot forecast
 CONF_STATUS_NAME = "status_name"               # the device's name in the Nynorsk status text (2.17.2)
 CONF_PRESENCE_ENTITY = "presence_entity"       # input_text from the presence automation (2.15.2)
+# 2.25.0: booking calendar (a house used now and then) – optional; empty = Mode / Arrival / Departure as before
+CONF_BOOKING_CALENDAR = "booking_calendar"
+CONF_BOOKING_ECO_GAP_H = "booking_eco_gap_h"             # shorter gap between two stays: eco, not Away
+CONF_BOOKING_ALLDAY_ARRIVAL = "booking_allday_arrival"   # all-day event: arrival time (12:00)
+CONF_BOOKING_ALLDAY_DEPARTURE = "booking_allday_departure"   # all-day event: departure time (16:00)
 CONF_OUTDOOR_TEMP_SENSOR = "outdoor_temp_sensor"
 CONF_WEATHER_ENTITY = "weather_entity"
 CONF_EXTERNAL_LIMIT_SENSOR = "external_limit_sensor"
@@ -230,6 +243,18 @@ HOTWATER_SAFE_MODE_S = 2 * 3600      # tank temperature silent this long -> hot-
 HVAC_ACTION_MAX_AGE_S = 300
 COMMIT_GRACE_S = 30 * 60             # after commit / start-up: regulated heaters may be adjusted sooner ...
 COMMIT_GRACE_COMMANDS = 3            # ... up to this many commands at the normal (short) interval          # hvac_action counts as live power only if reported within 5 min
+
+# Config keys - pipe heating cable (2.25.0)
+CONF_PIPE_TEMP_SENSOR = "pipe_temp_sensor"          # optional: the pipe's temperature -> virtual thermostat
+CONF_PIPE_OUTDOOR_SENSOR = "pipe_outdoor_sensor"    # optional: outdoor temperature at the pipe (else the hub's)
+CONF_PIPE_ON_C = "pipe_on_c"
+CONF_PIPE_OFF_C = "pipe_off_c"
+CONF_PIPE_CRITICAL_C = "pipe_critical_c"
+CONF_PIPE_HOURS_TABLE = "pipe_hours_table"          # "5:0, 0:2, -5:6, -10:12, -15:24" (°C : hours per day)
+CONF_PIPE_WIND_FACTOR = "pipe_wind_factor"          # °C colder per m/s of wind
+CONF_PIPE_MAX_SWITCH_HOUR = "pipe_max_switch_hour"  # 0 = no limit
+CONF_PIPE_MAX_SWITCH_DAY = "pipe_max_switch_day"    # 0 = no limit
+PIPE_MIN_SWITCH_S = 60                              # never two switchings of a cable within a minute
 
 # Config keys - EV Charger
 CONF_EV_AVAILABILITY_SWITCH = "ev_availability_switch"

@@ -200,3 +200,19 @@ def test_occupancy_weekdays_step(flow):
     r = run(flow.async_step_occupancy({"home_office_weekdays": ["fri", "mon"]}))
     assert r["type"] == "create_entry"
     assert calls["days"] == ["mon", "fri"]
+
+
+def test_v2250_grid_system_single_phase_needs_only_l1(flow):
+    flow.hass = None                    # the statistics list is empty without a recorder
+    # the voluptuous stub has no Schema object: store the input as it is
+    sys.modules["custom_components.power_controller.config_flow"]._cleared = lambda schema, ui: dict(ui)
+    base = {"active_power_sensor": "sensor.p", "monthly_energy_sensor": "sensor.e", "nordpool_sensor": "sensor.np",
+            "outdoor_temp_sensor": "sensor.t", "current_l1_sensor": "sensor.l1"}
+    r = run(flow.async_step_hub_settings({**base, "grid_system": "it_3ph", "current_l2_sensor": "sensor.l2"}))
+    assert r["type"] == "form" and r["errors"] == {"base": "phase_sensors_missing"}
+    assert default(r, "grid_system") == "it_3ph"
+    r = run(flow.async_step_hub_settings({**base, "grid_system": "it_1ph"}))
+    assert r["type"] == "create_entry" and r["data"]["grid_system"] == "it_1ph" and "current_l3_sensor" not in r["data"]
+    r = run(flow.async_step_hub_settings({**base, "grid_system": "it_3ph", "current_l2_sensor": "sensor.l2",
+                                          "current_l3_sensor": "sensor.l3"}))
+    assert r["type"] == "create_entry"

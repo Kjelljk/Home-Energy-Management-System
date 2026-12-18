@@ -8,8 +8,8 @@
           "active_power_sensor": "Grid Active Power Sensor [kW/W]",
           "monthly_energy_sensor": "Grid Energy Import Meter, total [kWh] (used to rebuild the month from statistics)",
           "current_l1_sensor": "Current Phase L1 [A]",
-          "current_l2_sensor": "Current Phase L2 [A]",
-          "current_l3_sensor": "Current Phase L3 [A]",
+          "current_l2_sensor": "Current Phase L2 [A] (three-phase; optional with single-phase – the L1 reading is used)",
+          "current_l3_sensor": "Current Phase L3 [A] (three-phase only)",
           "nordpool_sensor": "Nordpool Spot Price Sensor",
           "workday_sensor": "Workday Binary Sensor",
           "presence_entity": "Presence state from your presence automation (input_text, optional)",
@@ -35,7 +35,12 @@
           "voltage_l3_l1_sensor": "Voltage L3-L1 (optional, for history)",
           "hour_energy_sensor": "Energy this hour sensor [kWh] (optional – utility meter that resets every hour)",
           "notify_quiet_start": "Quiet hours start (HH:MM – only errors are sent)",
-          "notify_quiet_end": "Quiet hours end (HH:MM)"
+          "notify_quiet_end": "Quiet hours end (HH:MM)",
+          "booking_calendar": "Booking calendar (optional – a house used now and then: each event is a stay; empty = Mode / Arrival / Departure as before)",
+          "booking_eco_gap_h": "Booking: a gap between two stays shorter than this keeps the house at eco instead of Away [h]",
+          "booking_allday_arrival": "Booking: arrival time for an all-day event (HH:MM)",
+          "booking_allday_departure": "Booking: departure time on the last day of an all-day event (HH:MM)",
+          "grid_system": "Grid system (230 V IT three-phase, or single-phase L1-L2)"
         }
       },
       "thermal_zone": {
@@ -107,9 +112,21 @@
           "appl_remaining": "Remaining program time (override)",
           "appl_progress": "Program progress, percent (override)",
           "appliance_running_states": "Extra state values meaning running (comma separated, optional)",
-          "appliance_delayed_states": "Extra state values meaning delayed start (comma separated, optional)"
+          "appliance_delayed_states": "Extra state values meaning delayed start (comma separated, optional)",
+          "pipe_temp_sensor": "Pipe heating: pipe temperature sensor (optional – then a thermostat switches the cable)",
+          "pipe_outdoor_sensor": "Pipe heating: outdoor temperature at the pipe (optional – else the hub's outdoor sensor)",
+          "pipe_on_c": "Pipe heating: switch on below [°C] (with a pipe sensor)",
+          "pipe_off_c": "Pipe heating: switch off above [°C] (with a pipe sensor)",
+          "pipe_critical_c": "Pipe heating: critical pipe temperature – warning if the cable is held off [°C]",
+          "pipe_hours_table": "Pipe heating without a pipe sensor: hours per day by outdoor temperature (°C:hours, e.g. 5:0, 0:2, -5:6, -10:12, -15:24)",
+          "pipe_wind_factor": "Pipe heating: wind makes it colder by this many °C per m/s",
+          "pipe_max_switch_hour": "Pipe heating: most switchings per hour (0 = no limit)",
+          "pipe_max_switch_day": "Pipe heating: most switchings per day (0 = no limit)"
         }
       }
+    },
+    "error": {
+      "phase_sensors_missing": "A three-phase grid needs the current sensors for L1, L2 and L3."
     }
   },
   "options": {
@@ -182,7 +199,16 @@
           "appl_remaining": "Remaining program time (override)",
           "appl_progress": "Program progress, percent (override)",
           "appliance_running_states": "Extra state values meaning running (comma separated, optional)",
-          "appliance_delayed_states": "Extra state values meaning delayed start (comma separated, optional)"
+          "appliance_delayed_states": "Extra state values meaning delayed start (comma separated, optional)",
+          "pipe_temp_sensor": "Pipe heating: pipe temperature sensor (optional – then a thermostat switches the cable)",
+          "pipe_outdoor_sensor": "Pipe heating: outdoor temperature at the pipe (optional – else the hub's outdoor sensor)",
+          "pipe_on_c": "Pipe heating: switch on below [°C] (with a pipe sensor)",
+          "pipe_off_c": "Pipe heating: switch off above [°C] (with a pipe sensor)",
+          "pipe_critical_c": "Pipe heating: critical pipe temperature – warning if the cable is held off [°C]",
+          "pipe_hours_table": "Pipe heating without a pipe sensor: hours per day by outdoor temperature (°C:hours, e.g. 5:0, 0:2, -5:6, -10:12, -15:24)",
+          "pipe_wind_factor": "Pipe heating: wind makes it colder by this many °C per m/s",
+          "pipe_max_switch_hour": "Pipe heating: most switchings per hour (0 = no limit)",
+          "pipe_max_switch_day": "Pipe heating: most switchings per day (0 = no limit)"
         }
       },
       "hub_settings": {
@@ -191,8 +217,8 @@
           "active_power_sensor": "Grid Active Power Sensor [kW/W]",
           "monthly_energy_sensor": "Grid Energy Import Meter, total [kWh] (used to rebuild the month from statistics)",
           "current_l1_sensor": "Current Phase L1 [A]",
-          "current_l2_sensor": "Current Phase L2 [A]",
-          "current_l3_sensor": "Current Phase L3 [A]",
+          "current_l2_sensor": "Current Phase L2 [A] (three-phase; optional with single-phase – the L1 reading is used)",
+          "current_l3_sensor": "Current Phase L3 [A] (three-phase only)",
           "nordpool_sensor": "Nordpool Spot Price Sensor",
           "workday_sensor": "Workday Binary Sensor",
           "presence_entity": "Presence state from your presence automation (input_text, optional)",
@@ -218,7 +244,12 @@
           "voltage_l3_l1_sensor": "Voltage L3-L1 (optional, for history)",
           "hour_energy_sensor": "Energy this hour sensor [kWh] (optional – utility meter that resets every hour)",
           "notify_quiet_start": "Quiet hours start (HH:MM – only errors are sent)",
-          "notify_quiet_end": "Quiet hours end (HH:MM)"
+          "notify_quiet_end": "Quiet hours end (HH:MM)",
+          "booking_calendar": "Booking calendar (optional – a house used now and then: each event is a stay; empty = Mode / Arrival / Departure as before)",
+          "booking_eco_gap_h": "Booking: a gap between two stays shorter than this keeps the house at eco instead of Away [h]",
+          "booking_allday_arrival": "Booking: arrival time for an all-day event (HH:MM)",
+          "booking_allday_departure": "Booking: departure time on the last day of an all-day event (HH:MM)",
+          "grid_system": "Grid system (230 V IT three-phase, or single-phase L1-L2)"
         },
         "description": "{current}\n\nFields marked optional can be left empty."
       },
@@ -319,7 +350,8 @@
       "no_days": "Choose at least one day",
       "invalid_hours": "Hours must be 0–23 (from) and 0–24 (to)",
       "invalid_steps": "Could not read the steps. Use 'kW = kr' per line, no duplicates",
-      "last_version": "The last version cannot be deleted"
+      "last_version": "The last version cannot be deleted",
+      "phase_sensors_missing": "A three-phase grid needs the current sensors for L1, L2 and L3."
     },
     "abort": {
       "hub_not_loaded": "Power Controller is not running – try again in a moment",

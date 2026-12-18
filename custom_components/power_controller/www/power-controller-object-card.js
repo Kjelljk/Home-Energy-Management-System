@@ -12,7 +12,7 @@
  * Styling: only Home Assistant theme variables – follows the active (custom) theme.
  * No external dependencies.
  */
-const PC_CARD_VERSION = "2.24.1";
+const PC_CARD_VERSION = "2.25.0";
 
 const PC_STATUS = {
   running: { label: "Running", color: "var(--success-color, #43a047)", pulse: true },
@@ -31,6 +31,7 @@ const PC_TYPE_ICON = {
   ev_charger: "mdi:ev-station",
   switch: "mdi:power-socket-eu",
   appliance: "mdi:dishwasher",
+  pipe_heating: "mdi:pipe",
 };
 // what a control entity really offers: [[feature, label]] and its modes (hvac modes / water-heater operations)
 function pcEntityFeatures(st) {
@@ -240,6 +241,12 @@ class PowerControllerObjectCard extends HTMLElement {
       ? `Running${pcNum(a.remaining_min) !== null ? ` · ≈ ${Math.max(1, a.remaining_min)} min left` : ""}`
       : `Off · ${pcNum(a.runs_per_day) ?? 0}× per day · ${(pcNum(a.run_kwh) ?? 0).toFixed(2)} kWh per run`;
     if (t === "switch") return `${ctrl ? fmt(ctrl) : "–"} · ${(pcNum(a.live_kw) ?? 0).toFixed(1)} kW`;
+    if (t === "pipe_heating") {      // 2.25.0
+      const pt = pcNum(a.pipe_temp), te = pcNum(a.pipe_t_eff), w = pcNum(a.pipe_wind_ms);
+      return `${ctrl ? fmt(ctrl) : "–"} · ` + (a.pipe_mode === "thermostat"
+        ? `pipe ${pt === null ? "–" : pt.toFixed(1)} °C`
+        : `${(pcNum(a.pipe_hours_per_day) ?? 0).toFixed(1)} h/day at ${te === null ? "–" : te.toFixed(1)} °C${w ? ` (wind ${w.toFixed(0)} m/s)` : ""}`);
+    }
     const tgt = pcNum(ctrl?.attributes?.temperature);
     const mode = ctrl ? fmt(ctrl) : "–";
     const air = pcNum(a.air_temp);              // 2.22.0: floor heating – the room air next to the floor reading
@@ -298,6 +305,14 @@ class PowerControllerObjectCard extends HTMLElement {
     if (t === "switch") {
       const done = pcNum(a.runtime_today_h) ?? 0, req = pcNum(this._val("runtime", a.runtime_required_h)) ?? 0;
       return `Runtime today <b>${done.toFixed(1)} of ${req.toFixed(0)} h</b>${n ? ` · ${n.running_now ? "running until" : "next"} ${n.running_now ? `<b>${pcHHMM(new Date(n.end))}</b>` : span}` : ""}`;
+    }
+    if (t === "pipe_heating") {      // 2.25.0
+      const lim = (n, m) => `${n ?? 0}${m ? ` of ${m}` : ""}`;
+      const sw = `switchings ${lim(a.pipe_switches_hour, a.pipe_max_switch_hour)} this hour · ${lim(a.pipe_switches_day, a.pipe_max_switch_day)} today`;
+      const warn = a.pipe_critical ? `<b>Below ${pcNum(a.pipe_critical_c)} °C</b> · ` : a.pipe_held ? `<b>Held ${pcEsc(a.pipe_held)} – switching limit</b> · ` : "";
+      if (a.pipe_mode === "thermostat") return `${warn}Thermostat: on below <b>${pcNum(a.pipe_on_c)} °C</b>, off above <b>${pcNum(a.pipe_off_c)} °C</b> · ${sw}`;
+      const nc = a.pipe_next_change ? ` · ${a.pipe_want_on ? "off" : "on"} at <b>${pcHHMM(new Date(a.pipe_next_change))}</b>` : "";
+      return `${warn}On today <b>${(pcNum(a.runtime_today_h) ?? 0).toFixed(1)} h</b> · needs <b>${(pcNum(a.pipe_hours_per_day) ?? 0).toFixed(1)} h/day</b> in 15-min blocks${nc} · ${sw}`;
     }
     if (t === "ev_charger") {
       const fin = a.deadline_enabled !== false && a.finish_by ? ` · ready <b>${pcWhen(new Date(a.finish_by))}</b>` : " · no deadline (cheapest, as soon as sensible)";
@@ -673,7 +688,7 @@ class PowerControllerObjectCard extends HTMLElement {
     const icon = this._config.icon || ctrl?.attributes?.icon || PC_TYPE_ICON[a.device_type] || "mdi:flash";
     const active = (pcNum(a.live_kw) ?? 0) > 0.05 || (ctrl && !["off", "unavailable", "unknown"].includes(ctrl.state));
     const color = a.device_type === "ev_charger" ? "var(--success-color, #43a047)" :
-      a.device_type === "switch" ? "var(--warning-color, #ffa600)" : "var(--state-climate-heat-color, #ff8100)";
+      ["switch", "pipe_heating"].includes(a.device_type) ? "var(--warning-color, #ffa600)" : "var(--state-climate-heat-color, #ff8100)";
     const committed = !!a.committed;
     root.innerHTML = `${this._css()}
       <ha-card style="--c:${color}">

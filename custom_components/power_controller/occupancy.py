@@ -84,7 +84,6 @@ ROOM_FOLLOW = "follow_house"
 ROOM_SLEEPING = "sleeping"
 ROOM_AWAKE = "awake"
 ROOM_STATES = (ROOM_FOLLOW, ROOM_SLEEPING, ROOM_AWAKE)
-ROOM_STATE_MAX_H = 12           # a bedroom's own state falls back to "follow the house" after this
 
 
 def room_effective_state(house_state: str, room_state: str | None) -> str:

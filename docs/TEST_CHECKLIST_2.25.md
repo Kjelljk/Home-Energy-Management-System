@@ -1,0 +1,58 @@
+# 2.25.0 – checklist
+
+Restart Home Assistant after the update and hard-refresh the browser (the panel and the font are cached).
+
+## Menu and header
+- [ ] Wide screen: the pages are in the menu on the left; the current page is marked. Settings opens its sections under it; each section opens and the title says e.g. "Settings · Presence".
+- [ ] *Collapse* shrinks the menu to icons and *Expand* brings it back; the choice is kept after a reload. Collapsed: Settings shows its sections as a bar on the page.
+- [ ] Phone: no left menu; a bottom bar with Overview, Price, Plan, Devices, More. *More* opens Distribution, Reports, Settings; tapping outside closes it. Settings shows its sections as a bar on the page.
+- [ ] The Home Assistant menu button (when HA's sidebar is hidden or on a phone) opens HA's sidebar.
+- [ ] Header: date and time, page title and summary. The status line shows the price model and the plan time; *SAFE MODE* / step approval / step accepted appear when they apply.
+
+## Occupancy and Mode from the header
+- [ ] *Occupancy* opens a menu with the three choices and their explanation, "Schedule says … · effective now …". Choosing one changes the select (Settings → General shows the same) and the plan is made again.
+- [ ] Mode *Away*: the Occupancy button is faded and the menu says it is ignored.
+- [ ] *Mode* opens Home / Away / Arriving with explanations and the Departure / Arrival fields. Setting Arrival with Mode Away → the button reads "Away · back <day> <time>"; *Clear* empties the time.
+- [ ] Escape or a click outside closes the menus; the 10-s update does not close a menu or wipe a time being typed.
+
+## Look and appearance
+- [ ] Settings → General → Appearance: Style *Nordic* (default) – warm light page, Inter font, KPI tiles as one panel with thin lines, all tile texts as before (sources, warnings, the grid dot and its colours).
+- [ ] Light or dark: *Auto* follows Home Assistant's dark mode (switch it in your HA profile); *Light* / *Dark* fixed. Kept after a reload.
+- [ ] Style *Home Assistant theme*: colours, cards and font from the HA theme; *Light or dark* is greyed out and the panel follows the theme's dark mode.
+- [ ] Charts in light and dark: device colours, phases (L1 / L2 / L3 and the three voltages), measured, forecast (amber), report categories and the live flow are clear and easy to tell apart.
+- [ ] Devices page: the object cards follow the chosen style.
+- [ ] Clicking a tile value, a legend entry or a live value still opens Home Assistant's history.
+
+## Database size
+- [ ] Developer tools → States: `sensor.pc_<device>_plan` still has all its attributes; the cards and the panel work as before.
+- [ ] History of a plan sensor shows the state (kW); its attributes are not in the recorder (e.g. the `states_meta` / `state_attributes` rows for it stay small). Optional: `recorder.purge` with `repack: true` and compare the database file size.
+
+## Bedroom select
+- [ ] Set a bedroom to *Sleeping*, then the house to *Sleeping*: the bedroom stays *Sleeping*. Wake the house: the bedroom still says *Sleeping* (kept cool) until you choose *Follow the house* or an automation does.
+
+## Booking calendar (second house – or test with a local calendar)
+- [ ] Without a booking calendar: Mode, Arrival and Departure behave exactly as before; Settings → Presence shows no booking card.
+- [ ] Choose a local calendar on the hub; add a stay tomorrow 15:00–Sunday 11:00. Within 5 min: Mode Away, Arrival = tomorrow 15:00; the plan heats up before 15:00 (Plan page).
+- [ ] At 15:00: Mode Home, Departure = Sunday 11:00. At 11:00 Sunday: Mode Away, Arrival = the next stay (or empty).
+- [ ] Two stays 4 h apart: in the gap the occupancy is *Away at work* (eco), Mode stays Home, and the house is warm at the second arrival.
+- [ ] An all-day event: stay 12:00 on its first day to 16:00 on its last day.
+- [ ] Set Mode by hand during a stay: it stays until the next arrival or departure; the booking card says *Changed by hand*.
+- [ ] The Mode menu in the header shows the next stay.
+
+## Pipe heating
+- [ ] Add a *Pipe heating* object (switch, 0.2 kW, no pipe sensor). The card shows hours per day at the effective temperature; the plan has 15-minute blocks spread over the day (2 h → 8 blocks at about 0 °C).
+- [ ] Set most switchings per day to 8: the blocks become fewer and longer.
+- [ ] Add a pipe temperature sensor: the card says *Thermostat*; the cable goes on below 2 °C and off above 5 °C; the switchings are counted on the card.
+- [ ] Pipe below the critical temperature while the cable is held off (e.g. the capacity step has no room): the notification *Water pipe near freezing* after 5 minutes; *back to normal* when it is on again.
+- [ ] Devices page: a *Frost protection* group; Reports: a *Frost protection* category.
+
+## Presence – automatic change
+- [ ] Settings → Presence shows *Manual / Presence input / Follow the schedule*. An existing *Auto change on* shows as *Presence input* after the update.
+- [ ] *Follow the schedule*: Occupancy is set to the schedule's state at once, and again at the next change in the house schedule (e.g. bedtime → Sleeping, wake-up → Home and awake).
+- [ ] Set Occupancy by hand: it stays until the next change in the schedule.
+- [ ] *Manual*: Occupancy is no longer changed automatically.
+
+## Grid system
+- [ ] Existing installation: *Configure → Sensors and general settings* shows *Grid system: 230 V IT, three-phase*; saving without L2 or L3 shows *A three-phase grid needs the current sensors for L1, L2 and L3*.
+- [ ] Single-phase (new location): only L1 current set; Overview and Distribution show L1 and L2 (the same current), no L3; the live flow and overload acceptance list L1 and L2 only.
+- [ ] Single-phase: adding a device offers only the phase pair L1-L2; an EV / heater is limited by the main fuse on L1-L2.

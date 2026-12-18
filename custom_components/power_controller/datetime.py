@@ -63,6 +63,7 @@ class HubDateTimeEntity(CoordinatorEntity[PowerControllerCoordinator], DateTimeE
         )
 
     async def async_set_value(self, value: datetime) -> None:
+        self.coordinator.booking_manual_change()       # 2.25.0: until the next booking boundary
         if self._kind == "arrival_time":
             self.coordinator.arrival_time = value
         else:

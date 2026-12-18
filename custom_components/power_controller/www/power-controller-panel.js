@@ -12,21 +12,32 @@
  *                   Prices (energy price, grid prices, supplier mark-up), Learned models (thermal / hot water / appliances), Notifications
  *
  * Data: websocket "power_controller/overview" every 10 s; recorder history/statistics every 60 s.
- * Styling: Home Assistant theme variables only. No external dependencies.
+ * Styling (2.25.0): own "Nordic" light/dark theme (tokens on :host, mapped onto the Home Assistant
+ *          variables the page uses), bundled Inter font (www/fonts, SIL OFL). Left menu on wide screens,
+ *          bottom menu on phones. No external dependencies.
  */
-const PCP_VERSION = "2.24.1";
+const PCP_VERSION = "2.25.0";
 const PCP_IMG = "/power_controller_frontend/img";
-const PCP_COLORS = ["#f97316", "#8b5cf6", "#06b6d4", "#22c55e", "#ec4899", "#eab308", "#3b82f6", "#14b8a6", "#ef4444", "#a855f7"];
+const PCP_FONT = "/power_controller_frontend/fonts/InterVariable.woff2";
+// 2.25.0: series colours are theme tokens (--pc-c0 … --pc-c9, light and dark values in _css)
+const PCP_COLORS = [...Array(10).keys()].map((i) => `var(--pc-c${i})`);
 const PCP_STATUS = {
   running: ["Running", "ok"], lent: ["Idle · lent", "info"], waiting: ["Waiting", "mut"], blocked: ["Blocked", "warn"],
   shedding: ["Shedding", "bad"], priority_now: ["Priority now", "warn"], manual: ["Not controlled", "mut"],
 };
 const PCP_OCC = {
-  home_awake: ["Home & awake", "var(--success-color, #43a047)"], home_office: ["Home office", "#8b5cf6"],
-  away_work: ["Away", "#9e9e9e"], sleep: ["Sleeping", "#3b4a8a"], out_of_town: ["Out of town", "#888"],
+  home_awake: ["Home & awake", "var(--pc-c2)"], home_office: ["Home office", "var(--pc-c3)"],
+  away_work: ["Away", "var(--pc-meas)"], sleep: ["Sleeping", "var(--pc-c9)"], out_of_town: ["Out of town", "var(--pc-base)"],
 };
-const PCP_TYPE = { climate_heating: "Heating", climate_hotwater: "Hot water", ev_charger: "EV charger", switch: "Switch", appliance: "Appliance", simple_appliance: "Simple appliance" };
+const PCP_TYPE = { climate_heating: "Heating", climate_hotwater: "Hot water", ev_charger: "EV charger", switch: "Switch", appliance: "Appliance", simple_appliance: "Simple appliance", pipe_heating: "Pipe heating" };
 const PCP_TABS = [["ov", "Overview"], ["pr", "Price"], ["pl", "Plan"], ["di", "Distribution"], ["dv", "Devices"], ["rp", "Reports"], ["se", "Settings"]];
+// 2.25.0: left menu (icons) and a one-line summary under the page title
+const PCP_ICON = { ov: "mdi:view-dashboard-outline", pr: "mdi:chart-line", pl: "mdi:calendar-clock-outline", di: "mdi:source-branch",
+  dv: "mdi:power-plug-outline", rp: "mdi:chart-bar", se: "mdi:tune-variant" };
+const PCP_SUM = { ov: "Now & history, and the plan ahead", pr: "All-in price, grid tariff and Norgespris", pl: "Energy plan, occupancy and plan vs. actual",
+  di: "Live power flow and the distribution decisions", dv: "The device cards", rp: "Usage, cost and savings per period", se: "Configuration of Power Controller" };
+// phone bottom menu: four pages + More (the rest)
+const PCP_BNAV = ["ov", "pr", "pl", "dv"];
 // 2.15.0: Settings has its own menu; Schedules and Priorities moved in here
 const PCP_SUBS = [["gen", "General"], ["sch", "Schedules"], ["prs", "Presence"], ["pri", "Priorities"], ["tar", "Prices"], ["mod", "Learned models"], ["not", "Notifications"]];
 const PCP_CAT = { alarm: "Alarm", error: "Error", irregular: "Irregular", prewarning: "Early warning", decision: "Decision", info: "Info", resolved: "Back to normal" };
@@ -118,6 +129,8 @@ const PCP_HW_HELP = {
 };
 const PCP_MIN_VALID_V = 100;     // voltages below this are treated as missing
 const PCP_FS_ICON = '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M5 5h5v2H7v3H5V5m9 0h5v5h-2V7h-3V5m3 9h2v5h-5v-2h3v-3m-7 3v2H5v-5h2v3h3z"/></svg>';
+// 2.25.0: the phases the grid has (single-phase 230 V IT: L1-L2 only)
+const pPh = (d) => (Array.isArray(d?.phases_used) && d.phases_used.length ? d.phases_used : ["L1", "L2", "L3"]);
 const pE = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const pN = (v) => (v === null || v === undefined || v === "" || isNaN(Number(v)) ? null : Number(v));
 const pF = (v, d = 2, fb = "–") => (pN(v) === null ? fb : Number(v).toFixed(d));
@@ -288,6 +301,15 @@ function pcBin(points, t0, t1, bins) {
   return out;
 }
 
+/* 2.25.0: @font-face does not work inside a shadow root – declare the bundled Inter once on the document */
+function pcFont() {
+  if (document.getElementById("pc-font")) return;
+  const st = document.createElement("style");
+  st.id = "pc-font";
+  st.textContent = `@font-face{font-family:"PC Inter";src:url("${PCP_FONT}?v=${PCP_VERSION}") format("woff2");font-weight:100 900;font-style:normal;font-display:swap}`;
+  document.head.appendChild(st);
+}
+
 class PowerControllerPanel extends HTMLElement {
   constructor() {
     super();
@@ -302,6 +324,7 @@ class PowerControllerPanel extends HTMLElement {
     this._hass = hass;
     if (first) { this._skeleton(); this._fetch(); }
     else this._liveSoon();
+    this._applyTheme();
     if (this._menu) this._menu.hass = hass;
     Object.values(this._cards).forEach((c) => { c.hass = hass; });
   }
@@ -309,6 +332,7 @@ class PowerControllerPanel extends HTMLElement {
   set panel(p) { this._panel = p; }
 
   connectedCallback() {
+    pcFont();
     this._timer = setInterval(() => this._fetch(), 10000);
     this._dotTimer = setInterval(() => this._gridDot(), 1000);
     this._ro = new ResizeObserver(() => this._redrawCharts());
@@ -424,13 +448,32 @@ class PowerControllerPanel extends HTMLElement {
   _skeleton() {
     const r = this.shadowRoot;
     const img = (n, alt) => `<details class="dia"><summary>How this module works</summary><img src="${PCP_IMG}/${n}.svg?v=${PCP_VERSION}" alt="${alt}" loading="lazy"></details>`;
+    const navBtn = (k, l, cls) => `<button type="button" class="${cls}" data-tab="${k}" aria-current="${k === "ov" ? "page" : "false"}" title="${l}"><ha-icon icon="${PCP_ICON[k]}"></ha-icon><span>${l}</span></button>`;
+    const seg = (attr, label, items) => `<div class="seg" role="group" aria-label="${label}">${items.map(([k, l]) =>
+      `<button type="button" ${attr}="${k}" aria-pressed="false">${l}</button>`).join("")}</div>`;
     r.innerHTML = `${this._css()}
-      <div class="tbar"><span id="menu"></span><div class="brand"><div class="logo"><ha-icon icon="mdi:transmission-tower"></ha-icon></div>
-        <div><h1>Power Controller</h1><div class="sub" id="sub">Loading…</div></div></div><div class="pills" id="pills"></div></div>
+      <div class="app">
+      <nav class="side" aria-label="Pages">
+        <div class="brand"><div class="logo"><ha-icon icon="mdi:transmission-tower"></ha-icon></div>
+          <div class="bt"><b>Power Controller</b><small>Home energy</small></div></div>
+        <div class="navl">${PCP_TABS.map(([k, l]) => navBtn(k, l, "nv") + (k === "se" ? `<div class="nsub" id="nsub" hidden>${PCP_SUBS.map(([sk, sl], i) =>
+          `<button type="button" class="nsb" data-sub="${sk}" aria-current="${i === 0 ? "page" : "false"}">${sl}</button>`).join("")}</div>` : "")).join("")}</div>
+        <div class="grow"></div>
+        <button type="button" class="nv col" id="collapse" aria-label="Collapse menu"><ha-icon icon="mdi:chevron-left"></ha-icon><span>Collapse</span><small>v${PCP_VERSION}</small></button>
+      </nav>
+      <div class="main">
+      <header class="phd">
+        <span id="menu" class="hmenu"></span><div class="ttl"><div class="lbl" id="sub">Loading…</div><h1 id="ptitle">Overview</h1><div class="psum" id="psum">${PCP_SUM.ov}</div></div>
+        <div class="hctl">
+          <div class="dd" id="dd-occ"><button type="button" class="chipb" id="b-occ" aria-haspopup="dialog" aria-expanded="false"><span class="dot" id="occdot"></span><span class="lbl">Occupancy</span><b id="occv">–</b><ha-icon icon="mdi:chevron-down"></ha-icon></button>
+            <div class="pop" id="p-occ" role="dialog" aria-label="Occupancy" hidden></div></div>
+          <div class="dd" id="dd-mode"><button type="button" class="chipb" id="b-mode" aria-haspopup="dialog" aria-expanded="false"><span class="dot" id="modedot"></span><span class="lbl">Mode</span><b id="modev">–</b><ha-icon icon="mdi:chevron-down"></ha-icon></button>
+            <div class="pop" id="p-mode" role="dialog" aria-label="Mode" hidden></div></div>
+        </div>
+      </header>
+      <div class="pills" id="pills"></div>
+      <span class="hint" id="err" role="alert"></span>
       <div class="wrap">
-        <div class="bar2"><div class="seg tabs" role="tablist" aria-label="Pages">${PCP_TABS.map(([k, l], i) =>
-          `<button type="button" role="tab" data-tab="${k}" aria-selected="${i === 0}">${l}</button>`).join("")}</div>
-          <span class="hint" id="err" role="alert"></span></div>
 
         <section id="v-ov">
           <h3 class="sec"><span>Now &amp; history</span><small>measured · updates every 10 s · charts: scroll/pinch to zoom, drag to pan, scroll on the left axis to stretch it, double-click to reset</small></h3>
@@ -498,6 +541,10 @@ class PowerControllerPanel extends HTMLElement {
           <div class="card mb"><div class="hd"><div><h2>General</h2><div class="hint">The values you change most often. Changes are saved and the plan is recalculated at once.
             Sensors, devices and zones are under Settings → Devices &amp; services.</div></div>
             <a class="btn" href="/config/integrations/integration/power_controller">Open integration settings</a></div></div>
+          <div class="card mb" id="appear"><div class="hd"><div><h2>Appearance</h2><div class="hint">How this panel looks in this browser. <i>Nordic</i> is Power Controller's own calm light and dark style.
+            <i>Home Assistant theme</i> takes colours, cards and font from your Home Assistant theme. The layout and the chart colours are the same in both.</div></div></div>
+            <div class="sfl"><div class="sf"><span>Style</span><span class="sc2">${seg("data-style", "Style", [["nordic", "Nordic"], ["ha", "Home Assistant theme"]])}</span></div>
+            <div class="sf"><span>Light or dark<small id="thmh"></small></span><span class="sc2">${seg("data-theme", "Light or dark", [["auto", "Auto"], ["light", "Light"], ["dark", "Dark"]])}</span></div></div></div>
           <div class="setg" id="setg"></div>
           <div class="card mb" id="dlog"><div class="hd"><div><h2>Decision log</h2><div class="hint">What the plan intended, what the distributor granted and what each device did – one line per minute, plus every new plan and every EV start / pause. Download it and hand it over for an evaluation of how Power Controller reaches its targets. The files stay on this Home Assistant (<code>/config/power_controller_log</code>); how many days are kept is set above (<i>Decision Log Days</i>, 0 = off).</div></div></div>
             <div class="dlrow"><label>Days <select id="dldays"><option>1</option><option selected>3</option><option>7</option><option>14</option></select></label>
@@ -508,6 +555,7 @@ class PowerControllerPanel extends HTMLElement {
           <div class="hd" style="margin:0 0 10px"><div><h2>Presence</h2><div class="hint">Connect your presence automation through a text entity (input_text). For each choice of
             Mode and Occupancy, list the texts that mean it. With <i>Auto change</i> on, Power Controller switches when the text changes to one of them.
             Upper/lower case and spaces around the text do not matter.</div></div></div>
+          <div class="card mb" id="prsbook" hidden></div>
           <div class="card mb" id="prsst"></div>
           <div class="setg tzg" id="prsmap"></div>
           </div>
@@ -569,6 +617,11 @@ class PowerControllerPanel extends HTMLElement {
 
 
         <div class="foot">Power Controller ${PCP_VERSION}</div>
+      </div></div>
+      <nav class="bnav" aria-label="Pages">${PCP_BNAV.map((k) => navBtn(k, PCP_TABS.find((t) => t[0] === k)[1], "bn")).join("")}
+        <button type="button" class="bn" id="bmore" aria-expanded="false" aria-haspopup="dialog"><ha-icon icon="mdi:dots-horizontal"></ha-icon><span>More</span></button></nav>
+      <div class="sheet" id="more" role="dialog" aria-label="More pages" hidden>
+        ${PCP_TABS.filter(([k]) => !PCP_BNAV.includes(k)).map(([k, l]) => navBtn(k, l, "mi2")).join("")}</div>
       </div><span class="sr" aria-live="polite" id="live"></span>`;
     this._menu = document.createElement("ha-menu-button");
     this._menu.hass = this._hass; this._menu.narrow = this._narrow;
@@ -579,18 +632,9 @@ class PowerControllerPanel extends HTMLElement {
       e.stopPropagation(); e.preventDefault(); this._moreInfo(el.dataset.mi); return true; };
     r.addEventListener("click", mi, true);
     r.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") mi(e); }, true);
-    r.querySelectorAll("[data-sub]").forEach((b) => b.addEventListener("click", () => {
-      this._sub = b.dataset.sub;
-      r.querySelectorAll("[data-sub]").forEach((x) => x.setAttribute("aria-selected", x === b ? "true" : "false"));
-      r.querySelectorAll("[data-subv]").forEach((v) => { v.hidden = v.dataset.subv !== this._sub; });
-      this._update();
-    }));
-    r.querySelectorAll("[data-tab]").forEach((b) => b.addEventListener("click", () => {
-      this._tab = b.dataset.tab;
-      r.querySelectorAll("[data-tab]").forEach((x) => x.setAttribute("aria-selected", x === b ? "true" : "false"));
-      PCP_TABS.forEach(([k]) => { r.getElementById(`v-${k}`).hidden = k !== this._tab; });
-      this._update();
-    }));
+    r.querySelectorAll("[data-sub]").forEach((b) => b.addEventListener("click", () => this._go("se", b.dataset.sub)));
+    r.querySelectorAll("[data-tab]").forEach((b) => b.addEventListener("click", () => this._go(b.dataset.tab)));
+    this._bindShell();
     this._horizon = 72;
     r.querySelectorAll("#hz button").forEach((b) => b.addEventListener("click", () => {
       this._horizon = Number(b.dataset.h);
@@ -615,6 +659,206 @@ class PowerControllerPanel extends HTMLElement {
     this._bindPrioList();
     this._addFullscreenButtons();
     for (const k of ["live", "ph", "hist", "ov", "pr", "pl", "pva"]) this._addZoom(k);
+  }
+
+
+  // ------------------------------------------------------------------ frame (2.25.0)
+  /* page / settings section switch – from the left menu, the phone's bottom menu or its More sheet */
+  _go(tab, sub) {
+    const r = this.shadowRoot, changed = tab !== this._tab;
+    this._tab = tab; if (sub) this._sub = sub;
+    r.querySelectorAll("[data-tab]").forEach((x) => x.setAttribute("aria-current", x.dataset.tab === tab ? "page" : "false"));
+    r.getElementById("bmore")?.setAttribute("aria-current", PCP_BNAV.includes(tab) ? "false" : "page");
+    r.querySelectorAll("[data-sub]").forEach((x) => {
+      const on = x.dataset.sub === this._sub;
+      x.setAttribute("aria-current", on ? "page" : "false");
+      if (x.getAttribute("role") === "tab") x.setAttribute("aria-selected", on ? "true" : "false");
+    });
+    r.querySelectorAll("[data-subv]").forEach((v) => { v.hidden = v.dataset.subv !== this._sub; });
+    r.getElementById("nsub").hidden = tab !== "se";
+    PCP_TABS.forEach(([k]) => { r.getElementById(`v-${k}`).hidden = k !== tab; });
+    const sl = (PCP_SUBS.find((x) => x[0] === this._sub) || [])[1];
+    r.getElementById("ptitle").textContent = tab === "se" ? `Settings · ${sl}` : PCP_TABS.find((t) => t[0] === tab)[1];
+    r.getElementById("psum").textContent = PCP_SUM[tab] || "";
+    this._sheet(false); this._pop(null);
+    if (changed) { const sc = this._scroller(); if (sc) sc.scrollTop = 0; }
+    this._update();
+  }
+
+  _bindShell() {
+    const r = this.shadowRoot;
+    for (const [attr, key] of [["data-theme", "pc-theme"], ["data-style", "pc-style"]]) {
+      r.querySelectorAll(`[${attr}]`).forEach((b) => b.addEventListener("click", () => {
+        if (b.disabled) return;
+        try { localStorage.setItem(key, b.getAttribute(attr)); } catch (e) { /* private mode */ }
+        this._applyTheme(true);
+      }));
+    }
+    try { if (localStorage.getItem("pc-collapsed") === "1") this.setAttribute("collapsed", ""); } catch (e) { /* private mode */ }
+    r.getElementById("collapse").addEventListener("click", () => {
+      const c = !this.hasAttribute("collapsed");
+      this.toggleAttribute("collapsed", c);
+      try { localStorage.setItem("pc-collapsed", c ? "1" : ""); } catch (e) { /* private mode */ }
+      this._collapseUi();
+    });
+    this._collapseUi();
+    r.getElementById("bmore").addEventListener("click", () => this._sheet(r.getElementById("more").hidden));
+    r.getElementById("b-occ").addEventListener("click", () => this._pop("occ"));
+    r.getElementById("b-mode").addEventListener("click", () => this._pop("mode"));
+    r.addEventListener("click", (e) => {
+      const path = e.composedPath();
+      if (this._popOpen && !path.some((n) => n.classList?.contains("dd"))) this._pop(null);
+      if (!r.getElementById("more").hidden && !path.some((n) => n.id === "more" || n.id === "bmore")) this._sheet(false);
+    });
+    r.addEventListener("keydown", (e) => {
+      if (e.key !== "Escape") return;
+      if (this._popOpen) { const b = r.getElementById(`b-${this._popOpen}`); this._pop(null); b?.focus(); }
+      this._sheet(false);
+    });
+    this._applyTheme(true);
+  }
+
+  _collapseUi() {
+    const c = this.hasAttribute("collapsed"), b = this.shadowRoot.getElementById("collapse");
+    if (!b) return;
+    b.setAttribute("aria-label", c ? "Expand menu" : "Collapse menu");
+    b.querySelector("ha-icon")?.setAttribute("icon", c ? "mdi:chevron-right" : "mdi:chevron-left");
+  }
+
+  _sheet(open) {
+    const r = this.shadowRoot, m = r.getElementById("more");
+    if (!m) return;
+    m.hidden = !open;
+    r.getElementById("bmore")?.setAttribute("aria-expanded", open ? "true" : "false");
+  }
+
+  /* Appearance (Settings → General), kept per browser:
+     style "nordic" = own tokens mapped onto the HA variables; "ha" = the Home Assistant theme as it is.
+     Light/dark: Nordic → Auto (HA's dark mode) / Light / Dark; HA theme → always HA's dark mode.
+     The chart colour tokens follow the resulting light/dark in both styles. */
+  _applyTheme(force) {
+    let pref = "auto", style = "nordic";
+    try { pref = localStorage.getItem("pc-theme") || "auto"; style = localStorage.getItem("pc-style") || "nordic"; } catch (e) { /* private mode */ }
+    const haDark = !!this._hass?.themes?.darkMode;
+    const nordic = style !== "ha";
+    const dark = nordic ? (pref === "dark" || (pref === "auto" && haDark)) : haDark;
+    const sig = `${style}|${pref}|${dark}`;
+    if (!force && sig === this._themeSig) return;
+    this._themeSig = sig;
+    this.toggleAttribute("nordic", nordic);
+    this.toggleAttribute("dark", dark);
+    const r = this.shadowRoot; if (!r) return;
+    r.querySelectorAll("[data-style]").forEach((b) => b.setAttribute("aria-pressed", b.dataset.style === style ? "true" : "false"));
+    r.querySelectorAll("[data-theme]").forEach((b) => { b.setAttribute("aria-pressed", nordic && b.dataset.theme === pref ? "true" : "false"); b.disabled = !nordic; });
+    const h = r.getElementById("thmh");
+    if (h) h.textContent = nordic ? "Auto follows Home Assistant's dark mode" : "Follows your Home Assistant theme";
+  }
+
+  _setEnt(d, key) {
+    for (const g of d?.settings || []) for (const e of g.entities || []) if (e.key === key) return e.id;
+    return null;
+  }
+
+  _timeOf(id) {
+    const st = id && this._hass?.states?.[id];
+    if (!st || ["unknown", "unavailable", ""].includes(st.state)) return null;
+    const t = new Date(st.state);
+    return isNaN(t) ? null : t;
+  }
+
+  /* header: Occupancy and Mode menus + the status line (start-up, safe mode, step, price model, plan) */
+  _renderHead(d) {
+    const r = this.shadowRoot, k = d.kpi;
+    const labels = d.occupancy_labels || {}, sel = d.occupancy_selected;
+    r.getElementById("occv").textContent = labels[sel] || (PCP_OCC[d.occupancy] || ["–"])[0];
+    r.getElementById("occdot").style.background = (PCP_OCC[sel] || PCP_OCC[d.occupancy] || [])[1] || "var(--pc-base)";
+    const away = d.mode === "Away", bo = r.getElementById("b-occ");
+    bo.classList.toggle("ign", away);
+    bo.title = away ? "Ignored while Mode is Away" : "";
+    const arr = this._timeOf(this._setEnt(d, "arrival_time"));
+    const at = arr ? `${arr.toLocaleDateString(undefined, { weekday: "short" })} ${pHH(arr)}` : "";
+    r.getElementById("modev").textContent = d.mode === "Away" && at ? `Away · back ${at}` : d.mode === "Arriving" && at ? `Arriving ${at}` : d.mode;
+    r.getElementById("modedot").style.background = k.warning ? "var(--warning-color)" : "var(--success-color)";
+    const solved = d.plan.solved ? pHH(new Date(d.plan.solved)) : "–";
+    r.getElementById("pills").innerHTML = (k.startup_wait ? `<span class="pill warn">Waiting for grid meter</span>` : "")
+      + (k.safe_mode ? `<span class="pill bad"><span class="dot" style="background:var(--error-color)"></span><b>SAFE MODE</b></span>` : "")
+      + (k.pending_step_kw > 0 ? `<span class="pill bad">Step approval needed <b>${pF(k.pending_step_kw, 0)} kW</b></span>` : "")
+      + (k.step_locked ? `<span class="pill warn">Step accepted <b>${pF(k.active_step_kw, 0)} kW</b></span>` : "")
+      + `<span class="pill">Price model <b>${pE(d.price_model)}</b></span>
+      <span class="pill">Plan <b>${solved}</b> · ${pE((d.plan.solver || "").toUpperCase())} ${pF(d.plan.solve_ms, 0)} ms</span>`;
+    if (this._popOpen) this._renderPop(this._popOpen);
+  }
+
+  _pop(w) {
+    const r = this.shadowRoot;
+    if (w && this._popOpen === w) w = null;
+    this._popOpen = w;
+    for (const k of ["occ", "mode"]) {
+      const p = r.getElementById(`p-${k}`); if (!p) continue;
+      p.hidden = k !== w;
+      r.getElementById(`b-${k}`).setAttribute("aria-expanded", k === w ? "true" : "false");
+    }
+    if (w) this._renderPop(w, true);
+  }
+
+  _renderPop(w, force) {
+    const r = this.shadowRoot, d = this._data, p = r.getElementById(`p-${w}`);
+    if (!d || !p) return;
+    const act = r.activeElement;
+    if (!force && act && p.contains(act) && ["INPUT", "SELECT"].includes(act.tagName)) return;   // typing: keep the field
+    const opt = (attr, val, on, color, label, help, ok) => `<button type="button" class="opt" ${attr}="${pE(val)}" aria-pressed="${on}" ${ok ? "" : "disabled"}>
+      <i class="dot" style="background:${color}"></i><span><b>${pE(label)}</b>${help ? `<small>${help}</small>` : ""}</span><ha-icon icon="mdi:check"></ha-icon></button>`;
+    if (w === "occ") {
+      const labels = d.occupancy_labels || {}, sel = d.occupancy_selected, ent = d.entities?.occupancy_select, help = PCP_OPT_HELP.occupancy_select || {};
+      p.innerHTML = `<div class="pph"><div class="lbl">Occupancy</div><div class="hint">The situation right now. Later hours follow the house schedule.</div></div>
+        ${Object.entries(labels).map(([key, lab]) => opt("data-occ", lab, sel === key, (PCP_OCC[key] || [])[1] || "var(--pc-base)", lab, help[lab], !!ent)).join("")}
+        <div class="pft">Schedule says <b>${pE((PCP_OCC[d.occupancy_scheduled] || ["–"])[0])}</b> · effective now <b>${pE((PCP_OCC[d.occupancy] || ["–"])[0])}</b>
+          ${d.mode === "Away" ? `<div class="pwarn">Ignored while Mode is Away.</div>` : ""}
+          ${d.presence?.auto ? `<div>Auto change from your presence automation is on: its next change wins.</div>` : ""}</div>`;
+      p.querySelectorAll("[data-occ]").forEach((b) => b.addEventListener("click", () => {
+        p.querySelectorAll("[data-occ]").forEach((x) => x.setAttribute("aria-pressed", x === b ? "true" : "false"));
+        r.getElementById("occv").textContent = b.dataset.occ;
+        this._call("select", "select_option", { entity_id: ent, option: b.dataset.occ });
+        this._say(`Occupancy set to ${b.dataset.occ}. Replanning.`);
+        this._pop(null); r.getElementById("b-occ").focus();
+      }));
+      return;
+    }
+    const ent = d.entities?.mode_select, help = PCP_OPT_HELP.mode || {};
+    const opts = this._hass?.states?.[ent]?.attributes?.options || ["Home", "Away", "Arriving"];
+    const mc = { Home: "var(--pc-c2)", Away: "var(--pc-meas)", Arriving: "var(--pc-c1)" };
+    const tf = (key, label) => {
+      const id = this._setEnt(d, key); if (!id) return "";
+      const v = this._timeOf(id);
+      const loc = v ? new Date(v.getTime() - v.getTimezoneOffset() * 60000).toISOString().slice(0, 16) : "";
+      return `<label class="ptf"><span>${label}${this._help(PCP_HELP[key])}</span><input type="datetime-local" data-dt="${pE(id)}" data-key="${key}" value="${loc}">
+        ${loc ? `<button type="button" class="lnk" data-clr="${key === "arrival_time" ? "arrival" : "departure"}">Clear</button>` : ""}</label>`;
+    };
+    const bk = d.booking && d.booking.read ? `<div class="hint">Booking calendar${d.booking.next ? ` – next stay ${pE(this._bookingText(d.booking.next))}` : ""}. A change here lasts until the next arrival or departure.</div>` : "";
+    p.innerHTML = `<div class="pph"><div class="lbl">Mode</div>${bk}</div>
+      ${opts.map((o) => opt("data-mode", o, o === d.mode, mc[o] || "var(--pc-base)", o, help[o], !!ent)).join("")}
+      <div class="ptimes">${tf("departure_time", "Departure")}${tf("arrival_time", "Arrival")}</div>`;
+    p.querySelectorAll("[data-mode]").forEach((b) => b.addEventListener("click", () => {
+      p.querySelectorAll("[data-mode]").forEach((x) => x.setAttribute("aria-pressed", x === b ? "true" : "false"));
+      r.getElementById("modev").textContent = b.dataset.mode;
+      this._call("select", "select_option", { entity_id: ent, option: b.dataset.mode });
+      this._say(`Mode set to ${b.dataset.mode}. Replanning.`);
+      if (b.dataset.mode === "Home") { this._pop(null); r.getElementById("b-mode").focus(); }
+    }));
+    p.querySelectorAll("[data-dt]").forEach((el) => el.addEventListener("change", () => {
+      const which = el.dataset.key === "arrival_time" ? "arrival" : "departure";
+      if (el.value) this._call("datetime", "set_value", { entity_id: el.dataset.dt, datetime: `${el.value.replace("T", " ")}:00` });
+      else this._call("power_controller", "clear_time", { which });
+      this._say(`${which === "arrival" ? "Arrival" : "Departure"} time ${el.value ? "saved" : "cleared"}`);
+    }));
+    p.querySelectorAll("[data-clr]").forEach((b) => b.addEventListener("click", (ev) => {
+      ev.preventDefault();
+      this._call("power_controller", "clear_time", { which: b.dataset.clr });
+      const inp = b.parentElement.querySelector("input"); if (inp) inp.value = "";
+      b.remove();
+      this._say(`${b.dataset.clr === "arrival" ? "Arrival" : "Departure"} time cleared`);
+    }));
+    this._bindHelp(p);
   }
 
   /* live values straight from HA states (the 10-s websocket feed is the fallback) */
@@ -697,14 +941,8 @@ class PowerControllerPanel extends HTMLElement {
     const d = this._data;
     if (!d) return;
     const now = new Date(d.now);
-    r.getElementById("sub").textContent = `Home energy management · ${now.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" })} · ${pHH(now)}`;
-    const occ = PCP_OCC[d.occupancy] || [d.occupancy, ""];
-    const solved = d.plan.solved ? pHH(new Date(d.plan.solved)) : "–";
-    r.getElementById("pills").innerHTML = (d.kpi.startup_wait ? `<span class="pill warn">Waiting for grid meter</span>` : "") + (d.kpi.safe_mode ? `<span class="pill bad"><span class="dot" style="background:var(--error-color)"></span><b>SAFE MODE</b></span>` : "")
-      + (d.kpi.pending_step_kw > 0 ? `<span class="pill bad">Step approval needed <b>${pF(d.kpi.pending_step_kw, 0)} kW</b></span>` : "")
-      + (d.kpi.step_locked ? `<span class="pill warn">Step accepted <b>${pF(d.kpi.active_step_kw, 0)} kW</b></span>` : "") + `<span class="pill"><span class="dot" style="background:${d.kpi.warning ? "var(--warning-color)" : "var(--success-color)"}"></span>Mode <b>${pE(d.mode)}</b></span>
-      <span class="pill">Occupancy <b>${pE(occ[0])}</b></span><span class="pill">Price model <b>${pE(d.price_model)}</b></span>
-      <span class="pill">Plan <b>${solved}</b> · ${pE((d.plan.solver || "").toUpperCase())} ${pF(d.plan.solve_ms, 0)} ms</span>`;
+    r.getElementById("sub").textContent = `${now.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" })} · ${pHH(now)}`;
+    this._renderHead(d);
     this._redrawCharts();
     this._applyLive();
     if (this._tab === "dv") this._renderCards(d);
@@ -839,7 +1077,7 @@ class PowerControllerPanel extends HTMLElement {
      (forecast, lighter), then committed devices by plan priority – priority 1 at the bottom */
   _planSeries(d, n) {
     const idx = d.plan.index_now, at = (arr, t) => pN((arr || [])[idx + t]) ?? 0;
-    const bars = [{ id: "base", name: "Baseload", color: "#94a3b8", values: [...Array(n).keys()].map((t) => at(d.plan.baseload_72h, t)) }];
+    const bars = [{ id: "base", name: "Baseload", color: "var(--pc-base)", values: [...Array(n).keys()].map((t) => at(d.plan.baseload_72h, t)) }];
     this._stackOrder(d).forEach((x) => {
       if (this._hidden[x.entry_id]) return;
       bars.push({ id: x.entry_id, name: x.forecast_only ? `${x.name} (forecast)` : `#${x.plan_priority} ${x.name}`,
@@ -938,7 +1176,7 @@ class PowerControllerPanel extends HTMLElement {
       const g = step(gp).map((v) => v ?? 0);
       const vals = g.map((v, j) => Math.max(0, v - sumBins[j]));
       other = Math.max(0, (pN(d.kpi.grid_power_kw) ?? 0) - order.reduce((a, x) => a + (pN(x.live_kw) ?? 0), 0));
-      stacked.push({ name: "Other", color: "#94a3b8", values: vals, live: other });       // no entity of its own
+      stacked.push({ name: "Other", color: "var(--pc-base)", values: vals, live: other });       // no entity of its own
     }
     this._geo.live = pcTsChart(r.getElementById("svg-live"), this._w("svg-live"), { view: this._zoom["svg-live"], t0, t1: now, bins, stacked, yLabel: "kW", height: this._fsH("svg-live", 230) });
     r.getElementById("lg-live").innerHTML = stacked.length
@@ -949,7 +1187,7 @@ class PowerControllerPanel extends HTMLElement {
 
   _renderPhases(d) {
     const r = this.shadowRoot, he = d.history_entities || {}, h = this._hist.day || {}, now = this._hist.t || Date.now();
-    const cc = { L1: "#06b6d4", L2: "#8b5cf6", L3: "#94a3b8" }, vc = { "L1-L2": "#0e7490", "L2-L3": "#6d28d9", "L3-L1": "#64748b" };
+    const cc = { L1: "var(--pc-l1)", L2: "var(--pc-l2)", L3: "var(--pc-l3)" }, vc = { "L1-L2": "var(--pc-v1)", "L2-L3": "var(--pc-v2)", "L3-L1": "var(--pc-v3)" };
     const series = [];
     for (const [ph, id] of Object.entries(he.currents || {})) if (id && h[id]) series.push({ name: `${ph} A`, color: cc[ph], points: h[id].map(([t, v]) => [t, v * this._scale(id)]), width: 1.2, mi: id });
     // voltages below 100 V are treated as missing (dead/faulty sensor) so they cannot squash the 215–230 V window
@@ -965,7 +1203,7 @@ class PowerControllerPanel extends HTMLElement {
     r.getElementById("lg-ph").innerHTML = series.length ? series.map((x) => `<span class="lg static${x.invalid ? " bad" : ""} mi" data-mi="${pE(x.mi)}" role="button" tabindex="0" ${x.invalid ? `title="All values are below ${PCP_MIN_VALID_V} V – check the sensor"` : `title="Show history"`}><span class="sw" style="background:${x.color}"></span>${x.name}</span>`).join("")
         + (bad.length ? `<span class="hint warnt">⚠ ${bad.join(", ")}: no valid voltage (all values below ${PCP_MIN_VALID_V} V) – check the sensor.</span>` : "")
       : `<span class="hint">No recorder history yet. Voltage sensors are optional (Configure → Sensors and general settings).</span>`;
-    r.getElementById("phv").innerHTML = ["L1", "L2", "L3"].map((ph) => { const id = he.currents?.[ph]; return `<span${id ? ` class="mi" data-mi="${pE(id)}" role="button" tabindex="0" title="Show history"` : ""}>${ph} <b>${pF(d.phases[ph]?.amps, 1)} A</b></span>`; }).join("");
+    r.getElementById("phv").innerHTML = pPh(d).map((ph) => { const id = he.currents?.[ph]; return `<span${id ? ` class="mi" data-mi="${pE(id)}" role="button" tabindex="0" title="Show history"` : ""}>${ph} <b>${pF(d.phases[ph]?.amps, 1)} A</b></span>`; }).join("");
   }
 
   _renderHistory(d) {
@@ -980,7 +1218,7 @@ class PowerControllerPanel extends HTMLElement {
       if (i >= 0 && i < back) { if (meas[i] === null) meas[i] = h.actual_kwh; price[i] = h.price; planned[i] = h.planned_kwh; }
     }
     const s = this._planSeries(d, ahead);
-    const bars = [{ id: "meas", name: "Measured", color: "#64748b", values: meas }];
+    const bars = [{ id: "meas", name: "Measured", color: "var(--pc-meas)", values: meas }];
     for (const b of s.bars) bars.push({ ...b, values: [...new Array(back).fill(null), ...b.values] });
     for (let t = 0; t < ahead; t++) price[back + t] = s.at(d.plan.price_72h, t);
     const g = pcBarChart(r.getElementById("svg-hist"), this._w("cw-hist"), { view: this._zoom["svg-hist"], n, times, bars, nowIdx: back, height: this._fsH("svg-hist", 260), yLabel: "kWh/h", yrLabel: "NOK/kWh",
@@ -993,8 +1231,8 @@ class PowerControllerPanel extends HTMLElement {
         <div class="r"><span>Price</span><span class="num">${pF(price[i])} NOK</span></div>`;
     } };
     const gid = d.history_entities?.grid_power;
-    r.getElementById("lg-hist").innerHTML = `<span class="lg static${gid ? " mi" : ""}" ${gid ? `data-mi="${pE(gid)}" role="button" tabindex="0" title="Show history"` : ""}><span class="sw" style="background:#64748b"></span>Measured (recorder statistics)</span>
-      <span class="lg static"><span class="sw" style="background:#94a3b8"></span>Planned: baseload + devices</span>
+    r.getElementById("lg-hist").innerHTML = `<span class="lg static${gid ? " mi" : ""}" ${gid ? `data-mi="${pE(gid)}" role="button" tabindex="0" title="Show history"` : ""}><span class="sw" style="background:var(--pc-meas)"></span>Measured (recorder statistics)</span>
+      <span class="lg static"><span class="sw" style="background:var(--pc-base)"></span>Planned: baseload + devices</span>
       <span class="lg static"><span class="sw ln" style="border-color:var(--warning-color)"></span>What the plan expected</span>
       <span class="lg static"><span class="sw ln" style="border-color:var(--primary-text-color);border-top-style:solid"></span>Price</span>`;
   }
@@ -1047,11 +1285,11 @@ class PowerControllerPanel extends HTMLElement {
     const energy = times.map((_, t) => { const a = tot(t), g = grid[t]; return a === null || g === null ? null : Math.max(0, a - g); });
     const g = pcBarChart(r.getElementById("svg-pr"), this._w("cw-pr"), { view: this._zoom["svg-pr"], n, times, height: this._fsH("svg-pr", 250), yLabel: "NOK/kWh",
       // 2.22.2: hours Nord Pool has not published (forecast) in their own colour – the grid part is always known
-      bars: [{ id: "e", name: "Energy", color: "#64748b", values: energy.map((v, t) => (isFc(t) ? null : v)) },
-        { id: "ef", name: "Energy · forecast", color: "#d4a24c", values: energy.map((v, t) => (isFc(t) ? v : null)) },
-        { id: "g", name: "Grid", color: "#a8a29e", values: grid }],
+      bars: [{ id: "e", name: "Energy", color: "var(--pc-meas)", values: energy.map((v, t) => (isFc(t) ? null : v)) },
+        { id: "ef", name: "Energy · forecast", color: "var(--pc-fc)", values: energy.map((v, t) => (isFc(t) ? v : null)) },
+        { id: "g", name: "Grid", color: "var(--pc-grid)", values: grid }],
       lines: [{ name: "spot", color: "var(--primary-text-color)", values: times.map((_, t) => (isFc(t) ? null : spot(t))), dash: "4 3", width: 1.3 },
-        { name: "spot · forecast", color: "#d4a24c", values: times.map((_, t) => (isFc(t) || isFc(t + 1) ? spot(t) : null)), dash: "4 3", width: 1.3 }] });
+        { name: "spot · forecast", color: "var(--pc-fc)", values: times.map((_, t) => (isFc(t) || isFc(t + 1) ? spot(t) : null)), dash: "4 3", width: 1.3 }] });
     this._geo.pr = { ...g, html: (t) => `<b>${pDay(times[t])} ${pHH(times[t])}${q ? "–" + pHH(new Date(times[t].getTime() + 900e3)) : ""}</b><div class="r"><span>All-in</span><b class="num">${pF(tot(t))}</b></div>
       <div class="r"><span>Energy${isFc(t) ? " · forecast" : ""}</span><span class="num">${pF(energy[t])}</span></div><div class="r"><span>Grid (${pE((d.plan.grid_period_72h || [])[hr(t)] || "")})</span><span class="num">${pF(grid[t])}</span></div>
       <div class="r"><span>Spot incl. VAT${(d.plan.spot_forecast_72h || [])[hr(t)] ? " · forecast" : ""}</span><span class="num">${pF(spot(t))}</span></div>` };
@@ -1061,7 +1299,7 @@ class PowerControllerPanel extends HTMLElement {
     const fcTxt = fi >= 0 ? ` · forecast from ${pDay(new Date(new Date(d.plan.start).getTime() + fi * 3600e3))} ${pHH(new Date(new Date(d.plan.start).getTime() + fi * 3600e3))}` : "";
     const accTxt = acc.days ? ` (average error ${pF(acc.mae_nok * (1 + ((d.price_lists || {}).vat_percent ?? 25) / 100) * 100, 1)} øre/kWh incl. VAT, last ${acc.days} days)` : (fi >= 0 ? " (accuracy shown after the first forecast day has passed)" : "");
     r.getElementById("prres").textContent = (q ? "15-minute prices (Nord Pool quarters)" : "hourly prices") + fcTxt + accTxt;
-    r.getElementById("lg-pr").innerHTML = `<span class="lg static"><span class="sw" style="background:#64748b"></span>Energy</span><span class="lg static"><span class="sw" style="background:#a8a29e"></span>Grid + fees</span><span class="lg static"><span class="sw ln" style="border-color:var(--primary-text-color)"></span>Spot (shadow)</span>${times.some((_, t) => isFc(t)) ? `<span class="lg static"><span class="sw" style="background:#d4a24c"></span>Forecast (energy / spot)</span>` : ""}`;
+    r.getElementById("lg-pr").innerHTML = `<span class="lg static"><span class="sw" style="background:var(--pc-meas)"></span>Energy</span><span class="lg static"><span class="sw" style="background:var(--pc-grid)"></span>Grid + fees</span><span class="lg static"><span class="sw ln" style="border-color:var(--primary-text-color)"></span>Spot (shadow)</span>${times.some((_, t) => isFc(t)) ? `<span class="lg static"><span class="sw" style="background:var(--pc-fc)"></span>Forecast (energy / spot)</span>` : ""}`;
     // Norgespris volume
     r.getElementById("npm").textContent = np.active ? "price model: Norgespris" : "not active (price model is not Norgespris)";
     const used = this._pct(np.used_kwh, np.volume_kwh), proj = this._pct(np.projected_month_kwh, np.volume_kwh);
@@ -1081,7 +1319,7 @@ class PowerControllerPanel extends HTMLElement {
     const r = this.shadowRoot, t = d.tariff, k = d.kpi, nowD = new Date(d.now), nowMin = nowD.getHours() * 60 + nowD.getMinutes();
     r.getElementById("tfn").textContent = `Price list in use: ${t.name} · from ${t.valid_from}${t.valid_to ? ` to ${t.valid_to}` : ""}`;
     const names = [...new Set(t.today.map((x) => x.period))];
-    const pc = ["#94a3b8", "#64748b", "#a8a29e", "#78716c", "#9ca3af"];
+    const pc = ["var(--pc-base)", "var(--pc-meas)", "var(--pc-grid)", "var(--pc-link)", "var(--pc-base2)"];
     const colOf = (n) => pc[names.indexOf(n) % pc.length];
     const legend = names.map((n) => { const p = t.today.find((x) => x.period === n).price; return `<span><i class="sw" style="background:${colOf(n)}"></i> ${pE(n)} ${pF(p)}</span>`; }).join("");
     const stp = t.capacity_steps;
@@ -1111,7 +1349,7 @@ class PowerControllerPanel extends HTMLElement {
         ${r12 && r12.months ? `<div class="hint" style="margin-top:8px">Earlier months: ${r12.benefit_nok >= 0 ? "+" : ""}${pNok(r12.benefit_nok)} NOK for your current price model.</div>` : ""}`;
       return;
     }
-    const rows = [["Actual · " + pE(d.price_model), sh.actual.total_nok, "var(--primary-color)"], ["Optimised for spot", sh.optimised_spot.total_nok, "#8b5cf6"], ["Same usage on spot", sh.passive_spot.total_nok, "var(--secondary-text-color)"]];
+    const rows = [["Actual · " + pE(d.price_model), sh.actual.total_nok, "var(--primary-color)"], ["Optimised for spot", sh.optimised_spot.total_nok, "var(--pc-c3)"], ["Same usage on spot", sh.passive_spot.total_nok, "var(--secondary-text-color)"]];
     const mx = Math.max(...rows.map((x) => x[1]), 1), b = sh.benefit_nok;
     r.getElementById("shm").textContent = `Shadow evaluation · ${sh.month}`;
     r.getElementById("sh").innerHTML = `<div class="big ${b >= 0 ? "pos" : "neg"}">${b >= 0 ? "+" : ""}${pNok(b)} NOK</div>
@@ -1344,7 +1582,7 @@ class PowerControllerPanel extends HTMLElement {
 
   _drawReport() {
     const r = this.shadowRoot, rep = this._rp.report, bks = rep.buckets || [];
-    const COL = { "Heating": "#f97316", "Hot water": "#06b6d4", "EV charging": "#22c55e", "Appliances": "#8b5cf6", "Switches": "#eab308", "Other (not configured)": "#94a3b8" };
+    const COL = { "Heating": "var(--pc-c1)", "Hot water": "var(--pc-c4)", "EV charging": "var(--pc-c0)", "Appliances": "var(--pc-c3)", "Switches": "var(--pc-c6)", "Frost protection": "var(--pc-c7)", "Other (not configured)": "var(--pc-base)" };
     const cats = (rep.categories || []).filter((c) => bks.some((b) => (b.categories[c] || 0) > 0));
     if (this._rpSel === null || this._rpSel === undefined || this._rpSel >= bks.length) this._rpSel = bks.length - 1;
     const sel = bks[this._rpSel];
@@ -1357,7 +1595,7 @@ class PowerControllerPanel extends HTMLElement {
       const x = L + i * bw + bw * 0.12, w = bw * 0.76;
       let y0 = H - B;
       const parts = b.days && Object.keys(b.categories).length ? cats.map((c) => [c, b.categories[c] || 0]) : [["Meter total", b.kwh]];
-      parts.forEach(([c, v]) => { if (v <= 0) return; const h = (v / mx) * (H - B - 10); y0 -= h; o += `<rect x="${x}" y="${y0}" width="${w}" height="${h}" fill="${COL[c] || "#cbd5e1"}" opacity="${i === this._rpSel ? 1 : 0.75}"><title>${pE(b.label)} · ${pE(c)} ${pF(v, 1)} kWh</title></rect>`; });
+      parts.forEach(([c, v]) => { if (v <= 0) return; const h = (v / mx) * (H - B - 10); y0 -= h; o += `<rect x="${x}" y="${y0}" width="${w}" height="${h}" fill="${COL[c] || "var(--pc-base2)"}" opacity="${i === this._rpSel ? 1 : 0.75}"><title>${pE(b.label)} · ${pE(c)} ${pF(v, 1)} kWh</title></rect>`; });
       if (b.kwh <= 0) o += `<rect x="${x}" y="${H - B - 1}" width="${w}" height="1" fill="var(--divider-color)"/>`;
       o += `<rect x="${L + i * bw}" y="0" width="${bw}" height="${H - B}" fill="transparent" data-bk="${i}" style="cursor:pointer"><title>${pE(b.label)}: ${pF(b.kwh, 1)} kWh${b.nok_complete && b.days ? ` · ${pNok(b.nok)} NOK` : ""}</title></rect>`;
       if (i === this._rpSel) o += `<rect x="${L + i * bw + 1}" y="1" width="${bw - 2}" height="${H - B - 1}" fill="none" stroke="var(--primary-color)" stroke-width="1.2" rx="3"/>`;
@@ -1366,8 +1604,8 @@ class PowerControllerPanel extends HTMLElement {
     });
     r.getElementById("rpchart").innerHTML = `<svg viewBox="0 0 ${W} ${H}" class="rpsvg" role="img" aria-label="Consumption per ${rep.period}">${o}</svg>`;
     r.getElementById("rpchart").querySelectorAll("[data-bk]").forEach((el) => el.addEventListener("click", () => { this._rpSel = Number(el.dataset.bk); this._drawReport(); }));
-    r.getElementById("rplg").innerHTML = cats.map((c) => `<span class="lg static"><span class="sw" style="background:${COL[c] || "#cbd5e1"}"></span>${pE(c)}</span>`).join("")
-      + (bks.some((b) => b.backfilled_days) ? `<span class="lg static"><span class="sw" style="background:#cbd5e1"></span>Meter total (before the report started)</span>` : "");
+    r.getElementById("rplg").innerHTML = cats.map((c) => `<span class="lg static"><span class="sw" style="background:${COL[c] || "var(--pc-base2)"}"></span>${pE(c)}</span>`).join("")
+      + (bks.some((b) => b.backfilled_days) ? `<span class="lg static"><span class="sw" style="background:var(--pc-base2)"></span>Meter total (before the report started)</span>` : "");
     r.getElementById("rpt").textContent = `Consumption per ${rep.period}`;
     r.getElementById("rpsel").textContent = sel ? sel.label : "";
     if (!sel) return;
@@ -1495,8 +1733,36 @@ class PowerControllerPanel extends HTMLElement {
   }
 
   // 2.15.2: presence input_text -> Mode / Occupancy
+  // 2.25.0: stays from the booking calendar (only with a calendar in the hub settings)
+  _bookingText(b) {
+    if (!b) return "";
+    const day = (x) => new Date(x).toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" });
+    const when = (a, z) => `${day(a)} ${pHH(new Date(a))} – ${day(a) === day(z) ? "" : `${day(z)} `}${pHH(new Date(z))}`;
+    return when(b.start, b.end) + (b.gaps?.length ? ` · ${b.stays.length} stays, eco between` : "");
+  }
+
+  _renderBooking(d) {
+    const el = this.shadowRoot.getElementById("prsbook");
+    if (!el) return;
+    const b = d.booking;
+    el.hidden = !b;
+    if (!b) return;
+    const sig = JSON.stringify(b);
+    if (sig === this._bookSig) return;
+    this._bookSig = sig;
+    const now = { stay: "A stay is in progress – Mode Home", gap: "Between two stays – kept at eco", empty: "No stay now – Mode Away" }[b.now] || "";
+    el.innerHTML = `<div class="hd"><h2>Booking calendar</h2><span class="chip ${b.override ? "c-warn" : "c-info"}">${b.override ? "Changed by hand" : "Follows the calendar"}</span></div>
+      <div class="kv"><span>Calendar</span><b>${pE(this._hass?.states?.[b.entity]?.attributes?.friendly_name || b.entity)}</b>
+        <span>Now</span><b>${b.error ? pE(b.error) : !b.read ? "Not read yet" : pE(now)}</b>
+        ${b.next ? `<span>Next arrival</span><b>${pE(this._bookingText(b.next))}</b>` : ""}</div>
+      ${(b.blocks || []).length ? `<div class="hint" style="margin-top:8px">Coming stays (72 h are planned):</div>
+        <ul class="blist">${b.blocks.map((x) => `<li>${pE(this._bookingText(x))}${(x.stays || []).map((s) => s.title).filter(Boolean).length ? ` <small>${pE(x.stays.map((s) => s.title).filter(Boolean).join(", "))}</small>` : ""}</li>`).join("")}</ul>` : `<div class="hint">No stays in the calendar for the next days.</div>`}
+      <div class="hint">Each event is a stay: the house is warm (comfort, by the house schedule) at its start and goes to Away at its end. A gap shorter than the hub setting is kept at eco. ${b.override ? "Mode was changed by hand – that lasts until the next arrival or departure." : "Changing Mode by hand lasts until the next arrival or departure."}</div>`;
+  }
+
   _renderPresence(d) {
     const r = this.shadowRoot, st = r.getElementById("prsst"), mp = r.getElementById("prsmap");
+    this._renderBooking(d);
     if (!st || !mp) return;
     const p = d.presence || {};
     const active = r.activeElement;
@@ -1509,27 +1775,37 @@ class PowerControllerPanel extends HTMLElement {
     };
     const occL = Object.fromEntries((p.options?.occupancy || []).map(([k, l]) => [k, l]));
     const ent = p.entity ? this._hass?.states?.[p.entity] : null;
-    const sig = JSON.stringify([p.entity, p.value, p.auto, p.matches, p.current, p.last]);
+    const sig = JSON.stringify([p.entity, p.value, p.source, p.scheduled, p.matches, p.current, p.last]);
     if (sig !== this._prsSig) {
       this._prsSig = sig;
       const val = p.value === null || p.value === undefined ? "–" : (p.value === "" ? "(empty)" : p.value);
       const m = p.matches || {}, matchTxt = [m.mode ? `Mode ${m.mode}` : "", m.occupancy ? `Occupancy ${occL[m.occupancy] || m.occupancy}` : ""].filter(Boolean).join(" · ");
       const last = p.last;
-      st.innerHTML = p.entity ? `<div class="hd"><h2>${pE(ent?.attributes?.friendly_name || p.entity)}</h2>
-          <button type="button" class="tg" role="switch" id="prsauto" aria-checked="${!!p.auto}">Auto change<span class="k"></span></button></div>
+      // 2.25.0: where Occupancy comes from – by hand, the presence input, or the house schedule
+      const src = p.source || (p.auto ? "input" : "manual");
+      const srcs = [["manual", "Manual"], ["input", "Presence input"], ["schedule", "Follow the schedule"]];
+      const srcHint = {
+        manual: "Mode and Occupancy change only when you (or an automation) change the selects.",
+        input: p.entity ? "A new text from the presence input that matches below sets Mode and/or Occupancy at once (the current text was applied when you chose this). You can still change the selects by hand; the next change of the text wins."
+          : "Choose your input_text under Configure → Sensors and general settings → <i>Presence state from your presence automation</i>. Until then nothing changes automatically.",
+        schedule: "For a house without a presence input: at every change in the house schedule, Occupancy takes the schedule's state (Sleeping, Home and awake, Away). A change by hand lasts until the next change in the schedule. Mode is not changed (use the booking calendar or set it by hand)." }[src];
+      st.innerHTML = `<div class="hd"><h2>Automatic change</h2></div>
+        <div class="seg" role="group" aria-label="Automatic change">${srcs.map(([k, l]) => `<button type="button" data-src="${k}" aria-pressed="${k === src}">${l}</button>`).join("")}</div>
+        <div class="hint" style="margin-top:8px">${srcHint}</div>
+        ${src === "schedule" ? `<div class="kv"><span>Schedule says now</span><b>${pE(occL[p.scheduled === "home_office" ? "home_awake" : p.scheduled] || p.scheduled || "–")}</b>
+          <span>Power Controller now</span><b>Mode ${pE(p.current?.mode || "–")} · ${pE(occL[p.current?.occupancy] || "Occupancy not set")}</b></div>` : ""}
+        ${p.entity ? `<div class="hd" style="margin-top:14px"><h2>${pE(ent?.attributes?.friendly_name || p.entity)}</h2></div>
         <div class="kv"><span>Entity</span><b>${pE(p.entity)}</b>
           <span>Text now</span><b>${pE(val)}</b>
           <span>Means</span><b>${pE(matchTxt || "nothing (no match below)")}</b>
           <span>Power Controller now</span><b>Mode ${pE(p.current?.mode || "–")} · ${pE(occL[p.current?.occupancy] || "Occupancy not set")}</b>
-          ${last ? `<span>Last change from presence</span><b>${pHH(new Date(last.ts))} “${pE(last.value)}” → ${Object.keys(last.changed || {}).length ? pE(Object.entries(last.changed).map(([k, v]) => k === "mode" ? `Mode ${v}` : `Occupancy ${occL[v] || v}`).join(" · ")) : "already set"}</b>` : ""}</div>
-        <div class="hint">${p.auto ? "Auto change is on: a new text that matches below sets Mode and/or Occupancy at once (the current text was applied when you turned it on). You can still change the selects by hand; the next change of the text wins."
-          : "Auto change is off: the text is only shown here. Turn it on to let the presence automation set Mode and Occupancy."}</div>`
-        : `<div class="hd"><h2>No presence entity</h2><a class="btn" href="/config/integrations/integration/power_controller">Open integration settings</a></div>
-           <div class="hint">Choose your input_text under Configure → Sensors and general settings → <i>Presence state from your presence automation</i>. You can still prepare the texts below.</div>`;
-      st.querySelector("#prsauto")?.addEventListener("click", (e) => {
-        const v = e.currentTarget.getAttribute("aria-checked") !== "true";
-        ws({ action: "auto", value: v }, v ? "Auto change on" : "Auto change off");
-      });
+          ${last ? `<span>Last change from presence</span><b>${pHH(new Date(last.ts))} “${pE(last.value)}” → ${Object.keys(last.changed || {}).length ? pE(Object.entries(last.changed).map(([k, v]) => k === "mode" ? `Mode ${v}` : `Occupancy ${occL[v] || v}`).join(" · ")) : "already set"}</b>` : ""}</div>`
+        : src === "input" ? `<a class="btn" href="/config/integrations/integration/power_controller">Open integration settings</a>` : ""}`;
+      st.querySelectorAll("[data-src]").forEach((b) => b.addEventListener("click", () => {
+        const v = b.dataset.src;
+        if (v === src) return;
+        ws({ action: "source", value: v }, { manual: "Automatic change off", input: "Following the presence input", schedule: "Occupancy follows the schedule" }[v]);
+      }));
     }
     if (active && mp.contains(active) && active.tagName === "INPUT") return;   // typing: keep the field
     const msig = JSON.stringify([p.map, p.seen, p.options]);
@@ -2144,8 +2420,8 @@ class PowerControllerPanel extends HTMLElement {
       let o = "";
       for (let h = 0; h < 24; h++) {
         const ha = (a[h] / mx) * (Ht - 12), hb = (b[h] / mx) * (Ht - 12);
-        o += `<rect x="${h * bw + 1}" y="${Ht - 10 - ha}" width="${bw / 2 - 1}" height="${Math.max(0.5, ha)}" fill="#0e7490"/>`;
-        o += `<rect x="${h * bw + bw / 2}" y="${Ht - 10 - hb}" width="${bw / 2 - 1}" height="${Math.max(0.5, hb)}" fill="#a8a29e"/>`;
+        o += `<rect x="${h * bw + 1}" y="${Ht - 10 - ha}" width="${bw / 2 - 1}" height="${Math.max(0.5, ha)}" fill="var(--pc-c4)"/>`;
+        o += `<rect x="${h * bw + bw / 2}" y="${Ht - 10 - hb}" width="${bw / 2 - 1}" height="${Math.max(0.5, hb)}" fill="var(--pc-grid)"/>`;
         if (h % 6 === 0) o += `<text x="${h * bw}" y="${Ht}" class="tx">${String(h).padStart(2, "0")}</text>`;
       }
       return `<svg viewBox="0 0 ${W} ${Ht + 2}" class="hwp" role="img" aria-label="Hot water use per hour">${o}</svg>`;
@@ -2169,7 +2445,7 @@ class PowerControllerPanel extends HTMLElement {
           ${fact("Learned from", H.samples, `${t.samples} steps`, `${t.quiet_samples} quiet · ${t.skipped} skipped${t.last_update ? ` · last ${pHH(new Date(t.last_update))}` : ""}`)}
         </div>
         ${prof(t.profile_workday || [], t.profile_dayoff || [])}
-        <div class="legend static"><span class="lg static"><span class="sw" style="background:#0e7490"></span>Workday kWh/h</span><span class="lg static"><span class="sw" style="background:#a8a29e"></span>Day off kWh/h</span><span class="hint" style="align-self:center">learned hot-water use per hour</span></div>
+        <div class="legend static"><span class="lg static"><span class="sw" style="background:var(--pc-c4)"></span>Workday kWh/h</span><span class="lg static"><span class="sw" style="background:var(--pc-grid)"></span>Day off kWh/h</span><span class="hint" style="align-self:center">learned hot-water use per hour</span></div>
         <details class="tzm"><summary>Adjust manually / reset</summary>
           <div class="hint" style="margin:6px 0 10px">Manual values replace the learned ones and pause learning. The daily use scales the learned hourly profile. Reset starts learning again from the defaults.</div>
           <div class="tzr">
@@ -2290,7 +2566,7 @@ class PowerControllerPanel extends HTMLElement {
           ${fact("Learned from", H.samples, `${z.samples} steps`, `${z.skipped} skipped${z.last_update ? ` · last ${pDay(new Date(z.last_update))} ${pHH(new Date(z.last_update))}` : ""}`)}
         </div>
         <div class="chartw"><svg id="svg-tz-${zi}" role="img" aria-label="Learning history"></svg></div>
-        <div class="legend static"><span class="lg static"><span class="sw" style="background:#0e7490"></span>Heat loss W/°C</span><span class="lg static"><span class="sw" style="background:#a8a29e"></span>Time constant h</span><span class="hint" style="align-self:center">last 7 days, one point per hour</span></div>
+        <div class="legend static"><span class="lg static"><span class="sw" style="background:var(--pc-c4)"></span>Heat loss W/°C</span><span class="lg static"><span class="sw" style="background:var(--pc-grid)"></span>Time constant h</span><span class="hint" style="align-self:center">last 7 days, one point per hour</span></div>
         <details class="tzm"><summary>Adjust manually / reset</summary>
           <div class="hint" style="margin:6px 0 10px">Manual values replace the learned ones and pause learning (you can resume learning later). Reset goes back to the start values from area and insulation and starts learning again.</div>
           <div class="tzr">
@@ -2313,7 +2589,7 @@ class PowerControllerPanel extends HTMLElement {
         return;
       }
       pcTsChart(svg, this._w(`svg-tz-${zi}`), { t0, t1, height: 150, yLabel: "W/°C", yrLabel: "h", tickEveryMs: 86400e3,
-        series: [{ name: "loss", color: "#0e7490", points: pts(1), width: 1.6 }, { name: "tau", color: "#a8a29e", axis: "r", points: pts(2), width: 1.2 }] });
+        series: [{ name: "loss", color: "var(--pc-c4)", points: pts(1), width: 1.6 }, { name: "tau", color: "var(--pc-grid)", axis: "r", points: pts(2), width: 1.2 }] });
     });
     box.querySelectorAll(".tz").forEach((card) => {
       const zid = card.dataset.zone;
@@ -2337,7 +2613,7 @@ class PowerControllerPanel extends HTMLElement {
     if (!d) return;
     const r = this.shadowRoot, n = Math.min(this._horizon, 72 - d.plan.index_now);
     const lg = r.getElementById("lg-pl");
-    lg.innerHTML = `<span class="lg static"><span class="sw" style="background:#94a3b8"></span>Baseload</span>`
+    lg.innerHTML = `<span class="lg static"><span class="sw" style="background:var(--pc-base)"></span>Baseload</span>`
       + this._stackOrder(d).map((x) => `<button type="button" class="lg" data-id="${x.entry_id}" aria-pressed="${!this._hidden[x.entry_id]}"><span class="sw" style="background:${this._color(x.i)};opacity:${x.forecast_only ? 0.45 : 1}"></span>${x.forecast_only ? `${pE(x.name)} · forecast` : `#${x.plan_priority} ${pE(x.name)}`}</button>`).join("")
       + `<span class="lg static"><span class="sw ln" style="border-color:var(--primary-text-color)"></span>Price</span><span class="hint" style="align-self:center">Stacked bottom-up: baseload, not controlled, then priority 1, 2, …</span>`;
     lg.querySelectorAll("button").forEach((b) => b.addEventListener("click", () => { this._hidden[b.dataset.id] = !this._hidden[b.dataset.id]; this._renderPlan(this._data); }));
@@ -2385,7 +2661,7 @@ class PowerControllerPanel extends HTMLElement {
     }
     const act = h.map((x) => x.actual_kwh), pl = h.map((x) => x.planned_kwh);
     const g = pcBarChart(r.getElementById("svg-pva"), this._w("cw-pva"), { view: this._zoom["svg-pva"], n: h.length, times, height: this._fsH("svg-pva", 230), yLabel: "kWh/h",
-      bars: [{ id: "a", name: "Measured", color: "#64748b", values: act }],
+      bars: [{ id: "a", name: "Measured", color: "var(--pc-meas)", values: act }],
       lines: [{ name: "Planned", color: "var(--warning-color)", values: pl, step: true, width: 1.4 }] });
     this._geo.pva = { ...g, html: (t) => `<b>${pDay(times[t])} ${pHH(times[t])}</b><div class="r"><span>Measured</span><b class="num">${pF(act[t])} kWh</b></div><div class="r"><span>Planned</span><span class="num">${pF(pl[t])} kWh</span></div>` };
     const sa = act.reduce((a, b) => a + b, 0), sp = pl.reduce((a, b) => a + b, 0);
@@ -2399,7 +2675,7 @@ class PowerControllerPanel extends HTMLElement {
     this._renderFlow(d, f);
     // phases
     let worst = "ok";
-    r.getElementById("ph").innerHTML = ["L1", "L2", "L3"].map((ph) => {
+    r.getElementById("ph").innerHTML = pPh(d).map((ph) => {
       const p = d.phases[ph] || {}; const rated = pN(p.rated_a) || 1; const pc = (pN(p.amps) ?? 0) / rated * 100;
       if (p.state === "limiting") worst = "limiting"; else if (p.state === "accepting" && worst === "ok") worst = "accepting";
       const col = pc > 100 ? "var(--error-color)" : pc > 85 ? "var(--warning-color)" : "var(--primary-color)";
@@ -2421,19 +2697,19 @@ class PowerControllerPanel extends HTMLElement {
     const r = this.shadowRoot, svg = r.getElementById("svg-flow"), W = Math.max(300, this._w("cw-flow")), wide = W >= 760;
     const tl = f.tariff_limiter || {}, gl = f.grid_limiter || {}, dist = f.distribution || {}, oa = f.overload || {};
     const rated = gl.rated_a || {};
-    const oaWorst = ["L1", "L2", "L3"].some((ph) => oa[ph]?.state === "limiting") ? "var(--error-color)"
-      : ["L1", "L2", "L3"].some((ph) => oa[ph]?.state === "accepting") ? "var(--warning-color)" : "#7c6f9b";
+    const oaWorst = pPh(d).some((ph) => oa[ph]?.state === "limiting") ? "var(--error-color)"
+      : pPh(d).some((ph) => oa[ph]?.state === "accepting") ? "var(--warning-color)" : "var(--pc-c3)";
     const chain = [
-      { key: "grid", title: "Grid", lines: [`${pF(f.grid_kw)} kW`, `L1 ${pF(f.phase_a?.L1, 1)} · L2 ${pF(f.phase_a?.L2, 1)} · L3 ${pF(f.phase_a?.L3, 1)} A`], c: "#64748b" },
-      { key: "gl", title: "Grid limiter", lines: [`${pF(rated.L1, 0)} A per phase`, `internal ${pF(gl.internal_a, 0)} · external ${gl.external_a ? pF(gl.external_a, 0) : "–"} A`, `binding: ${gl.binding || "internal"}`], c: "#7c6f9b" },
-      { key: "tl", title: "Tariff limiter", lines: [`${pF(tl.energy_this_hour_kwh)} / ${pF(tl.hour_allowance_kwh)} kWh this hour`, `limit now ${pF(tl.limit_now_kw)} kW`, tl.safe_mode ? (d.kpi.safe_mode_sensor_ok ? "SAFE MODE until the end of the hour" : "SAFE MODE (grid sensor stale)") : ""], c: tl.safe_mode ? "var(--error-color)" : "#7c6f9b" },
-      { key: "oa", title: "Overload acceptance", lines: ["L1", "L2", "L3"].map((ph) => `${ph} ${oa[ph]?.state || "ok"} · ${pF(oa[ph]?.budget_pct, 0)} %`), c: oaWorst },
-      { key: "dist", title: "Distribution", lines: [`budget ${pF(dist.budget_kw)} kW`, `reserved ${pF(dist.reserved_kw)} · lent ${pF(dist.lent_kw)} kW`, `unused ${pF(dist.unused_kw)} kW`], c: "#5f7f6a" },
+      { key: "grid", title: "Grid", lines: [`${pF(f.grid_kw)} kW`, `${pPh(d).map((ph) => `${ph} ${pF(f.phase_a?.[ph], 1)}`).join(" · ")} A`], c: "var(--pc-meas)" },
+      { key: "gl", title: "Grid limiter", lines: [`${pF(rated.L1, 0)} A ${d.grid_system === "it_1ph" ? "(single-phase L1-L2)" : "per phase"}`, `internal ${pF(gl.internal_a, 0)} · external ${gl.external_a ? pF(gl.external_a, 0) : "–"} A`, `binding: ${gl.binding || "internal"}`], c: "var(--pc-c3)" },
+      { key: "tl", title: "Tariff limiter", lines: [`${pF(tl.energy_this_hour_kwh)} / ${pF(tl.hour_allowance_kwh)} kWh this hour`, `limit now ${pF(tl.limit_now_kw)} kW`, tl.safe_mode ? (d.kpi.safe_mode_sensor_ok ? "SAFE MODE until the end of the hour" : "SAFE MODE (grid sensor stale)") : ""], c: tl.safe_mode ? "var(--error-color)" : "var(--pc-c3)" },
+      { key: "oa", title: "Overload acceptance", lines: pPh(d).map((ph) => `${ph} ${oa[ph]?.state || "ok"} · ${pF(oa[ph]?.budget_pct, 0)} %`), c: oaWorst },
+      { key: "dist", title: "Distribution", lines: [`budget ${pF(dist.budget_kw)} kW`, `reserved ${pF(dist.reserved_kw)} · lent ${pF(dist.lent_kw)} kW`, `unused ${pF(dist.unused_kw)} kW`], c: "var(--pc-c2)" },
     ];
     // 2.13.1: right half top-down = Baseload, then the devices that are NOT controlled (each fed
     // straight from the grid, dashed), then the controlled devices fed from Distribution.
     const side = [
-      { key: "base", title: "Baseload", lines: [`${pF(f.baseload_kw)} kW`, "not controllable · from the grid"], c: "#94a3b8" },
+      { key: "base", title: "Baseload", lines: [`${pF(f.baseload_kw)} kW`, "not controllable · from the grid"], c: "var(--pc-link)" },
     ];
     const devs = d.devices.map((x, i) => ({ ...x, i }));
     const devs1 = devs.filter((x) => x.committed), devs0 = devs.filter((x) => !x.committed);
@@ -2460,7 +2736,7 @@ class PowerControllerPanel extends HTMLElement {
       const g = boxes.grid, gx = g.x + g.w, gy = g.y + g.h / 2, gm = gx + (dx - gx) * 0.35;
       const feed = (b, dashed, kw) => {
         const ty = b.y + b.h / 2;
-        s += `<path d="M${gx},${gy} C${gm},${gy} ${gm},${ty} ${b.x - 4},${ty}" fill="none" stroke="#94a3b8" stroke-width="${1.5 + Math.min(5, (kw || 0) * 1.2)}"${dashed ? ' stroke-dasharray="4 3"' : ""} marker-end="url(#ah)"/>`;
+        s += `<path d="M${gx},${gy} C${gm},${gy} ${gm},${ty} ${b.x - 4},${ty}" fill="none" stroke="var(--pc-link)" stroke-width="${1.5 + Math.min(5, (kw || 0) * 1.2)}"${dashed ? ' stroke-dasharray="4 3"' : ""} marker-end="url(#ah)"/>`;
         if (kw !== null && kw > 0.01) s += `<text x="${b.x - 8}" y="${ty - 6}" text-anchor="end" class="tx b">${pF(kw, 1)} kW</text>`;
       };
       feed(boxes.base, false, pN(f.baseload_kw));
@@ -2498,8 +2774,8 @@ class PowerControllerPanel extends HTMLElement {
       H = y + 6;
       const g = boxes.grid, fed = [boxes.base, ...devs0.map((x) => boxes[x.entry_id])];
       const lastFed = fed[fed.length - 1];
-      s += `<line x1="${rail}" y1="${g.y + g.h}" x2="${rail}" y2="${lastFed.y + lastFed.h / 2}" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="4 3"/>`;
-      fed.forEach((b, j) => { s += `<line x1="${rail}" y1="${b.y + b.h / 2}" x2="${b.x - 2}" y2="${b.y + b.h / 2}" stroke="#94a3b8" stroke-width="1.5"${j ? ' stroke-dasharray="4 3"' : ""} marker-end="url(#ah)"/>`; });
+      s += `<line x1="${rail}" y1="${g.y + g.h}" x2="${rail}" y2="${lastFed.y + lastFed.h / 2}" stroke="var(--pc-link)" stroke-width="1.5" stroke-dasharray="4 3"/>`;
+      fed.forEach((b, j) => { s += `<line x1="${rail}" y1="${b.y + b.h / 2}" x2="${b.x - 2}" y2="${b.y + b.h / 2}" stroke="var(--pc-link)" stroke-width="1.5"${j ? ' stroke-dasharray="4 3"' : ""} marker-end="url(#ah)"/>`; });
       s += `<line x1="${gut}" y1="${g.y + g.h}" x2="${gut}" y2="${boxes.gl.y - 2}" class="fl" marker-end="url(#ah)"/>`;
       for (let i = 1; i < chain.length - 1; i++) {
         const a = boxes[chain[i].key], b = boxes[chain[i + 1].key];
@@ -2553,7 +2829,8 @@ class PowerControllerPanel extends HTMLElement {
       // which group a card belongs to
       const GROUPS = [["climate_heating", "Heating", "mdi:radiator"], ["ev_charger", "EV charging", "mdi:ev-station"],
         ["appliance", "Appliances", "mdi:washing-machine"], ["simple_appliance", "Appliances", "mdi:washing-machine"],
-        ["climate_hotwater", "Hot water", "mdi:water-boiler"], ["switch", "Switches", "mdi:toggle-switch-outline"]];
+        ["climate_hotwater", "Hot water", "mdi:water-boiler"], ["switch", "Switches", "mdi:toggle-switch-outline"],
+        ["pipe_heating", "Frost protection", "mdi:pipe"]];
       const titleOf = (x) => (GROUPS.find(([t]) => t === x.device_type) || [null, "Other"])[1];
       const iconOf = (t) => (GROUPS.find(([, g]) => g === t) || [null, null, "mdi:devices"])[2];
       const groups = [];
@@ -2678,40 +2955,105 @@ class PowerControllerPanel extends HTMLElement {
 
   _css() {
     return `<style>
-    :host{display:block;min-height:100%;background:var(--primary-background-color);color:var(--primary-text-color);font-family:var(--ha-font-family-body, Roboto, system-ui, sans-serif);
-      --pc-soft:color-mix(in srgb, var(--primary-text-color) 6%, transparent);--pc-r:var(--ha-card-border-radius, 12px)}
+    :host{display:block;min-height:100%;
+      /* 2.25.0 chart series + neutrals: crisp, one set for light and one for dark (used in both styles) */
+      --pc-c0:#1E6FD9;--pc-c1:#E3870E;--pc-c2:#23975A;--pc-c3:#7A52CC;--pc-c4:#0F9C8E;--pc-c5:#C2367A;--pc-c6:#B8900F;--pc-c7:#3A8FD0;--pc-c8:#B5523B;--pc-c9:#4F5FB8;
+      --pc-base:#C3BBAE;--pc-base2:#DAD4C9;--pc-meas:#6B7380;--pc-grid:#A39B8F;--pc-fc:#C98A1B;--pc-link:#8C95A3;
+      --pc-l1:#1E6FD9;--pc-l2:#E3870E;--pc-l3:#0F9C8E;--pc-v1:#7FA9E8;--pc-v2:#EDB66A;--pc-v3:#6CC4BA;
+      --pc-font:var(--ha-font-family-body, Roboto, system-ui, sans-serif);--pc-side:var(--sidebar-background-color, var(--card-background-color));
+      --pc-soft:color-mix(in srgb, var(--primary-text-color) 6%, transparent);--pc-sel:color-mix(in srgb, var(--primary-text-color) 8%, transparent);--pc-r:var(--ha-card-border-radius, 12px);
+      background:var(--primary-background-color);color:var(--primary-text-color);font-family:var(--pc-font)}
+    :host([dark]){--pc-c0:#4DA3FF;--pc-c1:#F5A43A;--pc-c2:#45C47F;--pc-c3:#A688F5;--pc-c4:#3CC9BA;--pc-c5:#F06AA8;--pc-c6:#E6C14A;--pc-c7:#7CC4F2;--pc-c8:#E5866F;--pc-c9:#8E9BEA;
+      --pc-base:#4B5058;--pc-base2:#3A3E44;--pc-meas:#8C95A3;--pc-grid:#6F6A63;--pc-fc:#E0AE4F;--pc-link:#6B7380;
+      --pc-l1:#4DA3FF;--pc-l2:#F5A43A;--pc-l3:#3CC9BA;--pc-v1:#2F6DB5;--pc-v2:#A86E22;--pc-v3:#23877D}
+    /* Nordic style: own tokens mapped onto the Home Assistant variables the page uses (also reach the device cards) */
+    :host([nordic]){--primary-background-color:#F4F2EE;--card-background-color:#FBFAF8;--ha-card-background:#FBFAF8;--primary-text-color:#1C2024;--secondary-text-color:#5B6067;
+      --disabled-text-color:#9A9EA4;--divider-color:#E3DFD7;--primary-color:#365F78;--accent-color:#365F78;--text-primary-color:#FBFAF8;--success-color:#2E7D4F;
+      --warning-color:#A35F00;--error-color:#C0392B;--info-color:#1E6FD9;--ha-card-border-color:#E3DFD7;--ha-card-border-width:1px;--ha-card-box-shadow:none;
+      --ha-card-border-radius:14px;--pc-side:#EEEBE5;--pc-font:"PC Inter", Inter, system-ui, sans-serif;letter-spacing:-.006em;font-feature-settings:"cv11"}
+    :host([nordic][dark]){--primary-background-color:#111315;--card-background-color:#16181B;--ha-card-background:#16181B;--primary-text-color:#ECE8E1;--secondary-text-color:#ABA69D;
+      --disabled-text-color:#6F6B65;--divider-color:#25282C;--primary-color:#8DB3C9;--accent-color:#8DB3C9;--text-primary-color:#111315;--success-color:#45C47F;
+      --warning-color:#F5A43A;--error-color:#FF6B5C;--info-color:#4DA3FF;--ha-card-border-color:#25282C;--pc-side:#0C0E10}
     *{box-sizing:border-box}
-    .tbar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;justify-content:space-between;padding:10px 18px;background:var(--app-header-background-color, var(--primary-background-color));color:var(--app-header-text-color, var(--primary-text-color));border-bottom:var(--app-header-border-bottom, 1px solid var(--divider-color))}
-    .brand{display:flex;gap:12px;align-items:center;min-width:0;flex:1}
-    .logo{width:38px;height:38px;border-radius:calc(var(--pc-r) * .8);background:var(--primary-color);color:var(--text-primary-color, #fff);display:grid;place-items:center;flex:none}
-    h1{font-size:18px;margin:0;font-weight:700}.sub{font-size:12.5px;opacity:.75;margin-top:2px}
-    .wrap{padding:16px 18px 24px;max-width:1500px;margin:0 auto}
-    .bar2{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;margin-bottom:14px}
-    .seg{display:inline-flex;background:var(--pc-soft);border-radius:10px;padding:3px;border:1px solid var(--divider-color);flex-wrap:wrap}
-    .seg button{border:0;background:transparent;color:var(--secondary-text-color);font:inherit;font-size:12.5px;padding:6px 12px;border-radius:8px;cursor:pointer}
-    .seg button[aria-pressed=true],.seg button[aria-selected=true]{background:var(--card-background-color);color:var(--primary-text-color);font-weight:600;box-shadow:0 1px 2px rgba(0,0,0,.15)}
+    /* frame: left menu + page; phones get a bottom menu */
+    .app{display:flex;min-height:100vh}
+    .side{position:sticky;top:0;height:100vh;flex:0 0 248px;display:flex;flex-direction:column;padding:22px 14px 14px;background:var(--pc-side);border-right:1px solid var(--divider-color);overflow-y:auto}
+    :host([collapsed]) .side{flex-basis:72px;padding-inline:10px}
+    :host([collapsed]) .bt,:host([collapsed]) .nv span,:host([collapsed]) .nv small,:host([collapsed]) .nsub{display:none}
+    .brand{display:flex;align-items:center;gap:12px;padding:0 6px 26px}
+    .logo{width:34px;height:34px;border-radius:50%;border:1.5px solid var(--primary-text-color);color:var(--primary-text-color);display:grid;place-items:center;flex:none;--mdc-icon-size:18px}
+    .bt b{display:block;font-size:15px;font-weight:600;letter-spacing:-.02em}.bt small{display:block;font-size:10px;letter-spacing:.12em;text-transform:uppercase;color:var(--secondary-text-color);margin-top:3px}
+    .navl{display:flex;flex-direction:column;gap:2px}
+    .nv,.mi2{display:flex;align-items:center;gap:14px;width:100%;min-height:44px;border:0;border-radius:8px;padding:0 12px;background:transparent;color:var(--secondary-text-color);font:inherit;font-size:14px;cursor:pointer;text-align:left;--mdc-icon-size:20px;transition:background .2s,color .2s}
+    .nv:hover,.mi2:hover{background:var(--pc-soft);color:var(--primary-text-color)}
+    .nv[aria-current=page],.mi2[aria-current=page]{background:var(--pc-sel);color:var(--primary-text-color);font-weight:500}
+    .nv[aria-current=page]::after{content:"";width:5px;height:5px;border-radius:50%;background:var(--primary-color);margin-left:auto;flex:none}
+    :host([collapsed]) .nv{justify-content:center;padding:0}:host([collapsed]) .nv::after{display:none}
+    .nsub{display:flex;flex-direction:column;padding:2px 0 8px}
+    .nsb{min-height:34px;border:0;background:none;border-radius:6px;padding:0 12px 0 46px;text-align:left;font:inherit;font-size:13px;color:var(--secondary-text-color);cursor:pointer}
+    .nsb:hover{color:var(--primary-text-color)}.nsb[aria-current=page]{color:var(--primary-text-color);font-weight:500}
+    .grow{flex:1;min-height:24px}
+    .nv.col{font-size:13px;border-top:1px solid var(--divider-color);border-radius:0;margin-top:8px}.nv.col small{margin-left:auto;font-size:11.5px}
+    .main{flex:1;min-width:0;padding:34px 48px 56px;max-width:1500px;margin:0 auto}
+    .phd{position:relative;z-index:5;display:flex;flex-wrap:wrap;align-items:flex-end;gap:18px;padding-bottom:22px;border-bottom:1px solid var(--divider-color)}
+    .ttl{flex:1;min-width:0}.hmenu{align-self:flex-start;margin:-8px 0 0 -10px}
+    .lbl{font-size:11px;font-weight:500;letter-spacing:.12em;text-transform:uppercase;color:var(--secondary-text-color)}
+    h1{font-size:32px;font-weight:300;letter-spacing:-.035em;margin:10px 0 0;line-height:1.1}
+    .psum{font-size:14px;color:var(--secondary-text-color);margin-top:8px}
+    .hctl{display:flex;flex-wrap:wrap;gap:10px}.dd{position:relative}
+    .chipb{display:inline-flex;align-items:center;gap:9px;min-height:42px;padding:0 12px 0 16px;border-radius:999px;border:1px solid var(--divider-color);background:var(--card-background-color);color:var(--primary-text-color);font:inherit;font-size:13px;cursor:pointer;--mdc-icon-size:16px;transition:border-color .2s}
+    .chipb:hover{border-color:var(--secondary-text-color)}.chipb .lbl{font-size:10px}.chipb b{font-weight:500}.chipb ha-icon{color:var(--secondary-text-color)}.chipb.ign{opacity:.55}.chipb .dot{margin:0}
+    .pop{position:absolute;right:0;top:calc(100% + 8px);width:min(360px,92vw);z-index:30;background:var(--card-background-color);border:1px solid var(--divider-color);border-radius:14px;padding:8px;box-shadow:0 20px 50px rgba(0,0,0,.16)}
+    .pph{padding:10px 12px 8px}.pph .hint{margin-top:6px;line-height:1.45}
+    .opt{display:flex;align-items:flex-start;gap:12px;width:100%;min-height:44px;border:0;background:transparent;border-radius:8px;padding:10px 12px;font:inherit;color:var(--primary-text-color);text-align:left;cursor:pointer;--mdc-icon-size:18px}
+    .opt:hover{background:var(--pc-soft)}.opt:disabled{opacity:.5;cursor:default}.opt .dot{margin:6px 0 0;flex:none}
+    .opt>span{flex:1;min-width:0}.opt b{display:block;font-size:14px;font-weight:500}.opt small{display:block;font-size:12px;line-height:1.45;color:var(--secondary-text-color);margin-top:2px}
+    .opt ha-icon{visibility:hidden;color:var(--primary-color);flex:none}.opt[aria-pressed=true] ha-icon{visibility:visible}
+    .pft{border-top:1px solid var(--divider-color);margin:6px 4px 0;padding:10px 8px 4px;font-size:12px;line-height:1.45;color:var(--secondary-text-color);display:flex;flex-direction:column;gap:6px}.pft b{color:var(--primary-text-color);font-weight:500}
+    .pwarn{padding:8px 10px;border-radius:8px;background:color-mix(in srgb, var(--warning-color) 12%, transparent);color:var(--primary-text-color)}
+    .ptimes{border-top:1px solid var(--divider-color);margin:6px 4px 0;padding:12px 8px 6px;display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:12px}
+    .ptf{display:flex;flex-direction:column;gap:6px;font-size:12px;color:var(--secondary-text-color)}
+    .ptf input{font:inherit;font-size:13px;height:40px;padding:0 8px;border:1px solid var(--divider-color);border-radius:8px;background:var(--primary-background-color);color:var(--primary-text-color);color-scheme:light dark;min-width:0}
+    .ptf .lnk{align-self:flex-start}
+    .wrap{padding-top:26px}
+    #err:empty{display:none}#err{display:block;margin-top:10px}
+    .bnav{display:none;position:fixed;left:0;right:0;bottom:0;z-index:40;gap:2px;padding:6px 8px calc(10px + env(safe-area-inset-bottom));background:color-mix(in srgb, var(--primary-background-color) 92%, transparent);backdrop-filter:blur(18px);border-top:1px solid var(--divider-color)}
+    .bn{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;min-height:54px;border:0;background:none;color:var(--secondary-text-color);font:inherit;font-size:10.5px;font-weight:500;cursor:pointer;--mdc-icon-size:22px;border-radius:12px}
+    .bn[aria-current=page]{color:var(--primary-text-color)}.bn[aria-current=page] ha-icon{color:var(--primary-color)}
+    .sheet{position:fixed;left:12px;right:12px;bottom:calc(84px + env(safe-area-inset-bottom));z-index:41;background:var(--card-background-color);border:1px solid var(--divider-color);border-radius:16px;padding:10px;box-shadow:0 24px 60px rgba(0,0,0,.2)}
+    @media (min-width:761px){.subs{display:none!important}.sheet{display:none!important}}
+    :host([collapsed]) .subs{display:inline-flex!important}   /* collapsed menu: Settings sections in the page */
+    @media (max-width:760px){.side{display:none}.bnav{display:flex}.main{padding:18px 16px calc(100px + env(safe-area-inset-bottom))}h1{font-size:26px}
+      .phd{align-items:flex-start}.pop{position:fixed;left:12px;right:12px;top:auto;bottom:calc(92px + env(safe-area-inset-bottom));width:auto;max-height:70vh;overflow:auto}}
+    @media (prefers-reduced-motion: reduce){.nv,.mi2,.chipb{transition:none}}
+    .seg{display:inline-flex;background:var(--pc-soft);border-radius:9px;padding:3px;flex-wrap:wrap}
+    .seg button{border:0;background:transparent;color:var(--secondary-text-color);font:inherit;font-size:12.5px;padding:6px 12px;border-radius:7px;cursor:pointer;min-height:32px}
+    .seg button[aria-pressed=true],.seg button[aria-selected=true]{background:var(--card-background-color);color:var(--primary-text-color);font-weight:500;box-shadow:0 1px 2px rgba(0,0,0,.1)}
+    .seg button:disabled{opacity:.45;cursor:default}
     button:focus-visible,[tabindex]:focus-visible{outline:2px solid var(--primary-color);outline-offset:2px}
-    .pills{display:flex;flex-wrap:wrap;gap:8px}
-    .pill{font-size:12px;padding:6px 10px;border-radius:999px;background:var(--card-background-color);border:1px solid var(--divider-color);color:var(--secondary-text-color);white-space:nowrap}
-    .pill b{color:var(--primary-text-color);font-weight:600}
-    .dot{display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:6px;vertical-align:middle}
-    .card{background:var(--ha-card-background, var(--card-background-color));border:var(--ha-card-border-width, 1px) solid var(--ha-card-border-color, var(--divider-color));border-radius:var(--pc-r);box-shadow:var(--ha-card-box-shadow, none);padding:16px;min-width:0}
-    .mb{margin-bottom:14px}
-    .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(165px,1fr));gap:12px;margin-bottom:14px}
-    .k-l{font-size:11.5px;text-transform:uppercase;letter-spacing:.06em;color:var(--secondary-text-color);font-weight:600}
-    .k-v{font-size:26px;font-weight:700;margin-top:6px;letter-spacing:-.02em}
+    .pills{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
+    .pill{font-size:12px;padding:5px 11px;border-radius:999px;border:1px solid var(--divider-color);color:var(--secondary-text-color);white-space:nowrap}
+    .pill b{color:var(--primary-text-color);font-weight:500}
+    .dot{display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:6px;vertical-align:middle;flex:none}
+    .card{background:var(--ha-card-background, var(--card-background-color));border:var(--ha-card-border-width, 1px) solid var(--ha-card-border-color, var(--divider-color));border-radius:var(--pc-r);box-shadow:var(--ha-card-box-shadow, none);padding:22px 24px;min-width:0}
+    .mb{margin-bottom:18px}
+    /* KPI tiles: one panel split by hairlines (2.25.0) */
+    .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(280px,100%),1fr));gap:0;margin-bottom:18px;border:var(--ha-card-border-width, 1px) solid var(--ha-card-border-color, var(--divider-color));border-radius:var(--pc-r);overflow:hidden;background:var(--ha-card-background, var(--card-background-color));box-shadow:var(--ha-card-box-shadow, none)}
+    .kpis>.card.kpi{border:0;border-radius:0;background:transparent;box-shadow:1px 0 0 var(--divider-color),0 1px 0 var(--divider-color);padding:22px 24px 24px}
+    .k-l{font-size:11px;text-transform:uppercase;letter-spacing:.12em;color:var(--secondary-text-color);font-weight:500;padding-right:22px}
+    .k-v{font-size:40px;font-weight:300;margin-top:12px;letter-spacing:-.04em;line-height:1.05}
     .card.kpi{position:relative}
     .mi{cursor:pointer;border-radius:6px}.mi:hover{text-decoration:underline dotted;text-underline-offset:3px}
     .mi:focus-visible{outline:2px solid var(--primary-color);outline-offset:2px}
     .lg.static.mi{cursor:pointer}
-    .sdot{position:absolute;top:12px;right:12px;width:10px;height:10px;border-radius:50%;background:var(--disabled-text-color,#999);box-shadow:0 0 0 3px color-mix(in srgb, currentColor 0%, transparent)}
-    .k-v small{font-size:13px;color:var(--secondary-text-color);font-weight:500;margin-left:3px}
-    .k-s{font-size:12px;color:var(--secondary-text-color);margin-top:4px}
+    .sdot{position:absolute;top:24px;right:24px;width:8px;height:8px;border-radius:50%;background:var(--disabled-text-color,#999);box-shadow:0 0 0 3px color-mix(in srgb, currentColor 0%, transparent)}
+    .k-v small{font-size:13px;color:var(--secondary-text-color);font-weight:400;margin-left:6px;letter-spacing:0}
+    .k-s{font-size:12.5px;line-height:1.55;color:var(--secondary-text-color);margin-top:12px}
     .k-ms{display:flex;flex-wrap:wrap;gap:2px 14px}
     .k-m b{color:var(--primary-text-color);font-weight:600}
-    .bar{height:6px;border-radius:6px;background:var(--pc-soft);margin-top:10px;overflow:hidden}.bar i{display:block;height:100%;border-radius:6px}
+    .bar{height:2px;background:var(--pc-sel);margin-top:14px;overflow:hidden}.bar i{display:block;height:100%}
     .pos{color:var(--success-color)}.neg{color:var(--error-color)}
-    .row{display:grid;grid-template-columns:minmax(0,2.2fr) minmax(0,1fr);gap:14px;margin-bottom:14px}
+    .row{display:grid;grid-template-columns:minmax(0,2.2fr) minmax(0,1fr);gap:18px;margin-bottom:18px}
     .row3{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(280px,100%),1fr));gap:14px;margin-bottom:14px}
     .row.half{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
     @media (max-width:900px){.row,.row.half{grid-template-columns:minmax(0,1fr)}}
@@ -2722,8 +3064,8 @@ class PowerControllerPanel extends HTMLElement {
     .pill.warn{border-color:var(--warning-color)}
     .k-v.warnv{color:var(--warning-color)}
     .hd{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;margin-bottom:12px}
-    h2{font-size:14.5px;margin:0;font-weight:650}.hint{font-size:12px;color:var(--secondary-text-color)}
-    .legend{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px}
+    h2{font-size:15px;margin:0;font-weight:500;letter-spacing:-.01em}.hint{font-size:12.5px;line-height:1.5;color:var(--secondary-text-color)}
+    .legend{display:flex;flex-wrap:wrap;gap:6px 8px;margin:10px 0 8px}
     .lg{display:inline-flex;align-items:center;gap:6px;font-size:12px;border:1px solid var(--divider-color);background:var(--card-background-color);color:var(--primary-text-color);border-radius:999px;padding:4px 10px;cursor:pointer;font-family:inherit}
     .lg[aria-pressed=false]{opacity:.4}.lg.static{cursor:default}
     .sw{width:9px;height:9px;border-radius:3px;display:inline-block}.sw.dash{background:none;border-top:2px dashed var(--secondary-text-color);height:0;width:14px;border-radius:0}
@@ -2731,7 +3073,7 @@ class PowerControllerPanel extends HTMLElement {
     .tip{position:absolute;pointer-events:none;background:var(--card-background-color);border:1px solid var(--divider-color);box-shadow:0 6px 20px rgba(0,0,0,.18);border-radius:10px;padding:10px 12px;font-size:12px;min-width:180px;display:none;z-index:2}
     .tip .r{display:flex;justify-content:space-between;gap:12px;margin-top:3px}.tip .sep{border-top:1px solid var(--divider-color);margin:6px 0}
     .ph{margin-bottom:14px}.ph .t{display:flex;justify-content:space-between;font-size:13px;margin-bottom:6px;gap:8px}
-    .chip{font-size:11px;font-weight:600;padding:3px 8px;border-radius:999px;display:inline-block;white-space:nowrap}
+    .chip{font-size:11.5px;font-weight:500;padding:4px 10px;border-radius:999px;display:inline-block;white-space:nowrap}
     .c-ok{background:color-mix(in srgb, var(--success-color) 15%, transparent);color:var(--success-color)}
     .c-warn{background:color-mix(in srgb, var(--warning-color) 16%, transparent);color:var(--warning-color)}
     .c-info{background:color-mix(in srgb, var(--info-color, var(--primary-color)) 15%, transparent);color:var(--info-color, var(--primary-color))}
@@ -2788,14 +3130,14 @@ class PowerControllerPanel extends HTMLElement {
     @media (max-width:560px){.pr .x{display:none}}
     .ab{width:30px;height:30px;border-radius:8px;border:1px solid var(--divider-color);background:var(--card-background-color);color:var(--primary-text-color);cursor:pointer;font:inherit}
     .ab:disabled{opacity:.35;cursor:default}
-    .btn{font:inherit;font-size:13px;font-weight:600;border-radius:9px;padding:8px 14px;cursor:pointer;border:1px solid var(--divider-color);background:var(--card-background-color);color:var(--primary-text-color)}
+    .btn{font:inherit;font-size:13px;font-weight:500;border-radius:999px;padding:8px 14px;cursor:pointer;border:1px solid var(--divider-color);background:var(--card-background-color);color:var(--primary-text-color)}
     .btn.pri{background:var(--primary-color);border-color:var(--primary-color);color:var(--text-primary-color, #fff)}.btn:disabled{opacity:.45;cursor:default}
     pre{font-family:ui-monospace,Consolas,monospace;font-size:11.5px;background:var(--pc-soft);border-radius:8px;padding:10px;margin:0;white-space:pre-wrap;word-break:break-word}
     .toast{font-size:12.5px;color:var(--success-color);min-height:18px;margin-top:8px}
     .foot{font-size:11.5px;color:var(--secondary-text-color);text-align:center;margin-top:8px}
     .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
-    .sec{display:flex;align-items:baseline;gap:10px;margin:18px 2px 10px;font-size:13px;text-transform:uppercase;letter-spacing:.08em;color:var(--secondary-text-color);border-bottom:1px solid var(--divider-color);padding-bottom:6px}
-    .sec span{font-weight:700;color:var(--primary-text-color)}.sec small{text-transform:none;letter-spacing:0;font-size:12px}
+    .sec{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 14px;margin:30px 2px 14px;font-size:12.5px;text-transform:uppercase;letter-spacing:.12em;color:var(--secondary-text-color);font-weight:400}
+    .sec span{font-weight:600;color:var(--primary-text-color)}.sec small{text-transform:none;letter-spacing:0;font-size:12px}
     .vals{display:flex;flex-wrap:wrap;gap:10px;font-size:12px;color:var(--secondary-text-color);font-variant-numeric:tabular-nums}
     .vals span{display:inline-flex;align-items:center;gap:4px}.vals b{color:var(--primary-text-color)}
     svg .gl{stroke:color-mix(in srgb, var(--primary-text-color) 18%, transparent)}svg .dl{stroke:var(--secondary-text-color);stroke-dasharray:2 3;opacity:.6}
@@ -2806,7 +3148,7 @@ class PowerControllerPanel extends HTMLElement {
     svg .bx{fill:var(--card-background-color);stroke:var(--divider-color)}svg .bt{fill:var(--primary-text-color);font-size:13px;font-weight:600}
     svg .bl{fill:var(--secondary-text-color);font-size:11.5px;font-variant-numeric:tabular-nums}svg .fl{stroke:var(--secondary-text-color);stroke-width:1.6}
     .sw.ln{background:none;height:0;width:14px;border-top:2px dashed;border-radius:0}
-    .legend.static .lg{cursor:default}.legend.static .lg.mi{cursor:pointer}
+    .legend.static .lg{cursor:default;border-color:transparent;background:none;padding:3px 10px 3px 0}.legend.static .lg.mi{cursor:pointer}
     .spark{position:relative}.spark em{position:absolute;right:0;top:-12px;font-style:normal;font-size:10px;color:var(--secondary-text-color)}
     details.dia{margin-bottom:14px;background:var(--ha-card-background, var(--card-background-color));border:1px solid var(--divider-color);border-radius:var(--pc-r);padding:10px 14px}
     details.dia summary{cursor:pointer;font-weight:600;font-size:13px}details.dia img{display:block;width:100%;max-width:1100px;margin:10px auto 2px;border-radius:10px}
@@ -2815,6 +3157,7 @@ class PowerControllerPanel extends HTMLElement {
     .gauge i{position:absolute;left:0;top:0;bottom:0;border-radius:8px;background:var(--info-color, var(--primary-color))}
     .gauge em{position:absolute;top:-4px;bottom:-4px;width:2px;background:var(--warning-color)}
     .kv{display:grid;grid-template-columns:1fr auto;gap:6px 12px;font-size:13px;margin:12px 0;font-variant-numeric:tabular-nums}.kv span{color:var(--secondary-text-color)}
+    .blist{margin:4px 0 8px;padding-left:18px;font-size:13px;line-height:1.7}.blist small{color:var(--secondary-text-color)}
     .occsel{margin-bottom:12px;display:flex;flex-direction:column;gap:6px}.wrapseg{display:flex;flex-wrap:wrap}
     .wrapseg button{display:inline-flex;align-items:center;gap:6px}.wrapseg button:disabled{opacity:.5;cursor:default}
     .occ .band{height:16px}.occ{margin-bottom:8px}
@@ -2836,8 +3179,7 @@ class PowerControllerPanel extends HTMLElement {
     .dt{display:grid;grid-template-columns:minmax(0,1fr) auto 52px 52px 52px;gap:8px;align-items:center;padding:8px 4px;border-top:1px solid var(--divider-color);font-size:13px}
     .dt small{display:block;color:var(--secondary-text-color);font-size:11.5px}.dt.h{border-top:0;font-size:11px;text-transform:uppercase;color:var(--secondary-text-color);font-weight:600}
     .dt .num{text-align:right;font-variant-numeric:tabular-nums}
-    .tabs button{font-size:13px;padding:7px 14px}
-    .subs{margin:0 0 14px;flex-wrap:wrap}
+        .subs{margin:0 0 18px;flex-wrap:wrap}.sf small.hint{font-family:inherit;font-size:11.5px}
     .nrow.rcv{grid-template-columns:1fr auto auto;align-items:center}
     .tblw{overflow-x:auto}.shb{width:100%;border-collapse:collapse;font-size:12.5px;margin-top:6px}
     .shb th,.shb td{padding:4px 6px;border-top:1px solid var(--divider-color);text-align:right;white-space:nowrap}

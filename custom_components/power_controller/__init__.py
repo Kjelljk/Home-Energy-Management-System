@@ -245,11 +245,11 @@ def _register_websocket(hass: HomeAssistant) -> None:
     @websocket_api.require_admin
     @websocket_api.websocket_command({
         vol.Required("type"): "power_controller/presence",
-        vol.Required("action"): vol.In(["set_states", "auto"]),
+        vol.Required("action"): vol.In(["set_states", "auto", "source"]),
         vol.Optional("selector"): vol.In(["mode", "occupancy"]),
         vol.Optional("option"): str,
         vol.Optional("states"): [str],
-        vol.Optional("value"): bool,
+        vol.Optional("value"): vol.Any(bool, vol.In(["manual", "input", "schedule"])),
     })
     @websocket_api.async_response
     async def ws_presence(hass: HomeAssistant, connection, msg: dict) -> None:

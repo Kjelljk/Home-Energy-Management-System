@@ -49,6 +49,7 @@ EVENTS: dict[str, tuple[str, str]] = {
     "norgespris_volume": (LEVEL_WARNING, "Norgespris volume runs out this month"),
     "ev_pause_failed": (LEVEL_ERROR, "EV charger did not pause – Charge Control switched off"),
     "operator_diff": (LEVEL_WARNING, "Meter corrected from the grid operator's values"),
+    "pipe_frost": (LEVEL_ERROR, "Water pipe near freezing – heating cable held off"),
 }
 
 # 2.23.0: kinds that get a "back to normal" message when they clear -> (title, message)
@@ -62,6 +63,7 @@ RECOVERY_TEXT: dict[str, tuple[str, str]] = {
     "device_dead": ("Device reporting again", "The device reports again."),
     "plan_fallback": ("Planner back to normal", "The optimiser works again; the normal plan is in use."),
     "phase_limiting": ("Phase overload over", "No phase is overloaded any more; power is no longer limited."),
+    "pipe_frost": ("Water pipe heated again", "The pipe heating cable is on again, or the pipe is above its critical temperature."),
 }
 
 
@@ -103,6 +105,7 @@ EVENT_STYLE: dict[str, tuple[str, str]] = {      # kind -> (category, icon overr
     "step_advice": (CAT_DECISION, "mdi:stairs-up"),
     "ev_pause_failed": (CAT_ALARM, "mdi:ev-station"),
     "operator_diff": (CAT_IRREGULAR, "mdi:meter-electric-outline"),
+    "pipe_frost": (CAT_ALARM, "mdi:snowflake-alert"),
 }
 
 
