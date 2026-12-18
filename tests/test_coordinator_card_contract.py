@@ -684,13 +684,15 @@ def test_v2140_bedroom_state_and_room_type(coordinator):
     a = c.device_attributes("HP")
     assert a["room_type"] == "bedroom" and a["room_state"] == "sleeping" and "room_state" in a["entities"]
     assert c._collect_store_data()["runtime"]["room_state"]["HP"]["state"] == "sleeping"
-    # the house goes to sleep too -> back to following the house
+    # 2.25.0: the choice stays when the house goes to sleep too, and after 12 h – only the user
+    # (or an automation) switches it back to following the house
     c.occupancy_selected = "sleep"
-    assert c.bedroom_state("HP") == "follow_house" and "HP" not in c.room_state
-    # a forgotten choice expires after 12 h
+    assert c.bedroom_state("HP") == "sleeping" and "HP" in c.room_state
     c.occupancy_selected = "home_awake"
     c.room_state["HP"] = {"state": "sleeping", "since": (NOW - timedelta(hours=13)).isoformat()}
-    assert c.bedroom_state("HP") == "follow_house"
+    assert c.bedroom_state("HP") == "sleeping" and c.room_state_now("HP") == "sleep"
+    asyncio.run(c.async_set_bedroom_state("HP", "follow_house"))
+    assert c.bedroom_state("HP") == "follow_house" and "HP" not in c.room_state
     with pytest.raises(ValueError):
         asyncio.run(c.async_set_bedroom_state("HP", "napping"))
     # real time: a sleeping bedroom is not pushed to comfort although the house is awake
@@ -2181,3 +2183,149 @@ def test_v2241_hh59_plan_uses_prices_and_baseload_of_the_planned_hour(coordinato
         assert coordinator.price_series is live and live.timestamps[0] == NOW.replace(minute=0, second=0)
     finally:
         cmod.dt_util.now, cmod.dt_util.utcnow = real_now, real_utc
+
+
+def test_v2250_booking_calendar_drives_mode_and_keeps_manual_change(coordinator):
+    import asyncio
+    from custom_components.power_controller import booking
+    from custom_components.power_controller.const import GridMode
+    c = coordinator
+    c.schedule_save = lambda: None
+    replans = []
+
+    async def _replan():
+        replans.append(1)
+    c._async_reprice_and_replan = _replan
+    # without a booking calendar nothing changes
+    assert c.booking_entity() is None and c.plan_stays() is None and c.booking_payload() is None
+    assert not c._apply_booking(NOW)
+    c.hub_entry.data["booking_calendar"] = "calendar.bookings"
+    h = lambda n: NOW + timedelta(hours=n)  # noqa: E731
+    events = [{"summary": "A", "start": h(2).isoformat(), "end": h(10).isoformat()},
+              {"summary": "B", "start": h(14).isoformat(), "end": h(30).isoformat()},     # 4 h gap -> eco
+              {"summary": "C", "start": h(50).isoformat(), "end": h(60).isoformat()}]
+
+    async def _resp(domain, service, data):
+        assert (domain, service) == ("calendar", "get_events") and data["entity_id"] == "calendar.bookings"
+        return {"calendar.bookings": {"events": events}}
+    c._call_with_response = _resp
+    c.mode = GridMode.HOME
+    asyncio.run(c._async_update_booking(NOW))
+    assert replans and len(c.booking_blocks) == 2
+    # before the first stay: Away, arrival = its start (pre-heat as with Arriving)
+    assert c.mode == GridMode.AWAY and c.arrival_time == h(2) and c.departure_time is None
+    assert c.plan_stays() == [(h(2), h(30)), (h(50), h(60))]
+    # a manual change lasts until the next booking boundary
+    c.booking_manual_change()
+    c.mode = GridMode.HOME
+    assert c.plan_stays() is None and not c._apply_booking(h(1))
+    assert c._apply_booking(h(3)) and c.mode == GridMode.HOME and c.departure_time == h(30)
+    assert c.booking_override is False
+    # in the gap between two stays: eco (away at work), not Away; comfort again for the next arrival
+    c._update_occupancy(NOW.replace(minute=0))
+    assert c.occ_hour_states[11] == {"away_work"} and c.occ_hour_states[15] != {"away_work"}
+    p = c.booking_payload()
+    assert p["read"] and p["now"] in ("stay", "empty") and p["blocks"][0]["gaps"]
+    # after the block: Away until the next one
+    assert c._apply_booking(h(31)) and c.mode == GridMode.AWAY and c.arrival_time == h(50)
+    store = c._collect_store_data()["runtime"]
+    assert store["booking_sig"][0] == "out" and store["booking_override"] is False
+
+
+def test_v2250_pipe_heating_cable(coordinator):
+    import asyncio
+    from custom_components.power_controller.const import DeviceType, PhasePair
+    c = coordinator
+    states = {}
+    orig_get = c.hass.states.get
+    c.hass.states.get = lambda e: states.get(e) or orig_get(e)
+    c.register_subentry(_Entry("PIPE", "Pipe heating", {
+        "entry_type": "device", "device_type": DeviceType.PIPE_HEATING, "phase_pair": PhasePair.L1_L2,
+        "nominal_power_kw": 0.3, "target_entity": "switch.pipe", "pipe_temp_sensor": "sensor.pipe",
+        "pipe_max_switch_hour": 2, "pipe_max_switch_day": 0}))
+    c.committed["PIPE"] = True
+    states["switch.pipe"] = _State("off")
+    # without a pipe reading: hours per day from the table (0 °C -> 2 h)
+    c._plan_outdoor, c.wind_72h = [0.0] * 72, [0.0] * 72
+    spec = c._device_spec("PIPE", {})
+    assert spec["pipe_mode"] == "hours" and abs(spec["pipe_fraction_72h"][0] - 2 / 24) < 1e-3
+    # with a pipe reading: the thermostat decides
+    states["sensor.pipe"] = _State(1.5, {"unit_of_measurement": "°C"})
+    assert c.pipe_mode(c.device_cfg("PIPE")) == "thermostat"
+    assert c.pipe_wants_on("PIPE", c.device_cfg("PIPE"), NOW)
+    states["sensor.pipe"] = _State(6.0, {"unit_of_measurement": "°C"})
+    assert not c.pipe_wants_on("PIPE", c.device_cfg("PIPE"), NOW)
+    a = c.device_attributes("PIPE")
+    assert a["pipe_mode"] == "thermostat" and a["pipe_temp"] == 6.0 and a["pipe_max_switch_hour"] == 2
+    # actuation: the switching limit holds the cable (2 per hour) ...
+    calls = []
+
+    async def _call(domain, service, data, *a, **k):
+        calls.append((service, NOW))
+        states["switch.pipe"] = _State("on" if service == "turn_on" else "off")
+        return True
+    c._safe_call = _call
+    c._pipe_switch_ts["PIPE"] = [NOW - timedelta(minutes=30), NOW - timedelta(minutes=20)]
+    c.warning_active = False
+    states["sensor.pipe"] = _State(3.0, {"unit_of_measurement": "°C"})
+    asyncio.run(c._actuate_pipe(NOW, "PIPE", c.device_cfg("PIPE"), "switch.pipe", True))
+    assert calls == [] and c._pipe_held["PIPE"] == "off"
+    # ... except that a pipe below its critical temperature may always be switched ON
+    states["sensor.pipe"] = _State(0.5, {"unit_of_measurement": "°C"})
+    asyncio.run(c._actuate_pipe(NOW, "PIPE", c.device_cfg("PIPE"), "switch.pipe", True))
+    assert calls == [("turn_on", NOW)] and "PIPE" not in c._pipe_held
+    # critical and held off (no room under the capacity step) -> warning after 5 minutes
+    states["switch.pipe"] = _State("off")
+    c._update_pipes(NOW - timedelta(minutes=6))
+    c._update_pipes(NOW)
+    cond = c._notification_conditions(NOW)
+    assert "pipe_frost:PIPE" in cond and "0.5 °C" in cond["pipe_frost:PIPE"]["message"]
+    states["switch.pipe"] = _State("on")
+    c._update_pipes(NOW)
+    assert "pipe_frost:PIPE" not in c._notification_conditions(NOW)
+    assert c.get_device_live_power_kw("PIPE") == 0.3
+
+
+def test_v2250_occupancy_follows_the_schedule(coordinator):
+    import asyncio
+    c = coordinator
+    c.schedule_save = lambda: None
+
+    async def _changed(**_k):
+        return None
+    c.async_settings_changed = _changed
+    sched = {"v": "sleep"}
+    c.occupancy_scheduled_now = lambda: sched["v"]
+    c.occupancy_selected = "home_awake"
+    # manual (default): nothing follows
+    assert not c._follow_schedule() and c.occupancy_selected == "home_awake"
+    asyncio.run(c.async_presence_action("source", {"value": "schedule"}))
+    assert c.presence.source == "schedule" and c.occupancy_selected == "sleep"
+    # a change by hand lasts until the next scheduled change
+    c.occupancy_selected = "home_awake"
+    assert not c._follow_schedule() and c.occupancy_selected == "home_awake"
+    sched["v"] = "home_office"
+    assert not c._follow_schedule() and c.occupancy_selected == "home_awake"    # home office = home and awake: already set
+    sched["v"] = "away_work"
+    assert c._follow_schedule() and c.occupancy_selected == "away_work"
+    assert c._collect_store_data()["runtime"]["occupancy_sched_last"] == "away_work"
+    assert c.presence_payload()["source"] == "schedule"
+
+
+def test_v2250_single_phase_it_grid(coordinator):
+    c = coordinator
+    states = {"sensor.l1": _State(12.5, {"unit_of_measurement": "A"}), "sensor.l3": _State(9.0, {"unit_of_measurement": "A"})}
+    orig_get = c.hass.states.get
+    c.hass.states.get = lambda e: states.get(e) or orig_get(e)
+    c.hub_entry.data.update(current_l1_sensor="sensor.l1", current_l3_sensor="sensor.l3")
+    # three-phase (default, as before): every sensor counts, devices keep their pair
+    assert not c.single_phase and c.phases_used() == ["L1", "L2", "L3"]
+    assert c.read_phase_currents(None) == {"L1": 12.5, "L2": 0.0, "L3": 9.0}
+    assert c.device_phase_pair(c.device_cfg("EV")) == "L2-L3"
+    # single-phase 230 V IT: one conductor pair, both carry the L1 current; no L3
+    c.hub_entry.data["grid_system"] = "it_1ph"
+    assert c.single_phase and c.phases_used() == ["L1", "L2"]
+    assert c.read_phase_currents(None) == {"L1": 12.5, "L2": 12.5, "L3": 0.0}
+    assert c.device_phase_pair(c.device_cfg("EV")) == "L1-L2"
+    assert c.device_attributes("EV")["phase_pair"] == "L1-L2"
+    assert c._device_spec("EV", {})["phase_pair"] == "L1-L2"

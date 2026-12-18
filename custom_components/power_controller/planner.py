@@ -135,6 +135,8 @@ class PlanResult:
     uncontrolled_72h: list[float] = field(default_factory=list)   # per slot (kW)
     slots_per_hour: int = 1
     ev_min_unmet: dict[str, float] = field(default_factory=dict)
+    # 2.25.0: pipe heating cables – on/off per quarter hour from the plan start
+    pipe_quarters: dict[str, list[bool]] = field(default_factory=dict)
 
 
 class _Vars:
@@ -218,6 +220,7 @@ class EnergyPlanner:
         elapsed_min: float = 0.0,
         ev_pause_penalty: float = 0.0,
         ev_min_block_h: float = 0.0,
+        stays: list[tuple[datetime, datetime]] | None = None,
     ) -> dict[str, list[float | None]]:
         """Return {entry_id: plan per slot [kW]}. ``prices_72h`` may be hourly (72) or 15-minute
         (288). All other series are hourly. Details are kept in ``self.last_result``."""
@@ -229,11 +232,21 @@ class EnergyPlanner:
 
         t_out = self._expand(self._pad([float(x) for x in outdoor_temps_72h], NH, 5.0), spp)[:H]
         base_h = self._pad([float(x) for x in baseload_72h], NH, 0.5)
-        away = self._away_mask(now, H, GridMode(mode), arrival_time, departure_time, dt)
+        away = self._away_mask(now, H, GridMode(mode), arrival_time, departure_time, dt, stays)
 
         committed: list[dict] = []
         uncontrolled = [0.0] * H
         for dev in devices:
+            if DeviceType(dev["device_type"]) == DeviceType.PIPE_HEATING:
+                # 2.25.0: frost protection is not shifted by the optimiser – a fixed load the others
+                # plan around (committed: Power Controller switches it by this plan / its thermostat)
+                prof, quarters = self.pipe_profile(dev, now, H, spp, prices_72h)
+                result.plans[dev["entry_id"]] = prof
+                result.pipe_quarters[dev["entry_id"]] = quarters
+                if not dev.get("committed", False):
+                    result.forecast_only.append(dev["entry_id"])
+                uncontrolled = [u + p for u, p in zip(uncontrolled, prof)]
+                continue
             if dev.get("committed", False) and DeviceType(dev["device_type"]) not in READ_ONLY_TYPES:
                 committed.append(dev)
             else:
@@ -277,9 +290,10 @@ class EnergyPlanner:
             self._solve_lp(result, **ctx)
             result.solver = "lp"
         except Exception:  # noqa: BLE001 – never leave the house without a plan
-            keep = {k: v for k, v in result.plans.items() if k in result.forecast_only}
+            keep = {k: v for k, v in result.plans.items() if k in result.forecast_only or k in result.pipe_quarters}
             result = PlanResult(plans=keep, forecast_only=list(result.forecast_only),
-                                uncontrolled_72h=list(result.uncontrolled_72h), slots_per_hour=spp)
+                                uncontrolled_72h=list(result.uncontrolled_72h), slots_per_hour=spp,
+                                pipe_quarters=dict(result.pipe_quarters))
             self._solve_greedy_fallback(result, **ctx)
             result.solver = "fallback"
         result.solve_ms = round((time.perf_counter() - t0) * 1000.0, 1)
@@ -314,6 +328,25 @@ class EnergyPlanner:
         if not values:
             return [default] * H
         return self._expand(self._pad(list(values), (H + spp - 1) // spp, default), spp)[:H]
+
+    @staticmethod
+    def pipe_profile(dev: dict, now: datetime, H: int, spp: int, prices: list[float]) -> tuple[list[float], list[bool]]:
+        """2.25.0: a pipe heating cable – 15-minute blocks spread over the day from the hourly share
+        ``pipe_fraction_72h`` (hours per day / 24). The windows count from midnight so a new plan
+        keeps the same rhythm. Returns (kW per slot, on/off per quarter from ``now``)."""
+        from .pipe_heating import plan_quarters
+        p_nom = float(dev.get("nominal_power_kw", 0.2))
+        frac_h = [float(x) for x in (dev.get("pipe_fraction_72h") or [])] or [0.0]
+        nq = (H // spp) * 4 if spp <= 4 else H
+        lead = max(0, int((now - now.replace(hour=0, minute=0, second=0, microsecond=0)).total_seconds() // 900))
+        frac_q = [frac_h[0]] * lead + [frac_h[min(len(frac_h) - 1, q // 4)] for q in range(nq)]
+        pr = [float(p) for p in prices] or [0.0]
+        price_q = [pr[0]] * lead + [pr[min(len(pr) - 1, (q * spp) // 4)] for q in range(nq)]
+        quarters = plan_quarters(frac_q, price_q, int(dev.get("pipe_max_switch_hour", 0) or 0),
+                                 int(dev.get("pipe_max_switch_day", 0) or 0))[lead:]
+        qps = max(1, 4 // spp)                  # quarters per planning slot
+        prof = [p_nom * sum(quarters[t * qps:(t + 1) * qps]) / qps for t in range(H)]
+        return prof, quarters
 
     def uncontrolled_profile(self, dev: dict, now: datetime, H: int, t_out: list[float], away: list[bool],
                              dt: float = 1.0) -> list[float]:
@@ -431,7 +464,16 @@ class EnergyPlanner:
             return GridMode.AWAY
         return GridMode.HOME
 
-    def _away_mask(self, now, H, mode, arrival_time, departure_time, dt: float = 1.0) -> list[bool]:
+    def _away_mask(self, now, H, mode, arrival_time, departure_time, dt: float = 1.0,
+                   stays: list[tuple[datetime, datetime]] | None = None) -> list[bool]:
+        if stays is not None:
+            # 2.25.0: booking calendar – Away outside every stay (all stays in the horizon, not
+            # only the next arrival / departure)
+            out = []
+            for t in range(H):
+                ts = now + timedelta(hours=t * dt)
+                out.append(not any(a <= ts < b for a, b in stays))
+            return out
         return [
             self.effective_mode_at_hour(mode, now + timedelta(hours=t * dt), arrival_time, departure_time) == GridMode.AWAY
             for t in range(H)

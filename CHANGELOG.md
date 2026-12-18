@@ -1,5 +1,87 @@
 # Changelog
 
+## 2.25.0
+
+### Panel: new look and a left menu
+- The pages are in a **menu on the left** (icons and names). Settings opens its sections (General,
+  Schedules, Presence, …) right under it in the menu. *Collapse* at the bottom shrinks the menu to icons;
+  the choice is kept in the browser. With the menu collapsed, the Settings sections are shown on the page.
+- **On a phone** the menu is a bar at the bottom: Overview, Price, Plan, Devices and *More* (Distribution,
+  Reports, Settings).
+- Each page has a header with the date, the page title and a one-line summary. The status line under it
+  keeps start-up, *SAFE MODE*, *Step approval needed*, *Step accepted*, the price model and when and how
+  the plan was made.
+- **Occupancy and Mode can be changed from the header**: each opens a small menu with the choices and
+  their explanation. Occupancy shows what the schedule says and what is in effect now, and that it is
+  ignored while Mode is Away. Mode has the Departure and Arrival time (with *Clear*).
+- KPI tiles are one panel split by thin lines, with large light numbers; all the text of the tiles is
+  kept. Cards, legends, section headings and buttons are calmer and more spacious.
+- Chart colours are clearer and have their own light and dark set (devices, phases, measured, forecast,
+  categories, live flow).
+
+### Appearance: Nordic or your Home Assistant theme
+- *Settings → General → Appearance* (kept per browser):
+  - **Style** – *Nordic*: Power Controller's own calm light and dark style with the Inter font
+    (bundled, works offline). *Home Assistant theme*: colours, cards and font from your theme, as before.
+  - **Light or dark** (Nordic) – *Auto* follows Home Assistant's dark mode, or always *Light* / *Dark*.
+    With the Home Assistant theme it follows the theme.
+- The device cards on the Devices page follow the chosen style.
+
+### Booking calendar – a house used now and then
+- New optional hub field **Booking calendar** (a `calendar` entity). Each event is a stay: the house is
+  Away before it and heats up to be warm at its start, is Home during it, and goes back to Away at its
+  end. Without a calendar nothing changes.
+- The plan sees **all** stays in the next 72 hours. Overlapping stays count as one. A gap shorter than
+  *gap kept at eco* (12 h) keeps the house at eco instead of Away, warm again for the next arrival.
+- An all-day event is a stay from 12:00 on the first day to 16:00 on the last day (both can be set).
+- Changing Mode, Arrival or Departure by hand lasts until the next arrival or departure.
+- *Settings → Presence* shows the calendar and the coming stays; the Mode menu shows the next stay.
+
+### Grid system: single-phase 230 V IT
+- New hub setting **Grid system**: *230 V IT, three-phase* (default, unchanged) or *230 V IT,
+  single-phase* (one conductor pair L1-L2).
+- Single-phase: only the L1 current sensor is needed (L2 optional; both conductors carry the same
+  current), every device is on L1-L2, the device form only offers L1-L2, and the panel shows L1 and L2
+  only (phase bars, live flow, overload acceptance, phase history).
+- The L2 and L3 current sensors are now optional fields; a three-phase grid still requires them (the form
+  says so).
+
+### Presence: follow the schedule without a presence input
+- *Settings → Presence* has a three-way choice for automatic change: **Manual**, **Presence input** (what
+  *Auto change* was – an existing setting is kept) or **Follow the schedule**. With *Follow the schedule*
+  the Occupancy select takes the house schedule's state at every scheduled change, so a house with no
+  presence input still sleeps and wakes up by the schedule. A change by hand lasts until the next
+  scheduled change. Mode is not touched.
+
+### New device type: pipe heating
+- A frost-protection heating cable on water pipes, on a switch. It is a fixed load in the plan, not
+  moved by price.
+- **With a pipe thermometer:** a thermostat (on below 2 °C, off above 5 °C).
+- **Without one:** hours per day from the outdoor temperature and wind, using a table you can edit
+  (default 0 °C → 2 h, −5 °C → 6 h, −10 °C → 12 h, −15 °C → 24 h). The hours run as 15-minute blocks
+  spread evenly over the day, each on the cheapest quarter in its part of the day.
+- **Switching limits:** most switchings per hour and per day. Blocks get longer when the limit needs it.
+  A pipe below its critical temperature may always be switched on.
+- The capacity step is never exceeded for the cable. A pipe below its critical temperature with the
+  cable off for 5 minutes gives the notification *Water pipe near freezing – heating cable held off*.
+- Its own card text, a *Frost protection* group on the Devices page, and a *Frost protection* category
+  in Reports. Wind is now read from the weather forecast.
+
+### Smaller database: plan and price attributes are no longer recorded
+- The plan sensor of each device (`sensor.pc_<device>_plan`) carried the whole card data – 72-hour arrays
+  and more – as attributes. They change every cycle, and Home Assistant's recorder stored a new copy
+  each time, so the database grew by a lot per device. The attributes are now left out of the recorder;
+  the state (planned kW now) is still recorded, and cards, the panel and templates read the attributes
+  as before. The same applies to *Total Plan*, *Energy Price*, *Grid Tariff*, *Norgespris Benefit This
+  Month*, *Occupancy* and *Status*.
+- Rows already stored are removed by the recorder's normal purge (`purge_keep_days`, 10 days by
+  default). To get the disk space back at once, run `recorder.purge` with `repack: true`.
+
+### Bedroom Sleeping / Awake stays until you change it
+- A bedroom set to *Sleeping* or *Awake* no longer goes back to *Follow the house* by itself (when the
+  house reached the same state, or after 12 h). It stays until it is changed on the card or by an
+  automation (`select.select_option` on `select.pc_<device>_bedroom_state`).
+
 ## 2.24.1
 
 ### EV charger: no more pause at the top of every hour

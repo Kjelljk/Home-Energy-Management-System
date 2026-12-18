@@ -4,6 +4,11 @@ Each option of the Mode select (Home / Away / Arriving) and of the Occupancy sel
 awake / Sleeping / Away) can have a list of input_text states that mean that option. With
 *Auto change* on, Power Controller sets the selects when the input_text changes to such a state.
 Matching ignores case and surrounding spaces. Within one select a state belongs to one option only.
+
+2.25.0: where the Occupancy comes from (``source``) – *manual* (only by hand), *input* (the
+input_text above; what *Auto change* was) or *schedule* (no presence input, e.g. a house used now
+and then: the Occupancy select follows the house schedule at every scheduled change; a change by
+hand lasts until the next scheduled change).
 """
 from __future__ import annotations
 
@@ -18,6 +23,10 @@ PRESENCE_SELECTORS: dict[str, dict[str, str]] = {
 }
 MAX_STATE_LEN = 255          # input_text maximum
 MAX_SEEN = 20
+SOURCE_MANUAL = "manual"
+SOURCE_INPUT = "input"
+SOURCE_SCHEDULE = "schedule"
+SOURCES = (SOURCE_MANUAL, SOURCE_INPUT, SOURCE_SCHEDULE)
 
 
 def norm(value: Any) -> str:
@@ -34,12 +43,31 @@ def clean_states(states: list[Any] | None) -> list[str]:
     return out
 
 
+def schedule_select_state(scheduled: str) -> str:
+    """The Occupancy select option for a scheduled state (home office now = Home and awake)."""
+    return "home_awake" if scheduled == "home_office" else scheduled
+
+
 @dataclass
 class PresenceSettings:
-    auto: bool = False
+    source: str = SOURCE_MANUAL
     mapping: dict[str, dict[str, list[str]]] = field(
         default_factory=lambda: {sel: {opt: [] for opt in opts} for sel, opts in PRESENCE_SELECTORS.items()})
     seen: list[str] = field(default_factory=list)     # recent input_text values, newest first
+
+    @property
+    def auto(self) -> bool:
+        """Auto change from the presence input_text (source *input*)."""
+        return self.source == SOURCE_INPUT
+
+    @auto.setter
+    def auto(self, value: bool) -> None:
+        self.source = SOURCE_INPUT if value else SOURCE_MANUAL
+
+    def set_source(self, source: str) -> None:
+        if source not in SOURCES:
+            raise ValueError(f"Unknown source {source!r}")
+        self.source = source
 
     def set_states(self, selector: str, option: str, states: list[Any]) -> None:
         if selector not in PRESENCE_SELECTORS:
@@ -74,7 +102,7 @@ class PresenceSettings:
         self.seen = self.seen[:MAX_SEEN]
 
     def to_dict(self) -> dict[str, Any]:
-        return {"auto": self.auto, "map": {k: {o: list(v) for o, v in opts.items()} for k, opts in self.mapping.items()},
+        return {"auto": self.auto, "source": self.source, "map": {k: {o: list(v) for o, v in opts.items()} for k, opts in self.mapping.items()},
                 "seen": list(self.seen)}
 
     @classmethod
@@ -82,7 +110,8 @@ class PresenceSettings:
         ps = cls()
         if not isinstance(data, dict):
             return ps
-        ps.auto = bool(data.get("auto"))
+        src = data.get("source")
+        ps.source = src if src in SOURCES else (SOURCE_INPUT if data.get("auto") else SOURCE_MANUAL)
         for sel, opts in (data.get("map") or {}).items():
             if sel in PRESENCE_SELECTORS and isinstance(opts, dict):
                 for opt, states in opts.items():

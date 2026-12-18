@@ -8,7 +8,7 @@ from homeassistant.components.sensor import (
     SensorStateClass,
 )
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import UnitOfElectricCurrent, UnitOfEnergy, UnitOfPower
+from homeassistant.const import MATCH_ALL, UnitOfElectricCurrent, UnitOfEnergy, UnitOfPower
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
@@ -96,6 +96,9 @@ class HubEnergyPriceSensor(CoordinatorEntity[PowerControllerCoordinator], Sensor
 
     _attr_native_unit_of_measurement = "NOK/kWh"
     _attr_state_class = SensorStateClass.MEASUREMENT
+    # 2.25.0: the attributes are live data for the cards and the panel (72-hour arrays, the card
+    # contract); they change every cycle and are not kept in the recorder database
+    _unrecorded_attributes = frozenset({MATCH_ALL})
 
     def __init__(self, coordinator: PowerControllerCoordinator) -> None:
         super().__init__(coordinator)
@@ -165,6 +168,9 @@ class HubTotalPlanSensor(CoordinatorEntity[PowerControllerCoordinator], SensorEn
     _attr_native_unit_of_measurement = UnitOfPower.KILO_WATT
     _attr_device_class = SensorDeviceClass.POWER
     _attr_state_class = SensorStateClass.MEASUREMENT
+    # 2.25.0: the attributes are live data for the cards and the panel (72-hour arrays, the card
+    # contract); they change every cycle and are not kept in the recorder database
+    _unrecorded_attributes = frozenset({MATCH_ALL})
 
     def __init__(self, coordinator: PowerControllerCoordinator) -> None:
         super().__init__(coordinator)
@@ -194,6 +200,9 @@ class DevicePlanSensor(CoordinatorEntity[PowerControllerCoordinator], SensorEnti
 
     _attr_native_unit_of_measurement = UnitOfPower.KILO_WATT
     _attr_device_class = SensorDeviceClass.POWER
+    # 2.25.0: the attributes are live data for the cards and the panel (72-hour arrays, the card
+    # contract); they change every cycle and are not kept in the recorder database
+    _unrecorded_attributes = frozenset({MATCH_ALL})
 
     def __init__(self, coordinator: PowerControllerCoordinator, entry: ConfigEntry) -> None:
         super().__init__(coordinator)
@@ -278,6 +287,9 @@ class HubGridTariffSensor(CoordinatorEntity[PowerControllerCoordinator], SensorE
     """Current grid energy charge (energiledd incl. fees and VAT) and the active period."""
 
     _attr_native_unit_of_measurement = "NOK/kWh"
+    # 2.25.0: the attributes are live data for the cards and the panel (72-hour arrays, the card
+    # contract); they change every cycle and are not kept in the recorder database
+    _unrecorded_attributes = frozenset({MATCH_ALL})
 
     def __init__(self, coordinator: PowerControllerCoordinator) -> None:
         super().__init__(coordinator)
@@ -321,6 +333,9 @@ class HubShadowBenefitSensor(CoordinatorEntity[PowerControllerCoordinator], Sens
     _attr_native_unit_of_measurement = "NOK"
     _attr_device_class = SensorDeviceClass.MONETARY
     _attr_state_class = SensorStateClass.TOTAL
+    # 2.25.0: the attributes are live data for the cards and the panel (72-hour arrays, the card
+    # contract); they change every cycle and are not kept in the recorder database
+    _unrecorded_attributes = frozenset({MATCH_ALL})
 
     def __init__(self, coordinator: PowerControllerCoordinator) -> None:
         super().__init__(coordinator)
@@ -363,6 +378,9 @@ class HubOccupancySensor(CoordinatorEntity[PowerControllerCoordinator], SensorEn
     _attr_device_class = SensorDeviceClass.ENUM
     _attr_options = ["sleep", "home_awake", "away_work", "home_office", "out_of_town"]
     _attr_icon = "mdi:home-account"
+    # 2.25.0: the attributes are live data for the cards and the panel (72-hour arrays, the card
+    # contract); they change every cycle and are not kept in the recorder database
+    _unrecorded_attributes = frozenset({MATCH_ALL})
 
     def __init__(self, coordinator: PowerControllerCoordinator) -> None:
         super().__init__(coordinator)
@@ -424,6 +442,9 @@ class HubStatusTextSensor(CoordinatorEntity[PowerControllerCoordinator], SensorE
     text and one entry per line are attributes (the state is limited to 255 characters)."""
 
     _attr_icon = "mdi:home-lightning-bolt-outline"
+    # 2.25.0: the attributes are live data for the cards and the panel (72-hour arrays, the card
+    # contract); they change every cycle and are not kept in the recorder database
+    _unrecorded_attributes = frozenset({MATCH_ALL})
 
     def __init__(self, coordinator: PowerControllerCoordinator) -> None:
         super().__init__(coordinator)

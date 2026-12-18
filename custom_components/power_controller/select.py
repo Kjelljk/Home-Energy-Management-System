@@ -80,6 +80,7 @@ class HubModeSelect(_HubBaseSelect):
         return self.coordinator.mode.value
 
     async def async_select_option(self, option: str) -> None:
+        self.coordinator.booking_manual_change()       # 2.25.0: until the next booking boundary
         self.coordinator.mode = GridMode(option)
         if self.coordinator.mode == GridMode.HOME:
             self.coordinator.arrival_time = None
@@ -222,8 +223,9 @@ class HubOccupancySelect(_HubBaseSelect):
 class BedroomStateSelect(CoordinatorEntity[PowerControllerCoordinator], SelectEntity):
     """A bedroom's own sleep state (2.14.0): someone may go to bed before the house goes to
     Sleeping, or sleep longer than the house wakes up. *Follow the house* uses the house's
-    occupancy. A choice falls back to *Follow the house* when the house reaches the same state,
-    or after 12 h. Used for the current hour(s) of the plan and in real time."""
+    occupancy. Since 2.25.0 a choice stays until it is changed (by hand or an automation); it no
+    longer falls back to *Follow the house* by itself. Used for the current hour(s) of the plan
+    and in real time."""
 
     _attr_icon = "mdi:bed-clock"
     _attr_options = [ROOM_STATE_LABELS[k] for k in ROOM_STATES]

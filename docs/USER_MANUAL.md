@@ -106,7 +106,8 @@ the panel and cards load the new version. The panel footer shows the version.
 |---|---|
 | Grid Active Power Sensor | your live grid power (kW or W – both work) |
 | Grid Energy Import Meter, total | the meter's total import counter (kWh). Used to rebuild the month after a restart and to fill earlier days in the report. |
-| Current Phase L1 / L2 / L3 | phase currents (A) |
+| Grid system (2.25.0) | **230 V IT, three-phase** (L1, L2, L3 – the default, as before) or **230 V IT, single-phase** (one conductor pair L1-L2) |
+| Current Phase L1 / L2 / L3 | phase currents (A). Three-phase needs all three. Single-phase needs only L1 (both conductors carry the same current); L2 is optional and L3 is not used. |
 | Nordpool Spot Price Sensor | the Nord Pool sensor (NOK/kWh or øre/kWh, 15-minute prices are used when available) |
 | Workday Binary Sensor | Workday integration (public holidays count as days off) |
 | Outdoor Temperature Sensor / Weather Forecast Entity | outdoor temperature now and ahead |
@@ -117,6 +118,7 @@ the panel and cards load the new version. The panel footer shows the version.
 | Energy this hour sensor (optional) | a utility meter that resets every hour, if you have one; otherwise the energy is integrated from the grid power |
 | Quiet hours start / end | only errors are sent between these times |
 | Presence state (optional) | an `input_text` your presence automation writes to (section 10.4) |
+| Booking calendar (optional, 2.25.0) | a `calendar` with the stays, for a house that is used now and then (section 10.5). Empty = Mode, Arrival and Departure work as before. With it: *gap kept at eco* (12 h), and the arrival / departure times used for an all-day event (12:00 / 16:00). |
 | Spot price forecast sensor (optional) | a sensor with forecast prices in an attribute (section 9.6) |
 | Grid operator's hourly values (optional) | a long-term statistic with your grid operator's metered hours – e.g. from the **Elvia** integration (`elvia:…`, Elvia customers only). The list shows the statistics imported by integrations; you can also type an id. Up to the operator's last published hour (usually a day behind) the month, daily peaks and top-3 use the operator's values – what you are billed for – and your meter fills the hours after. When your meter differed, you get *Meter corrected from the grid operator's values* (once per day). |
 
@@ -273,6 +275,31 @@ set the charger to Uncommitted first.
 A relay or smart plug (water heater on a relay, pump, dehumidifier). Set the runtime it needs per day
 on its card or with `number.pc_<device>_runtime_hours`. An optional schedule limits when it may run.
 
+#### Pipe heating (2.25.0)
+
+A frost-protection heating cable on water pipes, on a switch. It is never moved for price by the
+optimiser – the rest of the house is planned around it.
+
+| Field | What to enter |
+|---|---|
+| Entity to Control | the cable's switch |
+| Nominal Power, Phase Pair, Power Sensor (optional) | as for other devices; without a power sensor the cable counts with its full power while the switch is on |
+| Pipe temperature sensor (optional) | with it, a **thermostat**: on below *switch on below* (2 °C), off above *switch off above* (5 °C) |
+| Outdoor temperature at the pipe (optional) | moves the hub's outdoor forecast by the difference (e.g. a cold crawl space); else the hub's outdoor sensor and weather forecast |
+| Hours per day table | **without** a pipe sensor (or when it has not reported for 3 h): hours per day by outdoor temperature, as `°C:hours` pairs – default `5:0, 0:2, -5:6, -10:12, -15:24`, straight lines between them |
+| Wind factor | wind makes it colder by this many °C per m/s (default 0.3; from the hub's weather forecast) |
+| Most switchings per hour / per day | 0 = no limit (defaults 4 and 48) |
+| Critical pipe temperature | below this with the cable off for 5 minutes: notification *Water pipe near freezing* (1 °C) |
+
+**Without a pipe sensor** the hours become **15-minute blocks spread evenly over the day**: 2 h is 8
+blocks, about one every 3 hours. Each block may move to the cheapest quarter in the middle of its own
+window. Each hour uses the forecast temperature and wind for that hour. When the switching limits do not
+allow that many blocks, the blocks get longer and fewer (8 × 15 min becomes 4 × 30 min).
+
+**With a pipe sensor** the thermostat decides. A pipe below the critical temperature may always be
+switched **on**, even when the switching limit is used up. The capacity step is never exceeded for it.
+If there is no room, you get the notification.
+
 #### Household appliance (read only)
 
 Dishwasher, washer, dryer or oven – e.g. from *Home Connect Alt*. Choose the **Device**; its
@@ -348,6 +375,10 @@ allowance, the energy so far this hour and the projection.
 On a 230 V IT grid every device sits between two phases. Power Controller tracks the current on L1,
 L2 and L3 and never plans or distributes above your main fuse (*Internal Grid Limiter*) or an
 external limit.
+
+With a **single-phase** supply (*Grid system* on the hub, 2.25.0) there is only the pair L1-L2: every
+device is on it whatever its own phase pair says (the device form only offers L1-L2), and the panel
+shows L1 and L2 only.
 
 ### 5.5 Comfort, eco and out-of-town
 
@@ -453,7 +484,7 @@ the **status text** are enough:
 |---|---|
 | make a room warmer or colder for a while | **+ / −** on the card's *warmer / colder* (if shown) – it resets at bedtime |
 | change a room's comfort or eco temperature | Comfort / Eco on the card |
-| go to bed earlier in one bedroom | the bedroom's **Sleeping** button (falls back to *Follow the house* when the house sleeps, or after 12 h) |
+| go to bed earlier in one bedroom | the bedroom's **Sleeping** button (stays until you, or an automation, choose *Follow the house* again – 2.25.0) |
 | charge the car now | **Priority now** on the EV card |
 | charge the car by a time | EV card: target %, *ready by* time (deadline switch on) |
 | go away for days | Mode **Away**, and set **Arrival Time** – the house is warm when you come home |
@@ -475,6 +506,22 @@ om 1 t 5 min (kl. 14:25)."* When there is nothing to tell, the sensor is empty (
 
 The **Power Controller** panel in the sidebar is for the person who looks after the system. It updates
 every 10 seconds. Every chart can be shown full screen.
+
+**Menu and header (2.25.0).** The pages are in the menu on the left; *Settings* opens its sections right
+under it. *Collapse* (bottom of the menu) shrinks it to icons. On a phone the menu is a bar at the bottom
+(Overview, Price, Plan, Devices, *More* for the rest). Each page starts with the date, the title and a
+one-line summary. Under it a status line shows start-up, *SAFE MODE*, a capacity step that needs your
+approval or has been accepted, the price model and when the plan was made.
+
+**Occupancy and Mode from the header.** Click *Occupancy* or *Mode* at the top right to change it
+without going to Settings. The Occupancy menu explains each choice and shows what the house schedule
+says and what is in effect now (and that Occupancy is ignored while Mode is *Away*). The Mode menu also
+has the Departure and Arrival time, each with *Clear*.
+
+**Appearance.** *Settings → General → Appearance*, kept per browser: **Style** *Nordic* (Power
+Controller's own light and dark style with the Inter font) or *Home Assistant theme* (colours, cards
+and font from your theme). With Nordic, **Light or dark** is *Auto* (follows Home Assistant's dark mode),
+*Light* or *Dark*. The layout and the chart colours are the same in both styles.
 
 ### Overview
 KPIs (grid power, hour allowance, energy this hour, projection, capacity step, price now), live power
@@ -522,7 +569,7 @@ All object cards, grouped by type.
 ### Settings
 | Sub-page | What is there |
 |---|---|
-| **General** | house settings (Mode, Occupancy, Priority profile, Departure and Arrival time, baseload), heating comfort, heater mode & fan, EV charging, limits and command patience, decision log – each with a **?** help text |
+| **General** | appearance (style, light or dark), house settings (Mode, Occupancy, Priority profile, Departure and Arrival time, baseload), heating comfort, heater mode & fan, EV charging, limits and command patience, decision log – each with a **?** help text |
 | **Schedules** | the **house schedule** and Power Controller's own schedules (section 10) |
 | **Presence** | link your presence automation (section 10.4) |
 | **Priorities** | planning and distribution order (drag and drop) |
@@ -683,13 +730,47 @@ helper also works (device setting).
   the house warm. Mode *Away* ignores it.
 - **Departure / Arrival Time** – set them for a trip; clear them with the *Clear* link on *Settings →
   General* (or `power_controller.clear_time`).
+- Mode, Occupancy and the two times can also be changed from the **header** of the panel (2.25.0).
+- With a **booking calendar** (10.5), Mode and the two times follow its stays; a change by hand lasts
+  until the next arrival or departure.
 
 ### 10.4 Presence from your own automation
 If you have a presence automation, let it write a word to an `input_text` (e.g. `home`, `away`,
 `night`) and choose that entity on the hub. On *Settings → Presence*, list for each choice of **Mode**
-and **Occupancy** the texts that mean it (e.g. `away` → Mode Away and Occupancy Away). With **Auto
-change** on, Power Controller switches as soon as the text changes. Upper / lower case and spaces do
+and **Occupancy** the texts that mean it (e.g. `away` → Mode Away and Occupancy Away). With **Presence
+input** chosen (see *Automatic change* below), Power Controller switches as soon as the text changes. Upper / lower case and spaces do
 not matter. You can still change the selects by hand; the next change of the text wins.
+
+**Automatic change (2.25.0).** At the top of *Settings → Presence*, choose where Occupancy comes from:
+
+| Choice | What happens |
+|---|---|
+| **Manual** | Mode and Occupancy change only when you or an automation change the selects. |
+| **Presence input** | The texts from your presence `input_text` set Mode and Occupancy, as described above (this was *Auto change*). |
+| **Follow the schedule** | For a house without a presence input. At every change in the house schedule, Occupancy takes the schedule's state (Sleeping, Home and awake, Away; home office counts as Home and awake). A change by hand lasts until the next change in the schedule. Mode is not changed; use the booking calendar (10.5) or set it by hand. |
+
+### 10.5 Booking calendar – a house used now and then (2.25.0)
+For a cabin, a holiday home or a house that is rented out, choose a `calendar` entity as *Booking
+calendar* on the hub. Every event is one **stay**: its start is the arrival and its end the departure.
+Without a booking calendar nothing changes.
+
+- **Before a stay:** Mode *Away*, and the Arrival time is the stay's start. The house heats up so it
+  is warm (comfort, by the house schedule) at the arrival, as with Mode *Arriving*.
+- **During a stay:** Mode *Home*, and the Departure time is the stay's end. The house schedule decides
+  comfort, eco and sleep.
+- **After a stay:** Mode *Away* again, with the next stay's start as Arrival.
+- **Overlapping stays** count as one stay.
+- **Two stays close together:** if the gap is shorter than *gap kept at eco* (12 h by default), the
+  house is not set to Away in between. It is kept at eco, as *Away at work*, and is warm again for the
+  next arrival.
+- **All-day events** are a stay from 12:00 on the first day to 16:00 on the last day. Change the two
+  times on the hub. Events with times are used as they are.
+- The calendar is read every 5 minutes. The plan covers **all** stays in the next 72 hours, not only
+  the next one.
+- **By hand:** changing Mode, Arrival or Departure (on the panel, the select or the presence input) lasts
+  until the next arrival or departure, or until the current or next stay is changed in the calendar.
+- *Settings → Presence* shows the calendar, what it means now and the coming stays. The Mode menu in the
+  header shows the next stay.
 
 ---
 
@@ -719,6 +800,7 @@ per hour (once a day for decisions), and each message has an *Ignore today* butt
 | **EV will not reach its target in time** | Raise the priority, move the deadline or accept less. |
 | **Phase overload – power is being limited** | Too much on one phase; Power Controller is reducing. |
 | **Norgespris volume runs out this month** | Information: spot price applies above the volume. |
+| **Water pipe near freezing – heating cable held off** | A pipe heating cable's pipe is below its critical temperature and the cable has been off for 5 minutes: the capacity step has no room, the switching limit is used up, or the switch does not respond. Power Controller does not go over the capacity step for it. Check the cable, or switch it on by hand. |
 
 **Back to normal.** When safe mode, water-heater safe mode, a water-heater sensor, a dead device, the
 planner fallback or a phase overload is over, a *back to normal* message follows. It goes to the same
@@ -797,6 +879,8 @@ warning that clears during the quiet hours gives no message.
 | `select.pc_<device>_bedroom_state` | bedrooms: Follow the house / Sleeping / Awake |
 | `number.pc_<device>_target_soc`, `…_min_soc`, `switch.pc_<device>_deadline_enabled`, `…_min_soc_enabled`, `datetime.pc_<device>_finish_by` | EV charger |
 | `number.pc_<device>_runtime_hours` | switches |
+
+The large attributes (plan, prices, occupancy, status) are live data and are not kept in the recorder database (2.25.0); only the states have history. After updating from an older version, the rows already stored disappear with the recorder's normal purge, or at once with `recorder.purge` and `repack: true`.
 
 ---
 
