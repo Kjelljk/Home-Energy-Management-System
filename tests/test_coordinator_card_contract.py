@@ -2329,3 +2329,40 @@ def test_v2250_single_phase_it_grid(coordinator):
     assert c.device_phase_pair(c.device_cfg("EV")) == "L1-L2"
     assert c.device_attributes("EV")["phase_pair"] == "L1-L2"
     assert c._device_spec("EV", {})["phase_pair"] == "L1-L2"
+
+
+def test_v2250_outdoor_openings_saved_from_the_panel(coordinator):
+    import asyncio
+    c = coordinator
+    hub = c.hub_entry
+    hub.data.update(entry_type="hub", zone_id="z1")
+    updated = []
+
+    def _update(entry, options):
+        entry.options = options
+        updated.append(entry)
+    c.hass.config_entries = types.SimpleNamespace(async_entries=lambda domain: [hub], async_update_entry=_update)
+    asyncio.run(c.async_set_outer_openings({"z1": ["binary_sensor.window_a", "binary_sensor.window_a", "light.x"]}))
+    assert hub.options["window_sensor"] == ["binary_sensor.window_a"] and c.zone_windows["z1"] == ["binary_sensor.window_a"]
+    asyncio.run(c.async_set_outer_openings({"z1": ["binary_sensor.window_a"]}))
+    assert len(updated) == 1                                   # unchanged: the entry is not written again
+    with pytest.raises(ValueError):
+        asyncio.run(c.async_set_outer_openings({"nope": []}))
+
+
+def test_v2251_house_card_payload(coordinator):
+    c = coordinator
+    p = c.house_payload()
+    json.dumps(p)
+    assert p["modes"] == ["Home", "Away", "Arriving"] and p["mode"] in p["modes"]
+    assert set(p["occupancy_labels"]) == {"home_awake", "sleep", "away_work"}
+    assert p["entities"]["mode_select"] and p["entities"]["occupancy_select"] and p["entities"]["arrival_time"]
+    plan = p["plan"]
+    # 11:20 with a plan from 10:00: hours 11..10 next day, the first hour weighted 40/60 (heat pump is 0 then)
+    cats = {x["name"]: x["kwh"] for x in plan["categories"]}
+    assert abs(sum(cats.values()) - (1.5 + 1.5 + 0.3 * 21 + 6.0 * 6)) < 0.05
+    assert abs(plan["kwh"] - sum(cats.values())) < 0.05 and plan["nok"] > 0
+    assert [x["name"] for x in plan["upcoming"]] == ["Heat Pump", "Elbillader"]
+    assert plan["upcoming"][0]["start"].startswith("2026-11-26T12:00") and not plan["upcoming"][0]["running"]
+    assert len(plan["occupancy_24h"]) == 24 and len(plan["price_24h"]) == 24
+    assert p["booking"] is None

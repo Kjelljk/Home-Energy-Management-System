@@ -13,7 +13,7 @@ changed in each version.
 5. [Key ideas](#5-key-ideas)
 6. [Everyday use](#6-everyday-use)
 7. [The panel, page by page](#7-the-panel-page-by-page)
-8. [The object card](#8-the-object-card)
+8. [The object card](#8-the-object-card) and [the house card](#81-the-house-card)
 9. [Prices](#9-prices)
 10. [When is the house occupied?](#10-when-is-the-house-occupied)
 11. [Notifications](#11-notifications)
@@ -430,19 +430,24 @@ command after you change Mode, Occupancy or a bedroom state. All values are on *
 
 ### 5.10 Learning
 
-**Doors and windows.** A zone's own sensors (zone settings) are its **outdoor** windows and doors.
-**Doors between zones** are entered on *Settings → Learned models → Doors and windows*: *Add door*,
-choose the sensor and the two zones it joins, *Save*. While such a door is open and the two zones are
-within 1 °C of each other, little heat flows and both keep learning; with a larger difference both
-pause. A sensor entered there counts as an inner door even if a zone still lists it as an outdoor opening.
+**Doors and windows.** *Settings → Learned models → Doors and windows* lists every door and window
+sensor with its name, area, entity id and whether it is open now (2.25.1). Search by name, area or entity
+id, or show only the sensors in use or not used. *Also other binary sensors* adds sensors that are not
+typed as door or window. For each sensor, choose:
+- **Not used**.
+- **Outdoor window / door of** a zone: the same as choosing it in the zone's settings, and saved there.
+- **Door between two zones**: then choose the two zones it joins.
+
+Then press *Save*. While a door between zones is open and the two zones are within 1 °C of each other,
+little heat flows and both keep learning; with a larger difference both pause.
 
 **Eco hold.** When an outdoor window or door has been open longer than *Window Open Eco Hold Delay*
 (*Settings → General → Heater mode & fan*, default 5 min, 0 = off), the zone's heaters are set to eco at
 once, and back to the plan at once when it is closed. The card shows *Window open – held at eco*. An
 inner door never holds the heaters at eco.
 
-**A window you leave open for airing:** on *Settings → Learned models → Doors and windows*, untick it
-under *Outdoor windows and doors* and press *Save*. It then never triggers the eco hold – the room keeps
+**A window you leave open for airing:** on *Settings → Learned models → Doors and windows*, untick
+*Eco hold when open* on its row and press *Save*. It then never triggers the eco hold – the room keeps
 its planned temperature – but learning still pauses while it is open. The other windows keep the hold.
 With the delay at 0 no window holds at eco, and Power Controller never changes a setpoint because of a
 window. The hold only lowers the setpoint to eco; it never switches a heater off.
@@ -510,8 +515,9 @@ every 10 seconds. Every chart can be shown full screen.
 **Menu and header (2.25.0).** The pages are in the menu on the left; *Settings* opens its sections right
 under it. *Collapse* (bottom of the menu) shrinks it to icons. On a phone the menu is a bar at the bottom
 (Overview, Price, Plan, Devices, *More* for the rest). Each page starts with the date, the title and a
-one-line summary. Under it a status line shows start-up, *SAFE MODE*, a capacity step that needs your
-approval or has been accepted, the price model and when the plan was made.
+one-line summary; the date line also says when and how the plan was made (2.25.1). Under it a status
+line shows start-up, *SAFE MODE* and a capacity step that needs your approval or has been accepted. On a
+phone the Occupancy and Mode menus open right under the header.
 
 **Occupancy and Mode from the header.** Click *Occupancy* or *Mode* at the top right to change it
 without going to Settings. The Occupancy menu explains each choice and shows what the house schedule
@@ -526,7 +532,10 @@ and font from your theme). With Nordic, **Light or dark** is *Auto* (follows Hom
 ### Overview
 KPIs (grid power, hour allowance, energy this hour, projection, capacity step, price now), live power
 per device, phases (currents and voltages), the last three days and the plan ahead. Banners show safe
-mode and a capacity step that needs your approval.
+mode and a capacity step that needs your approval. **Arrivals, stays & departures** (2.25.1) lists the
+coming stays from the booking calendar: arrival and departure with the time left, the stay in progress,
+gaps kept at eco and empty periods. Without a booking calendar it shows the Departure and Arrival times
+when set; with nothing planned it is hidden. The KPI tiles are compact and fit in one row on a wide screen.
 
 **Click a value** – a tile's number, a chart legend, a phase current or a device's live power – to open
 Home Assistant's history for the entity behind it. The **dot** in the corner of *Grid power* shows the
@@ -624,6 +633,37 @@ manual_modes: [heat, "off"]                  # which of the device's modes are o
   session continues) / **Resume**, **Stop** (Charge Control off – the session ends) and **Current
   offered** (− / +, from the charger's minimum to its maximum; changing it while paused resumes at the
   new current). The same as the service `power_controller.ev_manual`.
+- **EV charger:** the car's current limit, target SoC and *Ready by* are always shown (2.25.1);
+  *Details* holds the session information and the sensors.
+
+### 8.1 The house card
+
+One card for the family dashboard (2.25.1). It works for every user, not only admins. Add it in the
+dashboard editor (*Add card → Power Controller house*) or in YAML:
+
+```yaml
+type: custom:power-controller-house-card
+title: House           # optional
+show_modes: true       # Mode and Occupancy buttons
+show_times: true       # Departure / Arrival fields
+show_bookings: true    # stays from the booking calendar
+show_plan: true        # the plan for the next 24 h
+```
+
+- **Mode** – *Home*, *Away* or *Arriving*. With a booking calendar, a line says whether Mode follows the
+  calendar or was changed by hand (then the calendar takes over again at the next arrival or departure).
+  Below: the **Departure** and **Arrival** times, each with *Clear*.
+- **Occupancy** – *Home and awake*, *Sleeping*, *Away*, with what is in effect now and what the house
+  schedule says. Greyed out while Mode is *Away*.
+- **Bookings** – the coming stays from the booking calendar: the stay now, the next and later ones with
+  the time left, gaps kept at eco and empty periods. Without a calendar: the Departure / Arrival times
+  when set.
+- **Plan · next 24 h** – planned kWh and the estimated cost, kWh per category (heating, hot water, EV
+  charging, …), a strip with the occupancy per hour, what starts next (or runs now), and a warning when
+  some energy cannot be planned in time.
+
+The buttons use the normal Mode / Occupancy selects and Arrival / Departure entities, so automations and
+the panel see the same change.
 
 ---
 

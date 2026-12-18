@@ -16,7 +16,7 @@
  *          variables the page uses), bundled Inter font (www/fonts, SIL OFL). Left menu on wide screens,
  *          bottom menu on phones. No external dependencies.
  */
-const PCP_VERSION = "2.25.0";
+const PCP_VERSION = "2.25.1";
 const PCP_IMG = "/power_controller_frontend/img";
 const PCP_FONT = "/power_controller_frontend/fonts/InterVariable.woff2";
 // 2.25.0: series colours are theme tokens (--pc-c0 … --pc-c9, light and dark values in _css)
@@ -463,7 +463,7 @@ class PowerControllerPanel extends HTMLElement {
       </nav>
       <div class="main">
       <header class="phd">
-        <span id="menu" class="hmenu"></span><div class="ttl"><div class="lbl" id="sub">Loading…</div><h1 id="ptitle">Overview</h1><div class="psum" id="psum">${PCP_SUM.ov}</div></div>
+        <span id="menu" class="hmenu"></span><div class="ttl"><div class="lbl"><span id="sub">Loading…</span><span id="plinfo"></span></div><h1 id="ptitle">Overview</h1><div class="psum" id="psum">${PCP_SUM.ov}</div></div>
         <div class="hctl">
           <div class="dd" id="dd-occ"><button type="button" class="chipb" id="b-occ" aria-haspopup="dialog" aria-expanded="false"><span class="dot" id="occdot"></span><span class="lbl">Occupancy</span><b id="occv">–</b><ha-icon icon="mdi:chevron-down"></ha-icon></button>
             <div class="pop" id="p-occ" role="dialog" aria-label="Occupancy" hidden></div></div>
@@ -479,6 +479,7 @@ class PowerControllerPanel extends HTMLElement {
           <h3 class="sec"><span>Now &amp; history</span><small>measured · updates every 10 s · charts: scroll/pinch to zoom, drag to pan, scroll on the left axis to stretch it, double-click to reset</small></h3>
           <div id="safe"></div><div id="steppend"></div>
           <div class="kpis" id="kpis"></div>
+          <div class="card mb" id="stays" hidden></div>
           <div class="row half">
             <div class="card"><div class="hd"><div><h2>Power per device · last hour</h2><div class="hint">kW, measured, stacked by plan priority (1 at the bottom). "Other" = grid − controllable devices. Live values in the legend.</div></div></div>
               <div class="chartw"><svg id="svg-live" role="img" aria-label="Power per device last hour"></svg></div><div class="legend static" id="lg-live"></div></div>
@@ -766,7 +767,7 @@ class PowerControllerPanel extends HTMLElement {
     return isNaN(t) ? null : t;
   }
 
-  /* header: Occupancy and Mode menus + the status line (start-up, safe mode, step, price model, plan) */
+  /* header: Occupancy and Mode menus, the plan time on the date line, the status line (start-up, safe mode, step) */
   _renderHead(d) {
     const r = this.shadowRoot, k = d.kpi;
     const labels = d.occupancy_labels || {}, sel = d.occupancy_selected;
@@ -783,9 +784,9 @@ class PowerControllerPanel extends HTMLElement {
     r.getElementById("pills").innerHTML = (k.startup_wait ? `<span class="pill warn">Waiting for grid meter</span>` : "")
       + (k.safe_mode ? `<span class="pill bad"><span class="dot" style="background:var(--error-color)"></span><b>SAFE MODE</b></span>` : "")
       + (k.pending_step_kw > 0 ? `<span class="pill bad">Step approval needed <b>${pF(k.pending_step_kw, 0)} kW</b></span>` : "")
-      + (k.step_locked ? `<span class="pill warn">Step accepted <b>${pF(k.active_step_kw, 0)} kW</b></span>` : "")
-      + `<span class="pill">Price model <b>${pE(d.price_model)}</b></span>
-      <span class="pill">Plan <b>${solved}</b> · ${pE((d.plan.solver || "").toUpperCase())} ${pF(d.plan.solve_ms, 0)} ms</span>`;
+      + (k.step_locked ? `<span class="pill warn">Step accepted <b>${pF(k.active_step_kw, 0)} kW</b></span>` : "");
+    // 2.25.1: when and how the plan was made sits on the date line (the price model is on the Price page)
+    r.getElementById("plinfo").textContent = ` · Plan ${solved} · ${(d.plan.solver || "").toUpperCase()} ${pF(d.plan.solve_ms, 0)} ms`;
     if (this._popOpen) this._renderPop(this._popOpen);
   }
 
@@ -798,7 +799,11 @@ class PowerControllerPanel extends HTMLElement {
       p.hidden = k !== w;
       r.getElementById(`b-${k}`).setAttribute("aria-expanded", k === w ? "true" : "false");
     }
-    if (w) this._renderPop(w, true);
+    if (w) {
+      this._renderPop(w, true);
+      const p = r.getElementById(`p-${w}`);
+      if (p && window.matchMedia("(max-width:760px)").matches) requestAnimationFrame(() => p.scrollIntoView({ block: "nearest", behavior: "smooth" }));
+    }
   }
 
   _renderPop(w, force) {
@@ -1140,6 +1145,7 @@ class PowerControllerPanel extends HTMLElement {
         : ["Norgespris benefit", k.shadow_benefit_nok === null || k.shadow_benefit_nok === undefined ? (d.shadow?.waiting ? "Starting" : "Off") : `${k.shadow_benefit_nok >= 0 ? "+" : ""}${pNok(k.shadow_benefit_nok)}`, k.shadow_benefit_nok === null || k.shadow_benefit_nok === undefined ? "" : "NOK", "vs. optimised spot this month", null, null, "", te.shadow_benefit],
     ]);
     this._gridDot();
+    this._renderStays(d);
     this._renderLive(d);
     this._renderPhases(d);
     this._renderHistory(d);
@@ -1150,6 +1156,47 @@ class PowerControllerPanel extends HTMLElement {
       lines: [{ name: "price", color: "var(--primary-text-color)", values: s.times.map((_, t) => s.at(d.plan.price_72h, t)), axis: "r", step: true }] });
     this._geo.ov = { ...g, html: this._planTip(d, s) };
     this._renderDevTable(d);
+  }
+
+  // 2.25.0: planned arrivals, stays and departures – from the booking calendar, else Mode with its
+  // Arrival / Departure times. Hidden when there is nothing planned.
+  _renderStays(d) {
+    const el = this.shadowRoot.getElementById("stays");
+    if (!el) return;
+    const now = new Date(d.now || Date.now());
+    const day = (t) => t.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" });
+    const at = (t) => `${day(t)} <b>${pHH(t)}</b>`;
+    const dur = (a, b) => { const h = Math.round((b - a) / 3600e3); return h >= 48 ? `${Math.floor(h / 24)} d ${h % 24 ? `${h % 24} h` : ""}`.trim() : `${h} h`; };
+    const until = (t) => { const m = Math.max(0, Math.round((t - now) / 60e3)); return m < 60 ? `in ${m} min` : m < 48 * 60 ? `in ${Math.floor(m / 60)} h ${m % 60 ? `${m % 60} min` : ""}`.trim() : `in ${Math.round(m / 1440)} days`; };
+    const rows = [];
+    const b = d.booking;
+    if (b && b.read) {
+      (b.blocks || []).forEach((blk, bi) => {
+        const stays = (blk.stays || []).map((x) => ({ ...x, a: new Date(x.start), z: new Date(x.end) })).sort((x, y) => x.a - y.a);
+        stays.forEach((x, i) => {
+          if (x.z <= now) return;
+          const cur = x.a <= now;
+          const tag = cur ? ["Now", "ok"] : rows.some((r) => r.kind === "stay" && !r.cur) ? ["Later", "mut"] : ["Next", "info"];
+          rows.push({ kind: "stay", cur, html: `<span class="chip c-${tag[1]}">${tag[0]}</span>
+            <span class="stw">${x.title ? `<b>${pE(x.title)}</b> · ` : ""}${cur ? `arrived ${at(x.a)}` : `arrival ${at(x.a)} <small>(${until(x.a)})</small>`}</span>
+            <span class="stw">departure ${at(x.z)} <small>(${cur ? until(x.z) : dur(x.a, x.z)})</small></span>` });
+          const nx = stays[i + 1];
+          if (nx && nx.a > x.z) rows.push({ kind: "gap", html: `<span class="chip c-mut">Gap</span><span class="stw">kept at eco ${dur(x.z, nx.a)} – warm again for the next arrival</span><span></span>` });
+        });
+        if (bi < (b.blocks.length - 1)) rows.push({ kind: "away", html: `<span class="chip c-mut">Away</span><span class="stw">empty house ${dur(new Date(blk.end), new Date(b.blocks[bi + 1].start))}</span><span></span>` });
+      });
+    } else {
+      const arr = this._timeOf(this._setEnt(d, "arrival_time")), dep = this._timeOf(this._setEnt(d, "departure_time"));
+      if (dep && dep > now) rows.push({ kind: "stay", html: `<span class="chip c-info">Departure</span><span class="stw">${at(dep)} <small>(${until(dep)})</small></span><span></span>` });
+      if (arr && arr > now) rows.push({ kind: "stay", html: `<span class="chip c-info">Arrival</span><span class="stw">${at(arr)} <small>(${until(arr)})</small> – the house is warm by then</span><span></span>` });
+    }
+    const sig = JSON.stringify([rows.map((r) => r.html), b?.override, b?.error]);
+    if (sig === this._staySig) return;
+    this._staySig = sig;
+    el.hidden = !rows.length && !(b && b.entity);
+    el.innerHTML = `<div class="hd"><div><h2>Arrivals, stays &amp; departures</h2><div class="hint">${b ? `From the booking calendar${b.override ? " · Mode changed by hand until the next arrival or departure" : ""}` : "From Mode and its Arrival / Departure times"} · Mode now <b>${pE(d.mode || "–")}</b></div></div></div>
+      ${b?.error ? `<div class="hint warnt">${pE(b.error)}</div>` : ""}
+      <div class="stl">${rows.map((r) => `<div class="str ${r.kind}">${r.html}</div>`).join("") || `<div class="hint">No stays planned in the next days.</div>`}</div>`;
   }
 
   _renderLive(d) {
@@ -2475,54 +2522,98 @@ class PowerControllerPanel extends HTMLElement {
   }
 
   // ------------------------------------------------------------------ DOORS BETWEEN ZONES (2.23.0)
+  // 2.25.0: one searchable list of every door / window sensor – for each: not used, an outdoor opening
+  // of a zone, or a door between two zones (was a free-text field for the inner doors only)
   _renderDoors(d, box) {
     const zones = d.thermal_zones || [];
-    const sig = JSON.stringify([d.inner_doors, d.eco_hold_off, zones.map((z) => [z.zone_id, z.name, z.outer])]);
-    if (sig === this._drSig) return;
-    this._drSig = sig;
-    const doors = (d.inner_doors || []).map((x) => ({ sensor: x.sensor, zones: [...x.zones] }));
-    const noHold = new Set(d.eco_hold_off || []);
-    const outer = zones.flatMap((z) => (z.outer || []).map((o) => ({ ...o, zone: z.name })));
-    const outerHtml = outer.length ? outer.map((o) => `<label class="drh"><input type="checkbox" data-eh="${pE(o.sensor)}" ${noHold.has(o.sensor) ? "" : "checked"}>
-        <span>${pE(o.name)} <span class="hint">· ${pE(o.zone)}</span></span></label>`).join("")
-      : `<div class="hint">No outdoor window/door sensors – add them in the zone settings.</div>`;
-    const sensors = Object.keys(this._hass.states).filter((e) => e.startsWith("binary_sensor.")
-      && ["door", "window", "opening", "garage_door"].includes(this._hass.states[e].attributes.device_class)).sort();
-    const nm = (e) => this._hass.states[e]?.attributes?.friendly_name || e;
-    const zsel = (i, k, v) => `<select data-dz="${i}" data-k="${k}" aria-label="Zone ${k + 1}"><option value="">– zone –</option>${zones.map((z) =>
-      `<option value="${pE(z.zone_id)}" ${z.zone_id === v ? "selected" : ""}>${pE(z.name)}</option>`).join("")}</select>`;
-    const row = (x, i) => `<div class="tzr dr"><label class="sf"><span>Door sensor</span><input list="dr-sens" data-ds="${i}" value="${pE(x.sensor)}" placeholder="binary_sensor.…" aria-label="Door sensor"></label>
-        <label class="sf"><span>Between</span>${zsel(i, 0, x.zones[0])}</label><label class="sf"><span>and</span>${zsel(i, 1, x.zones[1])}</label>
-        <button type="button" class="btn" data-dx="${i}" aria-label="Remove door">Remove</button></div>`;
-    box.innerHTML = `<div class="hd"><div><h2>Doors and windows</h2><div class="hint">A zone's own window/door sensors (in its zone settings) are its
-        <b>outdoor</b> openings: open → learning pauses, and – if ticked below – after the eco-hold delay (Settings → General → Heater mode &amp; fan) the heaters are held at eco.
-        A door listed here joins two zones instead: open with about the same temperature on both sides (within 1 °C), learning goes on; with a larger
-        difference it pauses in both zones. No eco hold for inner doors. A sensor listed here is no longer an outdoor opening, even if a zone lists it.</div></div></div>
-      <datalist id="dr-sens">${sensors.map((e) => `<option value="${pE(e)}">${pE(nm(e))}</option>`).join("")}</datalist>
-      <h3 class="drt">Outdoor windows and doors</h3>
-      <div class="hint">Ticked: held at eco when open longer than the delay. Untick a window you leave open for airing – the room keeps
-        its planned temperature (learning still pauses while it is open).</div>
-      <div class="drs">${outerHtml}</div>
-      <h3 class="drt">Doors between zones</h3>
-      <div id="drl">${doors.map(row).join("") || `<div class="hint">No inner doors yet.</div>`}</div>
-      <div class="tzb"><button type="button" class="btn" id="dradd">Add door</button><button type="button" class="btn pri" id="drsave">Save</button>
-        <span class="hint" role="status" id="drmsg"></span></div>`;
-    const read = () => doors.map((x, i) => ({
-      sensor: (box.querySelector(`[data-ds="${i}"]`)?.value || "").trim(),
-      zones: [0, 1].map((k) => box.querySelector(`[data-dz="${i}"][data-k="${k}"]`)?.value || ""),
+    const sig = JSON.stringify([d.inner_doors, d.eco_hold_off, zones.map((z) => [z.zone_id, z.name, z.window_sensors])]);
+    if (sig !== this._drSig && !this._drDirty) {
+      this._drSig = sig;
+      const st = {};
+      zones.forEach((z) => (z.window_sensors || []).forEach((e) => { if (!st[e]) st[e] = { role: "out", zone: z.zone_id, zones: ["", ""] }; }));
+      (d.inner_doors || []).forEach((x) => { st[x.sensor] = { role: "in", zone: "", zones: [x.zones[0] || "", x.zones[1] || ""] }; });
+      const off = new Set(d.eco_hold_off || []);
+      Object.entries(st).forEach(([e, v]) => { v.hold = !off.has(e); });
+      this._drState = st;
+    } else if (box.firstElementChild) return;
+    const S = this._drState || {};
+    const hs = this._hass.states, ents = this._hass.entities || {}, devs = this._hass.devices || {}, areas = this._hass.areas || {};
+    const area = (e) => { const en = ents[e]; const aid = en?.area_id || devs[en?.device_id]?.area_id; return aid ? areas[aid]?.name || "" : ""; };
+    const nm = (e) => hs[e]?.attributes?.friendly_name || e;
+    const OPEN = ["door", "window", "opening", "garage_door"];
+    const zname = (id) => zones.find((z) => z.zone_id === id)?.name || id;
+    box.innerHTML = `<div class="hd"><div><h2>Doors and windows</h2><div class="hint">Choose for each sensor what it is.
+        <b>Outdoor</b> – a window or door to the outside of one zone: open → learning pauses, and (ticked) the heaters are held at eco after the
+        eco-hold delay (Settings → General → Heater mode &amp; fan). Untick a window you leave open for airing. <b>Between two zones</b> – an inner door:
+        open with about the same temperature on both sides (within 1 °C) learning goes on; with a larger difference it pauses in both zones.</div></div>
+        <span class="hint" id="drcount"></span></div>
+      <div class="drtool"><input type="search" id="drq" placeholder="Search name, area or entity id…" aria-label="Search sensors" value="${pE(this._drQ || "")}">
+        <div class="seg" role="group" aria-label="Show">${[["all", "All"], ["used", "In use"], ["free", "Not used"]].map(([k, l]) =>
+          `<button type="button" data-drf="${k}" aria-pressed="${(this._drF || "all") === k}">${l}</button>`).join("")}</div>
+        <label class="drh"><input type="checkbox" id="drall" ${this._drAll ? "checked" : ""}><span>Also other binary sensors</span></label></div>
+      <div id="drlist" class="drlist"></div>
+      <div class="tzb"><button type="button" class="btn pri" id="drsave">Save</button><button type="button" class="btn" id="drundo">Undo changes</button>
+        <span class="hint" role="status" id="drmsg">${this._drDirty ? "Unsaved changes" : ""}</span></div>`;
+    const list = box.querySelector("#drlist");
+    const draw = () => {
+      const q = (this._drQ || "").trim().toLowerCase(), f = this._drF || "all";
+      const cand = Object.keys(hs).filter((e) => e.startsWith("binary_sensor.") && (this._drAll || OPEN.includes(hs[e].attributes.device_class) || S[e]));
+      Object.keys(S).forEach((e) => { if (!cand.includes(e)) cand.push(e); });
+      const used = (e) => S[e] && S[e].role !== "none";
+      const rows = cand.filter((e) => (f === "all" || (f === "used") === !!used(e))
+          && (!q || `${nm(e)} ${e} ${area(e)}`.toLowerCase().includes(q)))
+        .sort((x, y) => (used(y) - used(x)) || area(x).localeCompare(area(y)) || nm(x).localeCompare(nm(y)));
+      box.querySelector("#drcount").textContent = `${cand.filter(used).length} in use · ${cand.length} sensors`;
+      const zopt = (v, ph) => `<option value="">${ph}</option>${zones.map((z) => `<option value="${pE(z.zone_id)}" ${z.zone_id === v ? "selected" : ""}>${pE(z.name)}</option>`).join("")}`;
+      list.innerHTML = rows.map((e) => {
+        const v = S[e] || { role: "none", zone: "", zones: ["", ""], hold: true };
+        const role = v.role === "out" ? `out:${v.zone}` : v.role;
+        const on = hs[e]?.state === "on", un = !hs[e] || ["unavailable", "unknown"].includes(hs[e].state);
+        const dc = hs[e]?.attributes?.device_class;
+        return `<div class="drrow${v.role !== "none" ? " use" : ""}" data-e="${pE(e)}">
+          <div class="drn"><b>${pE(nm(e))}</b><small>${pE(area(e) || "no area")} · ${pE(e)}${dc && !OPEN.includes(dc) ? ` · ${pE(dc)}` : ""}</small></div>
+          <span class="chip ${un ? "c-mut" : on ? "c-warn" : "c-ok"}">${un ? "unavailable" : on ? "open" : "closed"}</span>
+          <select data-role aria-label="What ${pE(nm(e))} is"><option value="none" ${role === "none" ? "selected" : ""}>Not used</option>
+            <optgroup label="Outdoor window / door of">${zones.map((z) => `<option value="out:${pE(z.zone_id)}" ${role === `out:${z.zone_id}` ? "selected" : ""}>${pE(z.name)}</option>`).join("")}</optgroup>
+            <option value="in" ${role === "in" ? "selected" : ""}>Door between two zones</option></select>
+          <div class="drx">${v.role === "in" ? `<select data-z="0" aria-label="First zone">${zopt(v.zones[0], "– zone –")}</select><span class="hint">and</span><select data-z="1" aria-label="Second zone">${zopt(v.zones[1], "– zone –")}</select>`
+            : v.role === "out" ? `<label class="drh"><input type="checkbox" data-hold ${v.hold !== false ? "checked" : ""}><span>Eco hold when open</span></label>` : ""}</div></div>`;
+      }).join("") || `<div class="hint">No sensors match${q ? ` “${pE(q)}”` : ""}.${this._drAll ? "" : " Tick <i>Also other binary sensors</i> to see sensors without the door / window type."}</div>`;
+      const dirty = () => { this._drDirty = true; box.querySelector("#drmsg").textContent = "Unsaved changes"; };
+      list.querySelectorAll(".drrow").forEach((row) => {
+        const e = row.dataset.e, cur = () => (S[e] = S[e] || { role: "none", zone: "", zones: ["", ""], hold: true });
+        row.querySelector("[data-role]").addEventListener("change", (ev) => {
+          const v = cur(), val = ev.target.value;
+          if (val.startsWith("out:")) { v.role = "out"; v.zone = val.slice(4); } else { v.role = val; v.zone = ""; }
+          dirty(); draw();
+        });
+        row.querySelectorAll("[data-z]").forEach((sel) => sel.addEventListener("change", () => { cur().zones[Number(sel.dataset.z)] = sel.value; dirty(); }));
+        row.querySelector("[data-hold]")?.addEventListener("change", (ev) => { cur().hold = ev.target.checked; dirty(); });
+      });
+    };
+    draw();
+    box.querySelector("#drq").addEventListener("input", (ev) => { this._drQ = ev.target.value; draw(); });
+    box.querySelectorAll("[data-drf]").forEach((b) => b.addEventListener("click", () => {
+      this._drF = b.dataset.drf; box.querySelectorAll("[data-drf]").forEach((x) => x.setAttribute("aria-pressed", String(x === b))); draw();
     }));
-    const readHold = () => [...box.querySelectorAll("[data-eh]")].filter((c) => !c.checked).map((c) => c.dataset.eh);
-    const redraw = (list, off = readHold()) => { this._drSig = null; this._renderDoors({ ...d, inner_doors: list, eco_hold_off: off }, box); };
-    box.querySelector("#dradd").addEventListener("click", () => redraw([...read(), { sensor: "", zones: ["", ""] }]));
-    box.querySelectorAll("[data-dx]").forEach((b) => b.addEventListener("click", () => redraw(read().filter((_, i) => i !== Number(b.dataset.dx)))));
+    box.querySelector("#drall").addEventListener("change", (ev) => { this._drAll = ev.target.checked; draw(); });
+    box.querySelector("#drundo").addEventListener("click", () => { this._drDirty = false; this._drSig = null; box.innerHTML = ""; this._renderDoors(this._data, box); });
     box.querySelector("#drsave").addEventListener("click", async () => {
-      const list = read().filter((x) => x.sensor || x.zones.some(Boolean));
+      const msg = box.querySelector("#drmsg");
+      const bad = Object.entries(S).filter(([, v]) => v.role === "in" && (!v.zones[0] || !v.zones[1] || v.zones[0] === v.zones[1]));
+      if (bad.length) { msg.textContent = `Choose two different zones for: ${bad.map(([e]) => nm(e)).join(", ")}`; return; }
+      const outer = Object.fromEntries(zones.map((z) => [z.zone_id, Object.entries(S).filter(([, v]) => v.role === "out" && v.zone === z.zone_id).map(([e]) => e)]));
+      const doors = Object.entries(S).filter(([, v]) => v.role === "in").map(([e, v]) => ({ sensor: e, zones: v.zones }));
+      const off = Object.entries(S).filter(([, v]) => v.role === "out" && v.hold === false).map(([e]) => e);
       try {
-        const res = await this._hass.callWS({ type: "power_controller/doors", doors: list, eco_hold_off: readHold() });
+        const res = await this._hass.callWS({ type: "power_controller/doors", doors, eco_hold_off: off, outer });
         this._data.inner_doors = res.doors; this._data.eco_hold_off = res.eco_hold_off;
-        redraw(res.doors, res.eco_hold_off); this._say("Doors and windows saved");
-        box.querySelector("#drmsg").textContent = `Saved: ${res.doors.length} door${res.doors.length === 1 ? "" : "s"}.`;
-      } catch (err) { box.querySelector("#drmsg").textContent = `Not saved: ${err?.message || err}`; }
+        zones.forEach((z) => { z.window_sensors = outer[z.zone_id]; });
+        this._drDirty = false; this._drSig = null; box.innerHTML = "";
+        this._renderDoors(this._data, box);
+        box.querySelector("#drmsg").textContent = `Saved: ${Object.values(outer).flat().length} outdoor, ${res.doors.length} between zones.`;
+        this._say("Doors and windows saved");
+      } catch (err) { msg.textContent = `Not saved: ${err?.message || err}`; }
     });
   }
 
@@ -3024,31 +3115,34 @@ class PowerControllerPanel extends HTMLElement {
     @media (min-width:761px){.subs{display:none!important}.sheet{display:none!important}}
     :host([collapsed]) .subs{display:inline-flex!important}   /* collapsed menu: Settings sections in the page */
     @media (max-width:760px){.side{display:none}.bnav{display:flex}.main{padding:18px 16px calc(100px + env(safe-area-inset-bottom))}h1{font-size:26px}
-      .phd{align-items:flex-start}.pop{position:fixed;left:12px;right:12px;top:auto;bottom:calc(92px + env(safe-area-inset-bottom));width:auto;max-height:70vh;overflow:auto}}
+      .phd{align-items:flex-start}
+      /* 2.25.0: the menus open right under the header (position:fixed is relative to HA's panel container on
+         phones – the menu ended up far down the page) */
+      .dd{position:static}.pop{position:absolute;left:0;right:0;top:calc(100% - 12px);width:auto;max-height:65vh;overflow:auto}}
     @media (prefers-reduced-motion: reduce){.nv,.mi2,.chipb{transition:none}}
     .seg{display:inline-flex;background:var(--pc-soft);border-radius:9px;padding:3px;flex-wrap:wrap}
     .seg button{border:0;background:transparent;color:var(--secondary-text-color);font:inherit;font-size:12.5px;padding:6px 12px;border-radius:7px;cursor:pointer;min-height:32px}
     .seg button[aria-pressed=true],.seg button[aria-selected=true]{background:var(--card-background-color);color:var(--primary-text-color);font-weight:500;box-shadow:0 1px 2px rgba(0,0,0,.1)}
     .seg button:disabled{opacity:.45;cursor:default}
     button:focus-visible,[tabindex]:focus-visible{outline:2px solid var(--primary-color);outline-offset:2px}
-    .pills{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
+    .pills{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}.pills:empty{display:none}
     .pill{font-size:12px;padding:5px 11px;border-radius:999px;border:1px solid var(--divider-color);color:var(--secondary-text-color);white-space:nowrap}
     .pill b{color:var(--primary-text-color);font-weight:500}
     .dot{display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:6px;vertical-align:middle;flex:none}
     .card{background:var(--ha-card-background, var(--card-background-color));border:var(--ha-card-border-width, 1px) solid var(--ha-card-border-color, var(--divider-color));border-radius:var(--pc-r);box-shadow:var(--ha-card-box-shadow, none);padding:22px 24px;min-width:0}
     .mb{margin-bottom:18px}
     /* KPI tiles: one panel split by hairlines (2.25.0) */
-    .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(280px,100%),1fr));gap:0;margin-bottom:18px;border:var(--ha-card-border-width, 1px) solid var(--ha-card-border-color, var(--divider-color));border-radius:var(--pc-r);overflow:hidden;background:var(--ha-card-background, var(--card-background-color));box-shadow:var(--ha-card-box-shadow, none)}
-    .kpis>.card.kpi{border:0;border-radius:0;background:transparent;box-shadow:1px 0 0 var(--divider-color),0 1px 0 var(--divider-color);padding:22px 24px 24px}
+    .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(175px,100%),1fr));gap:0;margin-bottom:18px;border:var(--ha-card-border-width, 1px) solid var(--ha-card-border-color, var(--divider-color));border-radius:var(--pc-r);overflow:hidden;background:var(--ha-card-background, var(--card-background-color));box-shadow:var(--ha-card-box-shadow, none)}
+    .kpis>.card.kpi{border:0;border-radius:0;background:transparent;box-shadow:1px 0 0 var(--divider-color),0 1px 0 var(--divider-color);padding:14px 16px 14px}
     .k-l{font-size:11px;text-transform:uppercase;letter-spacing:.12em;color:var(--secondary-text-color);font-weight:500;padding-right:22px}
-    .k-v{font-size:40px;font-weight:300;margin-top:12px;letter-spacing:-.04em;line-height:1.05}
+    .k-v{font-size:28px;font-weight:300;margin-top:6px;letter-spacing:-.03em;line-height:1.1}
     .card.kpi{position:relative}
     .mi{cursor:pointer;border-radius:6px}.mi:hover{text-decoration:underline dotted;text-underline-offset:3px}
     .mi:focus-visible{outline:2px solid var(--primary-color);outline-offset:2px}
     .lg.static.mi{cursor:pointer}
-    .sdot{position:absolute;top:24px;right:24px;width:8px;height:8px;border-radius:50%;background:var(--disabled-text-color,#999);box-shadow:0 0 0 3px color-mix(in srgb, currentColor 0%, transparent)}
+    .sdot{position:absolute;top:16px;right:16px;width:8px;height:8px;border-radius:50%;background:var(--disabled-text-color,#999);box-shadow:0 0 0 3px color-mix(in srgb, currentColor 0%, transparent)}
     .k-v small{font-size:13px;color:var(--secondary-text-color);font-weight:400;margin-left:6px;letter-spacing:0}
-    .k-s{font-size:12.5px;line-height:1.55;color:var(--secondary-text-color);margin-top:12px}
+    .k-s{font-size:11.5px;line-height:1.45;color:var(--secondary-text-color);margin-top:6px}
     .k-ms{display:flex;flex-wrap:wrap;gap:2px 14px}
     .k-m b{color:var(--primary-text-color);font-weight:600}
     .bar{height:2px;background:var(--pc-sel);margin-top:14px;overflow:hidden}.bar i{display:block;height:100%}
@@ -3157,6 +3251,17 @@ class PowerControllerPanel extends HTMLElement {
     .gauge i{position:absolute;left:0;top:0;bottom:0;border-radius:8px;background:var(--info-color, var(--primary-color))}
     .gauge em{position:absolute;top:-4px;bottom:-4px;width:2px;background:var(--warning-color)}
     .kv{display:grid;grid-template-columns:1fr auto;gap:6px 12px;font-size:13px;margin:12px 0;font-variant-numeric:tabular-nums}.kv span{color:var(--secondary-text-color)}
+    .drtool{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:12px 0}.drtool input[type=search]{flex:1 1 220px;min-width:0;padding:8px 10px;border:1px solid var(--divider-color);border-radius:8px;background:var(--card-background-color);color:var(--primary-text-color);font:inherit}
+    .drlist{display:flex;flex-direction:column;border-top:1px solid var(--divider-color);max-height:560px;overflow:auto}
+    .drrow{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(170px,220px) minmax(0,260px);gap:10px;align-items:center;padding:8px 2px;border-bottom:1px solid var(--divider-color)}
+    .drrow.use{background:color-mix(in srgb, var(--primary-color) 5%, transparent)}
+    .drn{min-width:0}.drn b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.drn small{display:block;color:var(--secondary-text-color);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    .drrow select{min-width:0;padding:6px;border:1px solid var(--divider-color);border-radius:8px;background:var(--card-background-color);color:var(--primary-text-color);font:inherit}
+    .drx{display:flex;gap:6px;align-items:center;min-width:0}.drx select{flex:1}
+    @media (max-width:760px){.drrow{grid-template-columns:minmax(0,1fr) auto}.drrow select[data-role],.drx{grid-column:1 / -1}}
+    .stl{display:flex;flex-direction:column}.str{display:grid;grid-template-columns:72px minmax(0,1.3fr) minmax(0,1fr);gap:10px;align-items:center;padding:7px 0;border-top:1px solid var(--divider-color);font-size:13px}
+    .str .chip{justify-self:start}.str small{color:var(--secondary-text-color)}.str.gap,.str.away{color:var(--secondary-text-color)}
+    @media (max-width:760px){.str{grid-template-columns:64px minmax(0,1fr)}.str>.stw:last-child{grid-column:2}}
     .blist{margin:4px 0 8px;padding-left:18px;font-size:13px;line-height:1.7}.blist small{color:var(--secondary-text-color)}
     .occsel{margin-bottom:12px;display:flex;flex-direction:column;gap:6px}.wrapseg{display:flex;flex-wrap:wrap}
     .wrapseg button{display:inline-flex;align-items:center;gap:6px}.wrapseg button:disabled{opacity:.5;cursor:default}
