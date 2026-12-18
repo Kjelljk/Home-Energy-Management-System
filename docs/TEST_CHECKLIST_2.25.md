@@ -56,3 +56,28 @@ Restart Home Assistant after the update and hard-refresh the browser (the panel 
 - [ ] Existing installation: *Configure → Sensors and general settings* shows *Grid system: 230 V IT, three-phase*; saving without L2 or L3 shows *A three-phase grid needs the current sensors for L1, L2 and L3*.
 - [ ] Single-phase (new location): only L1 current set; Overview and Distribution show L1 and L2 (the same current), no L3; the live flow and overload acceptance list L1 and L2 only.
 - [ ] Single-phase: adding a device offers only the phase pair L1-L2; an EV / heater is limited by the main fuse on L1-L2.
+
+# 2.25.1
+
+## Doors and windows
+- [ ] Settings → Learned models → Doors and windows: every door / window sensor is listed with name, area, entity id and open / closed; the ones in use first.
+- [ ] Search by part of a name, an area or an entity id; *In use* / *Not used* filter; *Also other binary sensors* adds sensors without the door/window type.
+- [ ] Set a sensor to *Outdoor window / door of* a zone and save: the zone's own settings (Configure on the zone) show it too. Untick *Eco hold when open* and save: it stays unticked after a reload.
+- [ ] *Door between two zones* without two different zones: Save says which sensor needs zones. With zones: saved, and the thermal model card shows the inner door.
+- [ ] An edit is not lost by the 10-s update; *Undo changes* restores the saved state.
+
+## Overview
+- [ ] The tiles fit in one row on a wide screen (two or three rows on a tablet, one column on a phone) and every text is still there.
+- [ ] With a booking calendar: *Arrivals, stays & departures* shows the stay now / next / later, gaps kept at eco and empty periods, with the time left. Without a calendar: the Departure / Arrival times when set; hidden with nothing planned.
+
+## House card
+- [ ] *Add card → Power Controller house* shows the card; it also works for a non-admin user.
+- [ ] Mode buttons change the Mode select; Occupancy buttons change the Occupancy select (greyed out while Away).
+- [ ] Departure / Arrival: setting a time updates the datetime entity; *Clear* empties it.
+- [ ] With a booking calendar: Bookings lists the stays like the Overview; the hint says *follows the booking calendar* or *changed by hand*.
+- [ ] Plan: total kWh / NOK, kWh per category, the occupancy strip and *Next* match the panel's plan.
+
+## Header and object card
+- [ ] Phone: the Occupancy and Mode menus open right under the header, fully visible.
+- [ ] No *Price model* / *Plan* pill; the date line ends with *· Plan hh:mm · solver n ms*.
+- [ ] EV card: current limit, target SoC and *Ready by* are shown without opening *Details*.

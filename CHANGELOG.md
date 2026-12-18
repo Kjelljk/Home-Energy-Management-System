@@ -1,5 +1,43 @@
 # Changelog
 
+## 2.25.1
+
+### New house card
+- **`custom:power-controller-house-card`** for everyday dashboards, for every user (not only admins):
+  - *Mode* buttons (Home / Away / Arriving), the Departure and Arrival times, each with *Clear*.
+  - *Occupancy* buttons (Home and awake / Sleeping / Away), with what is in effect now and what the
+    schedule says.
+  - *Bookings*: the coming stays from the booking calendar (now / next / later, gaps kept at eco, empty
+    periods). Without a calendar it shows the Departure / Arrival times.
+  - *Plan*: the next 24 h on a high level – planned kWh and the estimated cost, kWh per category
+    (heating, hot water, EV charging, …), what starts next, occupancy per hour, and energy that cannot
+    be planned in time.
+- Options `title`, `show_modes`, `show_times`, `show_bookings`, `show_plan`.
+
+### Panel header and phone menus
+- On a phone the Occupancy and Mode menus in the header open right under the header (they opened far
+  down the page).
+- The *Price model* and *Plan* pills are gone from the status line; when and how the plan was made is
+  now on the date line at the top. The price model is still shown on the Price page.
+
+### Object card: EV settings always shown
+- The car's current limit, the target SoC, *Ready by* and the deadline / minimum SoC chips are no longer
+  inside *Details*; *Details* keeps the session information and the sensors.
+
+### Doors and windows: one searchable list
+- *Settings → Learned models → Doors and windows* is now one list of every door / window sensor with its
+  name, area, entity id and open / closed state, with search and *In use* / *Not used* filters. For each
+  sensor choose *Not used*, *Outdoor window / door of* a zone, or *Door between two zones* (then the two
+  zones). The free-text sensor field is gone.
+- Outdoor openings chosen here are saved in the zone's own settings (the same as the zone form).
+  *Eco hold when open* is a tick on each outdoor sensor's row.
+
+### Overview: arrivals, stays & departures; compact tiles
+- A new section under the tiles lists the coming stays from the booking calendar (arrival and departure
+  with the time left, the stay in progress, gaps kept at eco, empty periods). Without a calendar it shows
+  the Departure / Arrival times when set, and is hidden when nothing is planned.
+- The KPI tiles are smaller (narrower, smaller numbers, less padding) and fit in one row on a wide screen.
+
 ## 2.25.0
 
 ### Panel: new look and a left menu

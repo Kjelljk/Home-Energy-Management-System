@@ -134,6 +134,7 @@ from .const import (
     DeviceType,
     DistStatus,
     ENTRY_TYPE_DEVICE,
+    ENTRY_TYPE_HUB,
     ENTRY_TYPE_ZONE,
     GridMode,
     HOTWATER_LEGIONELLA_C,
@@ -201,7 +202,7 @@ from .climate_modes import (
 from .card_model import EV_CHECK_DELAY_S, ev_checks, next_action, plan_index, plan_window, ui_status, value_at
 from .energy_meter import ClosedHour, HourEnergyTracker, max_hour_kwh_for_fuse, rebuild_month
 from .spot_forecast import external_prices
-from .report import BENCHMARK_SOURCES, ConsumptionLedger
+from .report import BENCHMARK_SOURCES, CATEGORY_BY_TYPE, ConsumptionLedger
 from .step_advice import evaluate as evaluate_step, plan_cost
 from .price_lists import PRICE_LIST_FIELDS, PriceListSchedule
 from .presence import PRESENCE_SELECTORS, SOURCE_SCHEDULE, PresenceSettings, schedule_select_state
@@ -3530,6 +3531,28 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.async_set_updated_data(self._build_state_snapshot())
         return self.inner_doors
 
+    async def async_set_outer_openings(self, outer: dict[str, list]) -> None:
+        """2.25.0: a zone's outdoor windows / doors from the panel – stored in the zone's own settings
+        (its config entry, as when set in the zone form). Zones not in ``outer`` are left alone."""
+        for zid, sensors in (outer or {}).items():
+            if zid not in self.zones:
+                raise ValueError(f"Unknown zone {zid!r}")
+            new = [str(s) for s in dict.fromkeys(sensors or []) if str(s).startswith("binary_sensor.")]
+            entry = None
+            for e in self.hass.config_entries.async_entries(DOMAIN):
+                d = {**e.data, **e.options}
+                if d.get("entry_type", ENTRY_TYPE_HUB) in (ENTRY_TYPE_HUB, ENTRY_TYPE_ZONE) and d.get(CONF_ZONE_ID) == zid:
+                    entry = e
+                    break
+            if entry is None:
+                raise ValueError(f"No settings found for zone {zid!r}")
+            self.zone_windows[zid] = list(new)
+            if zid in self.zone_cfg:
+                self.zone_cfg[zid]["window"] = list(new)
+            if window_list({**entry.data, **entry.options}.get(CONF_WINDOW_SENSOR)) != new:
+                self.hass.config_entries.async_update_entry(entry, options={**entry.options, CONF_WINDOW_SENSOR: new})
+        _LOGGER.info("Outdoor openings: %s", {z: self.zone_windows.get(z) for z in outer or {}})
+
     def air_temp_c(self, eid: str) -> float | None:
         """The room air around a heated floor (its own air sensor), None when missing / silent 3 h."""
         ent = self.device_cfg(eid).get(CONF_AIR_TEMP_SENSOR)
@@ -5115,6 +5138,74 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         val = self._last_ev_target_a.get(eid)
         return {"ts": ts.isoformat(), "value": val if val is not None else self.commanded_setpoint.get(eid),
                 "unit": "A" if val is not None else "°C"}
+
+    def house_payload(self, hours: int = 24) -> dict[str, Any]:
+        """2.25.1: the house card (every user, read only) – Mode / Occupancy with their entities, the
+        Arrival / Departure times, the booking calendar, and the plan on a high level for the next
+        ``hours``: energy and cost per category, what starts next, occupancy per hour."""
+        from .const import OCCUPANCY_LABELS
+        now = dt_util.now()
+        hub = self.hub_entry.entry_id
+        hour0 = now.replace(minute=0, second=0, microsecond=0)
+        off = int((hour0 - self.plan_start).total_seconds() // 3600) if self.plan_start else 0
+        ps = self.price_series
+        p_off = int((hour0 - ps.timestamps[0]).total_seconds() // 3600) if ps and ps.timestamps else 0
+        prices = list(ps.total_price_72h) if ps else []
+        price_at = lambda h: prices[h + p_off] if 0 <= h + p_off < len(prices) else None  # noqa: E731
+        cats: dict[str, dict[str, float]] = {}
+        upcoming = []
+        for eid, entry in self.device_entries.items():
+            d = self.device_cfg(eid)
+            dtype = d.get(CONF_DEVICE_TYPE)
+            plan = self.plans_72h.get(eid) or []
+            cat = CATEGORY_BY_TYPE.get(str(dtype), "Other")
+            c = cats.setdefault(cat, {"kwh": 0.0, "nok": 0.0})
+            for h in range(hours):
+                i = h + off
+                kw = float(plan[i] or 0.0) if 0 <= i < len(plan) else 0.0
+                frac = (60 - now.minute) / 60.0 if h == 0 else 1.0
+                c["kwh"] += kw * frac
+                pr = price_at(h)
+                if pr is not None:
+                    c["nok"] += kw * frac * pr
+            if not self.committed.get(eid) or dtype in (DeviceType.APPLIANCE, DeviceType.SIMPLE_APPLIANCE):
+                continue
+            na = next_action(self.plans_15m.get(eid) or plan, self.plan_result.setpoints.get(eid), self.plan_start,
+                             now, 1.0 / max(1, self.plan_spp) if self.plans_15m.get(eid) else 1.0)
+            if na and dt_util.parse_datetime(na["start"]) < now + timedelta(hours=hours):
+                upcoming.append({"name": entry.title, "type": str(dtype), "start": na["start"], "end": na["end"],
+                                 "kwh": round(float(na.get("kwh") or 0.0), 2), "running": bool(na.get("running_now"))})
+        upcoming.sort(key=lambda x: x["start"])
+        occ = [OccupancyProfile.dominant_state(s) for s in self.occ_hour_states] if self.occ_hour_states else []
+        o_off = int((hour0 - self.occ_start).total_seconds() // 3600) if self.occ_start else 0
+        cats_out = [{"name": k, "kwh": round(v["kwh"], 2), "nok": round(v["nok"], 2)}
+                    for k, v in sorted(cats.items(), key=lambda kv: -kv[1]["kwh"]) if v["kwh"] > 0.005]
+        return {
+            "now": now.isoformat(),
+            "mode": self.mode.value, "modes": [m.value for m in GridMode],
+            "occupancy": self.occupancy_state_now(), "occupancy_selected": self.occupancy_selected,
+            "occupancy_scheduled": self.occupancy_scheduled_now(), "occupancy_labels": OCCUPANCY_LABELS,
+            "arrival_time": self.arrival_time.isoformat() if self.arrival_time else None,
+            "departure_time": self.departure_time.isoformat() if self.departure_time else None,
+            "entities": {
+                "mode_select": self.own_entity_id("select", f"{hub}_mode"),
+                "occupancy_select": self.own_entity_id("select", f"{hub}_occupancy_select"),
+                "arrival_time": self.own_entity_id("datetime", f"{hub}_arrival_time"),
+                "departure_time": self.own_entity_id("datetime", f"{hub}_departure_time"),
+            },
+            "presence_source": self.presence.source,
+            "booking": self.booking_payload(),
+            "warning": bool(self.warning_active), "safe_mode": bool(self.safe_mode_active),
+            "plan": {
+                "hours": hours, "solved": self.last_plan_ts.isoformat() if self.last_plan_ts else None,
+                "kwh": round(sum(c["kwh"] for c in cats_out), 2), "nok": round(sum(c["nok"] for c in cats_out), 2),
+                "categories": cats_out, "upcoming": upcoming[:8],
+                "occupancy_24h": occ[o_off:o_off + hours] if 0 <= o_off < len(occ) else [],
+                "price_24h": [price_at(h) for h in range(hours)],
+                "unmet": {self.device_entries[e].title: round(v, 1) for e, v in self.plan_result.unmet.items()
+                          if v > 0.1 and e in self.device_entries},
+            },
+        }
 
     def overview_payload(self) -> dict[str, Any]:
         """Everything the Power Controller overview panel shows, in one JSON message

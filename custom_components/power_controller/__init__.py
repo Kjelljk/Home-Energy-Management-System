@@ -41,7 +41,7 @@ _LOGGER = logging.getLogger(__name__)
 
 FRONTEND_URL = "/power_controller_frontend"
 PANEL_URL_PATH = "power-controller"
-CARD_FILES = ("power-controller-object-card.js",)
+CARD_FILES = ("power-controller-object-card.js", "power-controller-house-card.js")
 PANEL_FILE = "power-controller-panel.js"
 
 
@@ -119,6 +119,19 @@ def _register_websocket(hass: HomeAssistant) -> None:
         connection.send_result(msg["id"], coordinator.overview_payload())
 
     websocket_api.async_register_command(hass, ws_overview)
+
+    # 2.25.1: the house card – read only, for every user (family dashboards); changes go through the
+    # normal select / datetime services and their permissions
+    @websocket_api.websocket_command({vol.Required("type"): "power_controller/house"})
+    @callback
+    def ws_house(hass: HomeAssistant, connection, msg: dict) -> None:
+        coordinator = get_hub_coordinator(hass)
+        if coordinator is None:
+            connection.send_error(msg["id"], "not_loaded", "Power Controller hub is not loaded")
+            return
+        connection.send_result(msg["id"], coordinator.house_payload())
+
+    websocket_api.async_register_command(hass, ws_house)
 
     @websocket_api.require_admin
     @websocket_api.websocket_command({
@@ -322,6 +335,7 @@ def _register_websocket(hass: HomeAssistant) -> None:
         vol.Required("type"): "power_controller/doors",
         vol.Required("doors"): [dict],
         vol.Optional("eco_hold_off"): [str],
+        vol.Optional("outer"): {str: [str]},          # 2.25.0: zone_id -> its outdoor windows / doors
     })
     @websocket_api.async_response
     async def ws_doors(hass: HomeAssistant, connection, msg: dict) -> None:
@@ -331,6 +345,8 @@ def _register_websocket(hass: HomeAssistant) -> None:
             connection.send_error(msg["id"], "not_loaded", "Power Controller hub is not loaded")
             return
         try:
+            if msg.get("outer") is not None:
+                await coordinator.async_set_outer_openings(msg["outer"])
             result = await coordinator.async_set_inner_doors(msg["doors"], msg.get("eco_hold_off"))
         except ValueError as err:
             connection.send_error(msg["id"], "invalid", str(err))
