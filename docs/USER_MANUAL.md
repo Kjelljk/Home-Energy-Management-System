@@ -825,6 +825,11 @@ Without a booking calendar nothing changes.
   the next one.
 - **By hand:** changing Mode, Arrival or Departure (on the panel, the select or the presence input) lasts
   until the next arrival or departure, or until the current or next stay is changed in the calendar.
+- **Back to the calendar (2.25.6):** after a change by hand, **Follow the calendar again** (on the
+  Overview's Mode buttons, in the header's Mode menu, under *Settings → Presence → Booking calendar* and
+  on the house card) ends it at once: Mode, Arrival and Departure are set from the calendar right away –
+  the stay in progress, or Away until the next arrival. The service `power_controller.booking_release`
+  does the same, e.g. from an automation.
 - *Settings → Presence* shows the calendar, what it means now and the coming stays. The Mode menu in the
   header shows the next stay.
 
@@ -873,6 +878,7 @@ warning that clears during the quiet hours gives no message.
 | `power_controller.set_priorities` | set the priority order (list of device ids; plan, distribution or both) |
 | `power_controller.capacity_step` | `accept` or `keep` a pending higher step |
 | `power_controller.clear_time` | clear the arrival and/or departure time (`which`: arrival, departure, both) |
+| `power_controller.booking_release` | end a manual change: Mode, Arrival and Departure follow the booking calendar again at once (2.25.6) |
 | `power_controller.set_home_office` | mark days as home-office days, or cancel them |
 | `power_controller.reset_shadow_evaluation` | restart this month's Norgespris vs. spot comparison |
 | `power_controller.thermal_model` | reset, set, freeze or unfreeze a zone's thermal model |

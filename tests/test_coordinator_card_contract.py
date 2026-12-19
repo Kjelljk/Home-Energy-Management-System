@@ -2382,3 +2382,38 @@ def test_v2254_panel_mode_and_occupancy_controls(coordinator):
     stored = c._collect_store_data()["settings"]["panel_ui"]
     assert stored == ui and json.dumps(stored)
     assert c._parse_panel_ui(stored) == ui and c._parse_panel_ui(None)["head_mode"] is True
+
+
+def test_v2256_manual_change_released_back_to_the_booking_calendar(coordinator):
+    import asyncio
+    from custom_components.power_controller.const import GridMode
+    c = coordinator
+    c.schedule_save = lambda: None
+    changed = []
+
+    async def _changed(**kw):
+        changed.append(kw)
+
+    async def _replan():
+        pass
+    c.async_settings_changed = _changed
+    c._async_reprice_and_replan = _replan
+    assert asyncio.run(c.async_booking_release()) is False and not changed     # no calendar: nothing to release
+    c.hub_entry.data["booking_calendar"] = "calendar.bookings"
+    h = lambda n: NOW + timedelta(hours=n)  # noqa: E731
+    events = [{"summary": "A", "start": h(2).isoformat(), "end": h(10).isoformat()}]
+
+    async def _resp(domain, service, data):
+        return {"calendar.bookings": {"events": events}}
+    c._call_with_response = _resp
+    asyncio.run(c._async_update_booking(NOW))
+    assert c.mode == GridMode.AWAY and c.arrival_time == h(2)
+    # changed by hand: the calendar is out of control until the next boundary ...
+    c.booking_manual_change()
+    c.mode, c.arrival_time = GridMode.HOME, None
+    assert c.booking_override and c.plan_stays() is None and not c._apply_booking(h(1))
+    # ... or until it is released: the calendar's state applies at once
+    assert asyncio.run(c.async_booking_release()) is True
+    assert c.booking_override is False and c.mode == GridMode.AWAY and c.arrival_time == h(2)
+    assert c.plan_stays() == [(h(2), h(10))] and changed == [{"immediate": True}]
+    assert c.booking_payload()["override"] is False

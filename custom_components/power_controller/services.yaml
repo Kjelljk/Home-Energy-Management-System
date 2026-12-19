@@ -44,6 +44,10 @@ capacity_step:
             - accept
             - keep
 
+booking_release:
+  name: Follow the Booking Calendar Again
+  description: End a manual change of Mode, Arrival or Departure – they follow the booking calendar again at once.
+
 clear_time:
   name: Clear Arrival / Departure Time
   description: Empty the planned arrival and/or departure time (the date-time entities cannot be emptied otherwise).

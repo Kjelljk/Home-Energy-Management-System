@@ -1731,6 +1731,18 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self.room_state[eid] = {"state": state, "since": dt_util.now().isoformat()}
         await self.async_settings_changed(reprice=False, immediate=True)
 
+    async def async_booking_release(self) -> bool:
+        """2.25.6: end a manual change – Mode / Arrival / Departure follow the booking calendar again
+        at once (what the calendar says now: the stay in progress, or Away until the next arrival).
+        False without a booking calendar."""
+        if not self.booking_entity():
+            return False
+        self.booking_override = False
+        self._booking_sig = None                     # apply the calendar's state now, not at the next boundary
+        self._apply_booking(dt_util.now())           # no-op until the calendar has been read; the next read applies it
+        await self.async_settings_changed(immediate=True)
+        return True
+
     async def async_clear_time(self, which: str) -> None:
         """2.20.1: empty the arrival and/or departure time (a datetime entity cannot be set to
         'no value' with datetime.set_value)."""

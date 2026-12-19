@@ -12,7 +12,7 @@ except ImportError:
 
 DOMAIN = "power_controller"
 
-VERSION = "2.25.5"  # keep in sync with manifest.json (used for frontend cache busting)
+VERSION = "2.25.6"  # keep in sync with manifest.json (used for frontend cache busting)
 
 
 PLATFORMS: list[str] = [
@@ -306,6 +306,7 @@ SERVICE_SET_PRIORITIES = "set_priorities"
 SERVICE_RECALCULATE_PLAN = "recalculate_plan"
 SERVICE_CAPACITY_STEP = "capacity_step"
 SERVICE_RESET_SHADOW = "reset_shadow_evaluation"
+SERVICE_BOOKING_RELEASE = "booking_release"   # 2.25.6: hand Mode / times back to the booking calendar
 SERVICE_CLEAR_TIME = "clear_time"          # 2.20.1: clear arrival / departure (datetime entities cannot be emptied)
 SERVICE_SET_HOME_OFFICE = "set_home_office"
 SERVICE_EV_MANUAL = "ev_manual"

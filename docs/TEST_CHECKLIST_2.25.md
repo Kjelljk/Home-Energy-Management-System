@@ -113,3 +113,11 @@ Restart Home Assistant after the update and hard-refresh the browser (the panel 
 ## Mode and Occupancy buttons
 - [ ] The Overview buttons are under the tiles and above *Arrivals, stays & departures*.
 - [ ] With *Buttons on the Overview* Mode on, no Mode menu in the header on any page (Price, Plan, Settings …); the same for Occupancy. Turning the buttons off brings the menu back (if *Menus in the header* is on).
+
+# 2.25.6
+
+## Booking calendar: follow the calendar again
+- [ ] With a booking calendar, change Mode by hand: *Changed by hand* and **Follow the calendar again** appear on the Overview buttons, in the header's Mode menu, in Settings → Presence and on the house card.
+- [ ] Press it: Mode / Arrival / Departure are set from the calendar at once (Away with the next arrival, or Home with the departure during a stay); the button disappears and *Follows the booking calendar* is shown.
+- [ ] Developer tools → Actions: `power_controller.booking_release` does the same; without a booking calendar it gives an error message.
+- [ ] A non-admin user can press the button on the house card.

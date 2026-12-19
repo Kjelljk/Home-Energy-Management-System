@@ -16,7 +16,7 @@
  *          variables the page uses), bundled Inter font (www/fonts, SIL OFL). Left menu on wide screens,
  *          bottom menu on phones. No external dependencies.
  */
-const PCP_VERSION = "2.25.5";
+const PCP_VERSION = "2.25.6";
 const PCP_IMG = "/power_controller_frontend/img";
 const PCP_FONT = "/power_controller_frontend/fonts/InterVariable.woff2";
 // 2.25.0: series colours are theme tokens (--pc-c0 … --pc-c9, light and dark values in _css)
@@ -731,6 +731,10 @@ class PowerControllerPanel extends HTMLElement {
     r.addEventListener("click", (e) => {
       const path = e.composedPath();
       if (this._popOpen && !path.some((n) => n.classList?.contains("dd"))) this._pop(null);
+      if (path.some((n) => n.dataset && "brel" in n.dataset)) {                 // 2.25.6: end a manual change
+        this._call("power_controller", "booking_release", {});
+        this._say("Mode, Arrival and Departure follow the booking calendar again. Replanning.");
+      }
       if (!r.getElementById("more").hidden && !path.some((n) => n.id === "more" || n.id === "bmore")) this._sheet(false);
     });
     r.addEventListener("keydown", (e) => {
@@ -876,7 +880,8 @@ class PowerControllerPanel extends HTMLElement {
       return `<label class="ptf"><span>${label}${this._help(PCP_HELP[key])}</span><input type="datetime-local" data-dt="${pE(id)}" data-key="${key}" value="${loc}">
         ${loc ? `<button type="button" class="lnk" data-clr="${key === "arrival_time" ? "arrival" : "departure"}">Clear</button>` : ""}</label>`;
     };
-    const bk = d.booking && d.booking.read ? `<div class="hint">Booking calendar${d.booking.next ? ` – next stay ${pE(this._bookingText(d.booking.next))}` : ""}. A change here lasts until the next arrival or departure.</div>` : "";
+    const bk = d.booking && d.booking.read ? `<div class="hint">Booking calendar${d.booking.next ? ` – next stay ${pE(this._bookingText(d.booking.next))}` : ""}. ${d.booking.override
+      ? `Changed by hand – until the next arrival or departure. <button type="button" class="btn sm brel" data-brel>Follow the calendar again</button>` : "A change here lasts until the next arrival or departure."}</div>` : "";
     p.innerHTML = `<div class="pph"><div class="lbl">Mode</div>${bk}</div>
       ${opts.map((o) => opt("data-mode", o, o === d.mode, mc[o] || "var(--pc-base)", o, help[o], !!ent)).join("")}
       <div class="ptimes">${tf("departure_time", "Departure")}${tf("arrival_time", "Arrival")}</div>`;
@@ -1226,7 +1231,7 @@ class PowerControllerPanel extends HTMLElement {
     const parts = [];
     if (ui.ov_mode) {
       const opts = this._hass?.states?.[mEnt]?.attributes?.options || ["Home", "Away", "Arriving"], help = PCP_OPT_HELP.mode || {};
-      const bk = d.booking && d.booking.read ? `<div class="hint">${d.booking.override ? "Changed by hand – the booking calendar takes over again at the next arrival or departure."
+      const bk = d.booking && d.booking.read ? `<div class="hint">${d.booking.override ? `Changed by hand – the booking calendar takes over again at the next arrival or departure. <button type="button" class="btn sm brel" data-brel>Follow the calendar again</button>`
         : `Follows the booking calendar${d.booking.next ? ` – next stay ${pE(this._bookingText(d.booking.next))}` : ""}.`}</div>` : "";
       parts.push(`<div class="cg"><div class="lbl">Mode</div><div class="cbs">${opts.map((o) => btn("data-cmode", o, o === d.mode, PCP_MODE_ICON[o] || "mdi:home", o, help[o], !!mEnt)).join("")}</div>
         ${bk}<div class="ptimes">${tf(arrId, "arrival_time", "Arrival", arr)}${tf(depId, "departure_time", "Departure", dep)}</div></div>`);
@@ -1908,7 +1913,8 @@ class PowerControllerPanel extends HTMLElement {
         ${b.next ? `<span>Next arrival</span><b>${pE(this._bookingText(b.next))}</b>` : ""}</div>
       ${(b.blocks || []).length ? `<div class="hint" style="margin-top:8px">Coming stays (72 h are planned):</div>
         <ul class="blist">${b.blocks.map((x) => `<li>${pE(this._bookingText(x))}${(x.stays || []).map((s) => s.title).filter(Boolean).length ? ` <small>${pE(x.stays.map((s) => s.title).filter(Boolean).join(", "))}</small>` : ""}</li>`).join("")}</ul>` : `<div class="hint">No stays in the calendar for the next days.</div>`}
-      <div class="hint">Each event is a stay: the house is warm (comfort, by the house schedule) at its start and goes to Away at its end. A gap shorter than the hub setting is kept at eco. ${b.override ? "Mode was changed by hand – that lasts until the next arrival or departure." : "Changing Mode by hand lasts until the next arrival or departure."}</div>`;
+      <div class="hint">Each event is a stay: the house is warm (comfort, by the house schedule) at its start and goes to Away at its end. A gap shorter than the hub setting is kept at eco. ${b.override ? "Mode was changed by hand – that lasts until the next arrival or departure." : "Changing Mode by hand lasts until the next arrival or departure."}</div>
+      ${b.override ? `<div class="brrow"><button type="button" class="btn sm brel" data-brel>Follow the calendar again</button></div>` : ""}`;
   }
 
   _renderPresence(d) {
@@ -3235,6 +3241,7 @@ class PowerControllerPanel extends HTMLElement {
     .ovctl .cb:disabled{opacity:.45;cursor:default}
     .ovctl .cb:focus-visible{outline:2px solid var(--primary-color);outline-offset:2px}
     .ovctl .hint{margin-top:8px}.ovctl .ptimes{margin:12px 0 0;padding:12px 0 0}
+    .brel{margin:8px 0 0;display:inline-flex}.brrow{margin-top:10px}
     .seg{display:inline-flex;background:var(--pc-soft);border-radius:9px;padding:3px;flex-wrap:wrap}
     .seg button{border:0;background:transparent;color:var(--secondary-text-color);font:inherit;font-size:12.5px;padding:6px 12px;border-radius:7px;cursor:pointer;min-height:32px}
     .seg button[aria-pressed=true],.seg button[aria-selected=true]{background:var(--card-background-color);color:var(--primary-text-color);font-weight:500;box-shadow:0 1px 2px rgba(0,0,0,.1)}
