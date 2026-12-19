@@ -65,7 +65,10 @@ def test_booking_overlap_merges_and_short_gap_is_eco():
     assert booking.in_eco_gap(blocks, h(22)) and not booking.in_eco_gap(blocks, h(26))
     cur, nxt = booking.state_at(blocks, h(35))
     assert cur is None and nxt is blocks[1]
-    assert booking.signature(blocks, h(35)) == ("out", h(50).isoformat())
+    assert booking.signature(blocks, h(35)) == ("out", h(50).isoformat(), h(60).isoformat())
+    # 2.25.7: a moved departure of the next stay is a change too
+    moved = booking.merge_stays(stays[:3] + [booking.Stay(h(50), h(70))], 12)
+    assert booking.signature(moved, h(35)) != booking.signature(blocks, h(35))
     assert booking.signature(blocks, h(22))[0] == "in"
     assert booking.merge_stays(stays, 0)[1].start == h(24)                 # no eco gaps at all
 

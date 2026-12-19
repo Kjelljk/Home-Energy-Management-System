@@ -127,3 +127,10 @@ Restart Home Assistant after the update and hard-refresh the browser (the panel 
 
 ## Text size
 - [ ] The small text (tile labels and subtitles, chart axes, chips, Settings field notes) is easier to read; nothing overlaps or wraps badly – check the tiles, the plan and price charts, the capacity-step ladder, the header menus and a phone.
+
+# 2.25.7
+
+## Booking calendar
+- [ ] No stay now, next stay in a week: Mode Away, Arrival = its start and Departure = its end (panel, house card, the datetime entities).
+- [ ] Move only the next stay's end in the calendar: the Departure time follows within 5 minutes.
+- [ ] At the arrival Mode turns Home and the Departure time stays at the stay's end.

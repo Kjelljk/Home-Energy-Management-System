@@ -2212,8 +2212,8 @@ def test_v2250_booking_calendar_drives_mode_and_keeps_manual_change(coordinator)
     c.mode = GridMode.HOME
     asyncio.run(c._async_update_booking(NOW))
     assert replans and len(c.booking_blocks) == 2
-    # before the first stay: Away, arrival = its start (pre-heat as with Arriving)
-    assert c.mode == GridMode.AWAY and c.arrival_time == h(2) and c.departure_time is None
+    # before the first stay: Away, arrival = its start (pre-heat as with Arriving); 2.25.7: departure = its end
+    assert c.mode == GridMode.AWAY and c.arrival_time == h(2) and c.departure_time == h(30)
     assert c.plan_stays() == [(h(2), h(30)), (h(50), h(60))]
     # a manual change lasts until the next booking boundary
     c.booking_manual_change()
@@ -2227,7 +2227,7 @@ def test_v2250_booking_calendar_drives_mode_and_keeps_manual_change(coordinator)
     p = c.booking_payload()
     assert p["read"] and p["now"] in ("stay", "empty") and p["blocks"][0]["gaps"]
     # after the block: Away until the next one
-    assert c._apply_booking(h(31)) and c.mode == GridMode.AWAY and c.arrival_time == h(50)
+    assert c._apply_booking(h(31)) and c.mode == GridMode.AWAY and c.arrival_time == h(50) and c.departure_time == h(60)
     store = c._collect_store_data()["runtime"]
     assert store["booking_sig"][0] == "out" and store["booking_override"] is False
 
@@ -2414,6 +2414,6 @@ def test_v2256_manual_change_released_back_to_the_booking_calendar(coordinator):
     assert c.booking_override and c.plan_stays() is None and not c._apply_booking(h(1))
     # ... or until it is released: the calendar's state applies at once
     assert asyncio.run(c.async_booking_release()) is True
-    assert c.booking_override is False and c.mode == GridMode.AWAY and c.arrival_time == h(2)
+    assert c.booking_override is False and c.mode == GridMode.AWAY and c.arrival_time == h(2) and c.departure_time == h(10)
     assert c.plan_stays() == [(h(2), h(10))] and changed == [{"immediate": True}]
     assert c.booking_payload()["override"] is False

@@ -136,7 +136,7 @@ def signature(blocks: list[Block], now: datetime) -> tuple:
     cur, nxt = state_at(blocks, now)
     if cur is not None:
         return ("in", cur.start.isoformat(), cur.end.isoformat())
-    return ("out", nxt.start.isoformat() if nxt else None)
+    return ("out", nxt.start.isoformat() if nxt else None, nxt.end.isoformat() if nxt else None)   # 2.25.7: + end
 
 
 def stay_intervals(blocks: list[Block]) -> list[tuple[datetime, datetime]]:
