@@ -27,6 +27,7 @@ from .const import (
     SERVICE_CAPACITY_STEP,
     SERVICE_RECALCULATE_PLAN,
     SERVICE_RESET_SHADOW,
+    SERVICE_BOOKING_RELEASE,
     SERVICE_CLEAR_TIME,
     SERVICE_SET_HOME_OFFICE,
     SERVICE_EV_MANUAL,
@@ -656,6 +657,15 @@ def _register_services(hass: HomeAssistant) -> None:
         DOMAIN, SERVICE_CLEAR_TIME, handle_clear_time,
         schema=vol.Schema({vol.Required("which"): vol.In(["arrival", "departure", "both"])}),
     )
+
+    async def handle_booking_release(_call: ServiceCall) -> None:
+        coordinator = get_hub_coordinator(hass)
+        if coordinator is None:
+            raise ServiceValidationError("Power Controller hub is not loaded")
+        if not await coordinator.async_booking_release():
+            raise ServiceValidationError("No booking calendar is set on the Power Controller hub")
+
+    hass.services.async_register(DOMAIN, SERVICE_BOOKING_RELEASE, handle_booking_release)
 
     async def handle_appliance_program(call: ServiceCall) -> None:
         coordinator = get_hub_coordinator(hass)

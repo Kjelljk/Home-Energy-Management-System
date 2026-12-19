@@ -1,5 +1,22 @@
 # Changelog
 
+## 2.25.6
+
+### Booking calendar: follow the calendar again
+- After Mode, Arrival or Departure was changed by hand, **Follow the calendar again** hands them back to
+  the booking calendar at once (before, only the next arrival or departure did). The button is shown
+  while a change by hand is in effect: on the Overview's Mode buttons, in the header's Mode menu, under
+  *Settings → Presence → Booking calendar* and on the house card.
+- New service `power_controller.booking_release` does the same (e.g. from an automation).
+
+### Overview tiles
+- The coloured bars in the tiles are at the same height across a row (they followed the length of each
+  tile's text).
+
+### Larger small text
+- The smallest text on the panel, the object card and the house card (tile labels and subtitles, hints,
+  chips, chart axes, legends, table headings …) is 1 px larger; the normal text is unchanged.
+
 ## 2.25.5
 
 ### Panel: Mode and Occupancy buttons

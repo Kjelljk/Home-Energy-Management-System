@@ -16,7 +16,7 @@
  *   show_plan: true         # the plan for the next 24 h
  * A visual editor is included (2.25.3).
  */
-const PCH_VERSION = "2.25.5";
+const PCH_VERSION = "2.25.6";
 const PCH_MODE = {
   Home: ["mdi:home", "Home", "Normal comfort by the house schedule."],
   Away: ["mdi:home-lock", "Away", "Out of town: heating at the out-of-town temperature, no hot water for comfort."],
@@ -128,7 +128,8 @@ class PowerControllerHouseCard extends HTMLElement {
     }).join("");
     const eff = labels[d.occupancy] || (d.occupancy === "out_of_town" ? "Out of town" : d.occupancy);
     const sch = labels[d.occupancy_scheduled === "home_office" ? "home_awake" : d.occupancy_scheduled] || d.occupancy_scheduled;
-    const bk = d.booking && d.booking.read ? `<div class="hint">${d.booking.override ? "Changed by hand – the booking calendar takes over again at the next arrival or departure." : "Mode follows the booking calendar."}</div>` : "";
+    const bk = d.booking && d.booking.read ? `<div class="hint">${d.booking.override ? `Changed by hand – the booking calendar takes over again at the next arrival or departure.
+      <button type="button" class="rel" data-release>Follow the calendar again</button>` : "Mode follows the booking calendar."}</div>` : "";
     return `<div class="sec"><div class="lbl">Mode</div><div class="opts">${mode}</div>${bk}</div>
       <div class="sec"><div class="lbl">Occupancy <small>${away ? "ignored while Away" : `now ${pchEsc(eff)} · schedule ${pchEsc(sch)}${d.presence_source === "schedule" ? " · follows the schedule" : d.presence_source === "input" ? " · from presence" : ""}`}</small></div>
         <div class="opts">${occ}</div></div>`;
@@ -215,6 +216,10 @@ class PowerControllerHouseCard extends HTMLElement {
       this._call("datetime", "set_value", { entity_id: e[i.dataset.time], datetime: t.toISOString() });
       i.blur();
     }));
+    r.querySelectorAll("[data-release]").forEach((b) => b.addEventListener("click", () => {       // 2.25.6
+      b.disabled = true;
+      this._call("power_controller", "booking_release", {}).then(() => setTimeout(() => this._load(), 1500));
+    }));
     r.querySelectorAll("[data-clear]").forEach((b) => b.addEventListener("click", () => this._call("power_controller", "clear_time", { which: b.dataset.clear })));
   }
 
@@ -230,7 +235,7 @@ class PowerControllerHouseCard extends HTMLElement {
       .info .ln{display:grid;grid-template-columns:24px minmax(0,1fr);gap:10px;align-items:start;padding:3px 0;font-size:14px;line-height:1.4}
       .info ha-icon{--mdc-icon-size:20px;color:var(--lc)}
       .info .alarm span{color:var(--error-color, #db4437)}
-      .lbl{font-size:11px;text-transform:uppercase;letter-spacing:.1em;color:var(--secondary-text-color);font-weight:500;margin-bottom:8px}
+      .lbl{font-size:12px;text-transform:uppercase;letter-spacing:.1em;color:var(--secondary-text-color);font-weight:500;margin-bottom:8px}
       .lbl small{text-transform:none;letter-spacing:0;font-weight:400;margin-left:6px}
       .lbl.sub{margin:12px 0 4px}
       .opts{display:grid;grid-template-columns:repeat(auto-fit,minmax(88px,1fr));gap:6px}
@@ -242,24 +247,27 @@ class PowerControllerHouseCard extends HTMLElement {
       .opt:disabled{opacity:.45;cursor:default}
       .opt:focus-visible,.lnk:focus-visible{outline:2px solid var(--primary-color);outline-offset:2px}
       .times{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px}
-      .tf{display:flex;flex-direction:column;gap:3px;font-size:12px;color:var(--secondary-text-color)}
+      .tf{display:flex;flex-direction:column;gap:3px;font-size:13px;color:var(--secondary-text-color)}
       .tf input{font:inherit;font-size:13px;padding:6px;border:1px solid var(--divider-color);border-radius:8px;background:var(--card-background-color);color:var(--primary-text-color);min-width:0}
-      .lnk{align-self:flex-start;border:0;background:none;color:var(--primary-color);font:inherit;font-size:12px;padding:0;cursor:pointer}
-      .hint{font-size:12px;color:var(--secondary-text-color);margin-top:6px}
+      .lnk{align-self:flex-start;border:0;background:none;color:var(--primary-color);font:inherit;font-size:13px;padding:0;cursor:pointer}
+      .rel{display:block;margin-top:8px;font:inherit;font-size:13px;padding:7px 12px;border-radius:999px;border:1px solid var(--primary-color);
+        background:transparent;color:var(--primary-color);cursor:pointer}
+      .rel:disabled{opacity:.5;cursor:default}
+      .hint{font-size:13px;color:var(--secondary-text-color);margin-top:6px}
       .list{display:flex;flex-direction:column}
       .row{display:grid;grid-template-columns:62px minmax(0,1fr);gap:10px;align-items:center;padding:6px 0}
-      .rw{min-width:0;display:flex;flex-direction:column}.rw small{color:var(--secondary-text-color);font-size:12px}
-      .tag{justify-self:start;font-size:11px;padding:2px 8px;border-radius:999px;background:var(--secondary-background-color);color:var(--secondary-text-color);white-space:nowrap}
+      .rw{min-width:0;display:flex;flex-direction:column}.rw small{color:var(--secondary-text-color);font-size:13px}
+      .tag{justify-self:start;font-size:12px;padding:2px 8px;border-radius:999px;background:var(--secondary-background-color);color:var(--secondary-text-color);white-space:nowrap}
       .tag.ok{background:color-mix(in srgb, var(--success-color, #43a047) 16%, transparent);color:var(--success-color, #43a047)}
       .tag.info{background:color-mix(in srgb, var(--primary-color) 14%, transparent);color:var(--primary-color)}
       .tag.warn{background:color-mix(in srgb, var(--warning-color, #ffa600) 16%, transparent);color:var(--warning-color, #ffa600)}
       .tag.bad,.bad{color:var(--error-color, #db4437)}.tag.bad{background:color-mix(in srgb, var(--error-color, #db4437) 16%, transparent)}
-      .tot{display:flex;gap:24px;margin-bottom:10px}.tot b{font-size:24px;font-weight:400;font-variant-numeric:tabular-nums}.tot small{display:block;font-size:11.5px;color:var(--secondary-text-color)}
+      .tot{display:flex;gap:24px;margin-bottom:10px}.tot b{font-size:24px;font-weight:400;font-variant-numeric:tabular-nums}.tot small{display:block;font-size:12.5px;color:var(--secondary-text-color)}
       .cat{display:grid;grid-template-columns:110px minmax(0,1fr) 64px;gap:8px;align-items:center;font-size:12.5px;margin:3px 0}
       .bar{height:6px;border-radius:3px;background:var(--secondary-background-color);overflow:hidden}.bar i{display:block;height:100%;border-radius:3px}
       .num{text-align:right;font-variant-numeric:tabular-nums;color:var(--secondary-text-color)}
       .strip{display:flex;gap:1px;height:10px;margin-top:12px;border-radius:4px;overflow:hidden}.strip i{flex:1}
-      .axis{display:flex;justify-content:space-between;font-size:10.5px;color:var(--secondary-text-color);margin-top:2px}
+      .axis{display:flex;justify-content:space-between;font-size:11.5px;color:var(--secondary-text-color);margin-top:2px}
       .err{font-size:12.5px;color:var(--error-color, #db4437);margin:6px 0}
     </style>`;
   }
