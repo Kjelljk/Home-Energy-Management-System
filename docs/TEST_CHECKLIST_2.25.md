@@ -86,3 +86,13 @@ Restart Home Assistant after the update and hard-refresh the browser (the panel 
 
 ## Booking calendar
 - [ ] Booking calendar: a booking 2–4 weeks ahead is listed on the Overview, the house card and Settings → Presence within 5 minutes; with no stay now, the Arrival time is that booking's start.
+
+
+# 2.25.3
+
+## House card
+- [ ] No *House* heading; with `title` set in the editor the heading is shown.
+- [ ] *What is going on now* shows the same text as the Power Controller Status sensor (alarms in red); hidden when the sensor is empty.
+- [ ] Mode *Away* shows a locked house, Occupancy *Away* a house with an arrow out.
+- [ ] Arrival (first) and Departure are under Bookings, with the time left; setting and *Clear* work.
+- [ ] Visual editor: every switch and the title change the card at once; the YAML only lists the options that differ from the default.

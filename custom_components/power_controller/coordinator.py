@@ -5178,6 +5178,10 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         upcoming.sort(key=lambda x: x["start"])
         occ = [OccupancyProfile.dominant_state(s) for s in self.occ_hour_states] if self.occ_hour_states else []
         o_off = int((hour0 - self.occ_start).total_seconds() // 3600) if self.occ_start else 0
+        try:
+            status = self.status_lines(now)            # 2.25.3: the same text as the status sensor
+        except Exception:  # noqa: BLE001 – the card must load even if the status text fails
+            status = []
         cats_out = [{"name": k, "kwh": round(v["kwh"], 2), "nok": round(v["nok"], 2)}
                     for k, v in sorted(cats.items(), key=lambda kv: -kv[1]["kwh"]) if v["kwh"] > 0.005]
         return {
@@ -5196,6 +5200,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "presence_source": self.presence.source,
             "booking": self.booking_payload(),
             "warning": bool(self.warning_active), "safe_mode": bool(self.safe_mode_active),
+            "status": [{"icon": x["icon"], "text": x["text"], "level": x["level"]} for x in status],
             "plan": {
                 "hours": hours, "solved": self.last_plan_ts.isoformat() if self.last_plan_ts else None,
                 "kwh": round(sum(c["kwh"] for c in cats_out), 2), "nok": round(sum(c["nok"] for c in cats_out), 2),

@@ -1,32 +1,36 @@
 /*
  * Power Controller – house card (2.25.1)
  *
- * One card for everyday dashboards: Mode (Home / Away / Arriving) and Occupancy (Home and awake /
- * Sleeping / Away) as buttons, the Departure / Arrival times, the booking calendar's stays, and what
- * the planner does on a high level (energy and cost for the next 24 h per category, what starts next,
+ * One card for everyday dashboards: what is going on now (the status text), Mode (Home / Away /
+ * Arriving) and Occupancy (Home and awake / Sleeping / Away) as buttons, the booking calendar's stays
+ * with the Arrival / Departure times, and what the planner does on a high level (energy and cost for the next 24 h per category, what starts next,
  * occupancy per hour). Works for every user: it reads the websocket command power_controller/house
  * (read only) and changes things through the normal select / datetime services.
  *
  *   type: custom:power-controller-house-card
- *   title: House            # optional
- *   show_modes: true        # Mode and Occupancy buttons, times
- *   show_bookings: true     # stays from the booking calendar (or the Arrival / Departure times)
+ *   title: ""               # optional heading (none by default)
+ *   show_info: true         # what is going on now (the status text sensor's text)
+ *   show_modes: true        # Mode and Occupancy buttons
+ *   show_bookings: true     # stays from the booking calendar
+ *   show_times: true        # Arrival / Departure fields (in the bookings section)
  *   show_plan: true         # the plan for the next 24 h
- *   show_times: true        # Departure / Arrival fields
+ * A visual editor is included (2.25.3).
  */
-const PCH_VERSION = "2.25.2";
+const PCH_VERSION = "2.25.3";
 const PCH_MODE = {
   Home: ["mdi:home", "Home", "Normal comfort by the house schedule."],
-  Away: ["mdi:airplane", "Away", "Out of town: heating at the out-of-town temperature, no hot water for comfort."],
+  Away: ["mdi:home-lock-outline", "Away", "Out of town: heating at the out-of-town temperature, no hot water for comfort."],
   Arriving: ["mdi:home-import-outline", "Arriving", "Heats up so the house is warm at the Arrival time."],
 };
 const PCH_OCC = {
   home_awake: ["mdi:account", "var(--success-color, #43a047)"],
   sleep: ["mdi:sleep", "var(--info-color, #5c6bc0)"],
-  away_work: ["mdi:briefcase-outline", "var(--warning-color, #ffa600)"],
+  away_work: ["mdi:home-export-outline", "var(--warning-color, #ffa600)"],
   home_office: ["mdi:laptop", "var(--success-color, #43a047)"],
-  out_of_town: ["mdi:airplane", "var(--disabled-text-color, #9e9e9e)"],
+  out_of_town: ["mdi:home-lock-outline", "var(--disabled-text-color, #9e9e9e)"],
 };
+const PCH_DEFAULTS = { title: "", show_info: true, show_modes: true, show_bookings: true, show_times: true, show_plan: true };
+const PCH_LEVEL = { alarm: "var(--error-color, #db4437)", decision: "var(--warning-color, #ffa600)", info: "var(--primary-color)" };
 const PCH_CAT = { "Heating": "#E3870E", "Hot water": "#0F9C8E", "EV charging": "#1E6FD9", "Appliances": "#7A52CC", "Switches": "#B8900F", "Frost protection": "#3A8FD0" };
 const pchEsc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const pchHM = (d) => `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
@@ -37,10 +41,12 @@ const pchDur = (ms) => { const h = Math.round(ms / 3600e3); return h >= 48 ? `${
 const pchIn = (t, now) => { const m = Math.max(0, Math.round((t - now) / 60e3)); return m < 60 ? `in ${m} min` : m < 2880 ? `in ${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ""}` : `in ${Math.round(m / 1440)} days`; };
 
 class PowerControllerHouseCard extends HTMLElement {
-  static getStubConfig() { return { show_modes: true, show_bookings: true, show_plan: true }; }
+  static getStubConfig() { return {}; }
+
+  static getConfigElement() { return document.createElement("power-controller-house-card-editor"); }
 
   setConfig(config) {
-    this._config = { show_modes: true, show_bookings: true, show_plan: true, show_times: true, ...(config || {}) };
+    this._config = { ...PCH_DEFAULTS, ...(config || {}) };
     if (this._data) this._render();
   }
 
@@ -89,19 +95,28 @@ class PowerControllerHouseCard extends HTMLElement {
       return;
     }
     const now = new Date(d.now);
+    const secs = [
+      c.show_info ? this._infoHtml(d) : "",
+      c.show_modes ? this._modesHtml(d) : "",
+      c.show_bookings || c.show_times ? this._staysHtml(d, now) : "",
+      c.show_plan ? this._planHtml(d, now) : "",
+    ].filter(Boolean);
     r.innerHTML = `${this._css()}<ha-card>
-      <div class="hd"><div class="t">${pchEsc(c.title || "House")}</div>
-        <div class="st">${d.safe_mode ? `<span class="tag bad">Safe mode</span>` : d.warning ? `<span class="tag warn">Limiting</span>` : ""}</div></div>
+      ${c.title ? `<div class="hd"><div class="t">${pchEsc(c.title)}</div></div>` : ""}
       ${this._err ? `<div class="err">${pchEsc(this._err)}</div>` : ""}
-      ${c.show_modes ? this._modesHtml(d) : ""}
-      ${c.show_bookings ? this._staysHtml(d, now) : ""}
-      ${c.show_plan ? this._planHtml(d, now) : ""}
+      ${secs.join("")}
     </ha-card>`;
     this._bind(d);
   }
 
+  _infoHtml(d) {
+    const lines = d.status || [];
+    if (!lines.length) return "";
+    return `<div class="sec info">${lines.map((x) => `<div class="ln ${pchEsc(x.level)}" style="--lc:${PCH_LEVEL[x.level] || PCH_LEVEL.info}">
+      <ha-icon icon="${pchEsc(x.icon || "mdi:information-outline")}"></ha-icon><span>${pchEsc(x.text)}</span></div>`).join("")}</div>`;
+  }
+
   _modesHtml(d) {
-    const e = d.entities || {}, c = this._config;
     const mode = d.modes.map((m) => {
       const [icon, label, help] = PCH_MODE[m] || ["mdi:home", m, ""];
       return `<button type="button" class="opt" data-mode="${pchEsc(m)}" aria-pressed="${d.mode === m}" title="${pchEsc(help)}"><ha-icon icon="${icon}"></ha-icon><span>${pchEsc(label)}</span></button>`;
@@ -113,22 +128,27 @@ class PowerControllerHouseCard extends HTMLElement {
     }).join("");
     const eff = labels[d.occupancy] || (d.occupancy === "out_of_town" ? "Out of town" : d.occupancy);
     const sch = labels[d.occupancy_scheduled === "home_office" ? "home_awake" : d.occupancy_scheduled] || d.occupancy_scheduled;
-    const tf = (key, label, iso) => {
-      if (!e[key]) return "";
-      const v = iso ? new Date(iso) : null;
-      return `<label class="tf"><span>${label}</span><input type="datetime-local" data-time="${key}" value="${v ? pchLocal(v) : ""}">
-        ${v ? `<button type="button" class="lnk" data-clear="${key === "arrival_time" ? "arrival" : "departure"}">Clear</button>` : ""}</label>`;
-    };
     const bk = d.booking && d.booking.read ? `<div class="hint">${d.booking.override ? "Changed by hand – the booking calendar takes over again at the next arrival or departure." : "Mode follows the booking calendar."}</div>` : "";
-    return `<div class="sec"><div class="lbl">Mode</div><div class="opts">${mode}</div>${bk}
-      ${c.show_times ? `<div class="times">${tf("departure_time", "Departure", d.departure_time)}${tf("arrival_time", "Arrival", d.arrival_time)}</div>` : ""}</div>
+    return `<div class="sec"><div class="lbl">Mode</div><div class="opts">${mode}</div>${bk}</div>
       <div class="sec"><div class="lbl">Occupancy <small>${away ? "ignored while Away" : `now ${pchEsc(eff)} · schedule ${pchEsc(sch)}${d.presence_source === "schedule" ? " · follows the schedule" : d.presence_source === "input" ? " · from presence" : ""}`}</small></div>
         <div class="opts">${occ}</div></div>`;
   }
 
+  _timesHtml(d, now) {
+    const e = d.entities || {};
+    const tf = (key, label, iso) => {
+      if (!e[key]) return "";
+      const v = iso ? new Date(iso) : null;
+      return `<label class="tf"><span>${label}${v && v > now ? ` · ${pchIn(v, now)}` : ""}</span>
+        <input type="datetime-local" data-time="${key}" value="${v ? pchLocal(v) : ""}">
+        ${v ? `<button type="button" class="lnk" data-clear="${key === "arrival_time" ? "arrival" : "departure"}">Clear</button>` : ""}</label>`;
+    };
+    return `<div class="times">${tf("arrival_time", "Arrival", d.arrival_time)}${tf("departure_time", "Departure", d.departure_time)}</div>`;
+  }
+
   _staysHtml(d, now) {
-    const rows = [], b = d.booking;
-    if (b && b.read) {
+    const rows = [], b = d.booking, c = this._config;
+    if (c.show_bookings && b && b.read) {
       (b.blocks || []).forEach((blk, bi) => {
         const stays = (blk.stays || []).map((x) => ({ ...x, a: new Date(x.start), z: new Date(x.end) })).sort((x, y) => x.a - y.a);
         stays.forEach((x, i) => {
@@ -142,14 +162,17 @@ class PowerControllerHouseCard extends HTMLElement {
         });
         if (bi < b.blocks.length - 1) rows.push({ k: "a", h: `<span class="tag mut">Away</span><div class="rw"><small>empty ${pchDur(new Date(b.blocks[bi + 1].start) - new Date(blk.end))}</small></div>` });
       });
-    } else {
-      const dep = d.departure_time ? new Date(d.departure_time) : null, arr = d.arrival_time ? new Date(d.arrival_time) : null;
-      if (dep && dep > now) rows.push({ h: `<span class="tag info">Departure</span><div class="rw"><b>${pchWhen(dep)}</b><small>${pchIn(dep, now)}</small></div>` });
+    } else if (c.show_bookings && !c.show_times) {      // no calendar and no fields: the times as rows
+      const arr = d.arrival_time ? new Date(d.arrival_time) : null, dep = d.departure_time ? new Date(d.departure_time) : null;
       if (arr && arr > now) rows.push({ h: `<span class="tag info">Arrival</span><div class="rw"><b>${pchWhen(arr)}</b><small>${pchIn(arr, now)} – warm by then</small></div>` });
+      if (dep && dep > now) rows.push({ h: `<span class="tag info">Departure</span><div class="rw"><b>${pchWhen(dep)}</b><small>${pchIn(dep, now)}</small></div>` });
     }
-    if (!rows.length && !(b && b.entity)) return "";
-    return `<div class="sec"><div class="lbl">${b ? "Bookings" : "Arrival & departure"}${b?.error ? ` <small class="bad">${pchEsc(b.error)}</small>` : ""}</div>
-      <div class="list">${rows.map((x) => `<div class="row">${x.h}</div>`).join("") || `<div class="hint">No stays in the next days.</div>`}</div></div>`;
+    const cal = c.show_bookings && b && b.entity;
+    if (!rows.length && !cal && !c.show_times) return "";
+    const list = rows.length ? `<div class="list">${rows.map((x) => `<div class="row">${x.h}</div>`).join("")}</div>`
+      : cal ? `<div class="hint">No stays in the next 30 days.</div>` : "";
+    return `<div class="sec"><div class="lbl">${cal ? "Bookings" : "Arrival & departure"}${cal && b.error ? ` <small class="bad">${pchEsc(b.error)}</small>` : ""}</div>
+      ${list}${c.show_times ? this._timesHtml(d, now) : ""}</div>`;
   }
 
   _planHtml(d, now) {
@@ -199,10 +222,14 @@ class PowerControllerHouseCard extends HTMLElement {
     return `<style>
       ha-card{padding:16px 16px 8px;overflow:hidden}
       .pad{padding:4px 0 8px}
-      .hd{display:flex;align-items:center;justify-content:space-between;margin-bottom:6px}
+      .hd{display:flex;align-items:center;margin-bottom:6px}
       .t{font-size:18px;font-weight:500}
       .sec{padding:10px 0;border-top:1px solid var(--divider-color)}.sec:first-of-type{border-top:0}
       .hd+.sec,.err+.sec{border-top:0}
+      .list+.times,.hint+.times{margin-top:12px}
+      .info .ln{display:grid;grid-template-columns:24px minmax(0,1fr);gap:10px;align-items:start;padding:3px 0;font-size:14px;line-height:1.4}
+      .info ha-icon{--mdc-icon-size:20px;color:var(--lc)}
+      .info .alarm span{color:var(--error-color, #db4437)}
       .lbl{font-size:11px;text-transform:uppercase;letter-spacing:.1em;color:var(--secondary-text-color);font-weight:500;margin-bottom:8px}
       .lbl small{text-transform:none;letter-spacing:0;font-weight:400;margin-left:6px}
       .lbl.sub{margin:12px 0 4px}
@@ -238,13 +265,56 @@ class PowerControllerHouseCard extends HTMLElement {
   }
 }
 
+// ---------------------------------------------------------------------- visual editor
+class PowerControllerHouseCardEditor extends HTMLElement {
+  setConfig(config) { this._config = { ...config }; this._render(); }
+  set hass(hass) { this._hass = hass; this._render(); }
+
+  _render() {
+    if (!this._hass || !this._config) return;
+    if (!this._form) {
+      this._form = document.createElement("ha-form");
+      this._form.schema = [
+        { name: "title", selector: { text: {} } },
+        { name: "show_info", selector: { boolean: {} } },
+        { name: "show_modes", selector: { boolean: {} } },
+        { name: "show_bookings", selector: { boolean: {} } },
+        { name: "show_times", selector: { boolean: {} } },
+        { name: "show_plan", selector: { boolean: {} } },
+      ];
+      this._form.computeLabel = (s) => ({
+        title: "Title (optional)",
+        show_info: "Show what is going on now",
+        show_modes: "Show Mode and Occupancy buttons",
+        show_bookings: "Show bookings (booking calendar)",
+        show_times: "Show Arrival and Departure times",
+        show_plan: "Show the plan for the next 24 hours",
+      }[s.name] || s.name);
+      this._form.computeHelper = (s) => ({
+        show_info: "The same text as the Power Controller Status sensor; hidden when there is nothing to tell.",
+        show_bookings: "The coming stays for 30 days, when a booking calendar is set on the hub.",
+      }[s.name]);
+      this._form.addEventListener("value-changed", (ev) => {
+        const cfg = { ...ev.detail.value };
+        Object.keys(PCH_DEFAULTS).forEach((k) => { if (cfg[k] === PCH_DEFAULTS[k]) delete cfg[k]; });   // keep the YAML short
+        this._config = { type: this._config.type, ...cfg };
+        this.dispatchEvent(new CustomEvent("config-changed", { detail: { config: this._config }, bubbles: true, composed: true }));
+      });
+      this.appendChild(this._form);
+    }
+    this._form.hass = this._hass;
+    this._form.data = { ...PCH_DEFAULTS, ...this._config };
+  }
+}
+
 if (!customElements.get("power-controller-house-card")) {
   customElements.define("power-controller-house-card", PowerControllerHouseCard);
+  customElements.define("power-controller-house-card-editor", PowerControllerHouseCardEditor);
   window.customCards = window.customCards || [];
   window.customCards.push({
     type: "power-controller-house-card",
     name: "Power Controller house",
-    description: "Mode and Occupancy buttons, bookings / arrival and departure, and the plan for the next 24 h on a high level.",
+    description: "What is going on now, Mode and Occupancy buttons, bookings with arrival and departure, and the plan for the next 24 h on a high level.",
     preview: false,
     documentationURL: "https://github.com/Kjelljk/Home-Energy-Management-System",
   });
