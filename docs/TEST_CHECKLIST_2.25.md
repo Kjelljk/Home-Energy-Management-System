@@ -96,3 +96,14 @@ Restart Home Assistant after the update and hard-refresh the browser (the panel 
 - [ ] Mode *Away* shows a locked house, Occupancy *Away* a house with an arrow out.
 - [ ] Arrival (first) and Departure are under Bookings, with the time left; setting and *Clear* work.
 - [ ] Visual editor: every switch and the title change the card at once; the YAML only lists the options that differ from the default.
+
+# 2.25.4
+
+## House card
+- [ ] The Mode *Away* button shows a locked-house icon (and the Occupancy line while Away).
+
+## Mode and Occupancy on the panel
+- [ ] Settings → General → Appearance: *Menus in the header* Mode / Occupancy each hide and show their header menu on every page.
+- [ ] *Buttons on the Overview* Mode: buttons with Arrival / Departure at the top of the Overview, and no Mode menu in the header there (other pages keep it). The same for Occupancy (disabled while Away).
+- [ ] The choices survive a restart and are the same in another browser / for another admin user.
+- [ ] Typing a time in the Overview's Arrival field is not lost by the 10-s update.

@@ -25,6 +25,7 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util import dt as dt_util
 
 from .const import (
+    PANEL_UI_DEFAULTS,
     CONF_ACTIVE_POWER_SENSOR,
     CONF_COMFORT_TEMP_ENTITY,
     CONF_CURRENT_L1_SENSOR,
@@ -299,6 +300,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.zone_windows: dict[str, list[str]] = {}
         # 2.23.0: doors between two zones [{"sensor", "zones": [a, b]}] (panel: Settings → Learned models)
         self.inner_doors: list[dict] = []
+        self.panel_ui: dict[str, bool] = dict(PANEL_UI_DEFAULTS)       # 2.25.4: Mode / Occupancy on the panel
         self.eco_hold_off: set[str] = set()          # outdoor sensors that never trigger the eco hold (airing)
         self._window_hold_dev: dict[str, bool] = {}
         self.device_entries: dict[str, ConfigEntry] = {}
@@ -874,6 +876,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.price_engine.buffer_kwh = max(0.0, min(1.0, float(self.control.tariff_buffer_kwh)))
         self.decision_log.days = max(0, int(self.control.log_days))
         self.inner_doors = zone_doors.parse_doors(settings.get("inner_doors"))
+        self.panel_ui = self._parse_panel_ui(settings.get("panel_ui"))
         self.eco_hold_off = {str(x) for x in (settings.get("eco_hold_off") or []) if x}
 
     def _restore_runtime(self, rt: dict[str, Any]) -> None:
@@ -958,6 +961,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "presence": self.presence.to_dict(),
             "inner_doors": [dict(x) for x in self.inner_doors],
             "eco_hold_off": sorted(self.eco_hold_off),
+            "panel_ui": dict(self.panel_ui),
         }
         iso = lambda v: v.isoformat() if v else None  # noqa: E731
         d["runtime"] = {
@@ -3522,6 +3526,19 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 open_for.append((now - changed).total_seconds())
         return zone_doors.window_hold(open_for, float(self.control.window_eco_hold_min) * 60.0)
 
+    @staticmethod
+    def _parse_panel_ui(raw: Any) -> dict[str, bool]:
+        ui = dict(PANEL_UI_DEFAULTS)
+        if isinstance(raw, dict):
+            ui.update({k: bool(v) for k, v in raw.items() if k in PANEL_UI_DEFAULTS})
+        return ui
+
+    def set_panel_ui(self, values: dict) -> dict[str, bool]:
+        """2.25.4: which Mode / Occupancy controls the panel shows (header menus, Overview buttons)."""
+        self.panel_ui = self._parse_panel_ui({**self.panel_ui, **(values or {})})
+        self.schedule_save()
+        return dict(self.panel_ui)
+
     async def async_set_inner_doors(self, doors: list, eco_hold_off: list | None = None) -> list[dict]:
         self.inner_doors = zone_doors.parse_doors(doors, set(self.zones))
         if eco_hold_off is not None:
@@ -5443,6 +5460,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "notifications": self.notifications_payload(),
             "presence": self.presence_payload(),
             "booking": self.booking_payload(),
+            "panel_ui": dict(self.panel_ui),
             "step_advice": self.step_advice,
             "daily_peaks": self.price_engine.peaks_table(),
             "price_lists": self.price_lists_payload(),

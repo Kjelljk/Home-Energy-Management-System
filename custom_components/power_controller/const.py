@@ -12,7 +12,7 @@ except ImportError:
 
 DOMAIN = "power_controller"
 
-VERSION = "2.25.3"  # keep in sync with manifest.json (used for frontend cache busting)
+VERSION = "2.25.4"  # keep in sync with manifest.json (used for frontend cache busting)
 
 
 PLATFORMS: list[str] = [
@@ -337,6 +337,13 @@ APPLIANCE_ROLE_CONF = {   # role -> config key (explicit choice overrides auto-d
 }
 
 TEMP_OFFSET_MAX = 2.5      # ± correction of a heating device's temperatures (2.15.0)
+
+# 2.25.4: Mode / Occupancy on the panel (Settings → General → Appearance; the same for every user):
+# the header menus, and buttons on the Overview (a Mode / Occupancy button group replaces its header menu
+# on the Overview). E.g. a cabin: Mode only, Occupancy left to the schedule.
+PANEL_UI_DEFAULTS: dict[str, bool] = {
+    "head_mode": True, "head_occupancy": True, "ov_mode": False, "ov_occupancy": False,
+}
 
 OCCUPANCY_LABELS: dict[str, str] = {
     "home_awake": "Home and awake",

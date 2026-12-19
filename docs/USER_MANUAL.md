@@ -529,6 +529,14 @@ Controller's own light and dark style with the Inter font) or *Home Assistant th
 and font from your theme). With Nordic, **Light or dark** is *Auto* (follows Home Assistant's dark mode),
 *Light* or *Dark*. The layout and the chart colours are the same in both styles.
 
+**Where Mode and Occupancy are shown (2.25.4).** Also under *Appearance*, with a separate switch for
+Mode and for Occupancy. These are saved in Home Assistant and apply to everyone:
+- **Menus in the header** – turn one off to hide its menu on every page. In a cabin, for example, show
+  only Mode and let the house schedule decide Occupancy without anyone seeing it.
+- **Buttons on the Overview** – Mode (with the Arrival and Departure times) and / or Occupancy as large
+  buttons at the top of the Overview. On the Overview they replace the header menu; the other pages
+  keep the menu (if it is on).
+
 ### Overview
 KPIs (grid power, hour allowance, energy this hour, projection, capacity step, price now), live power
 per device, phases (currents and voltages), the last three days and the plan ahead. Banners show safe

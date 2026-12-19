@@ -355,6 +355,24 @@ def _register_websocket(hass: HomeAssistant) -> None:
 
     websocket_api.async_register_command(hass, ws_doors)
 
+    @websocket_api.require_admin
+    @websocket_api.websocket_command({
+        vol.Required("type"): "power_controller/panel_ui",
+        vol.Optional("head_mode"): bool, vol.Optional("head_occupancy"): bool,
+        vol.Optional("ov_mode"): bool, vol.Optional("ov_occupancy"): bool,
+    })
+    @callback
+    def ws_panel_ui(hass: HomeAssistant, connection, msg: dict) -> None:
+        """2.25.4: Mode / Occupancy in the panel header and as buttons on the Overview."""
+        coordinator = get_hub_coordinator(hass)
+        if coordinator is None:
+            connection.send_error(msg["id"], "not_loaded", "Power Controller hub is not loaded")
+            return
+        values = {k: v for k, v in msg.items() if k not in ("id", "type")}
+        connection.send_result(msg["id"], coordinator.set_panel_ui(values))
+
+    websocket_api.async_register_command(hass, ws_panel_ui)
+
     @websocket_api.websocket_command({
         vol.Required("type"): "power_controller/peaks",
         vol.Required("action"): vol.In(["list", "set", "clear"]),
