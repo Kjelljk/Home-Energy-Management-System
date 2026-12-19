@@ -2366,3 +2366,6 @@ def test_v2251_house_card_payload(coordinator):
     assert plan["upcoming"][0]["start"].startswith("2026-11-26T12:00") and not plan["upcoming"][0]["running"]
     assert len(plan["occupancy_24h"]) == 24 and len(plan["price_24h"]) == 24
     assert p["booking"] is None
+    # 2.25.2: the status text (the same lines as the status sensor) for the card's info section
+    assert isinstance(p["status"], list) and all({"icon", "text", "level"} <= set(x) for x in p["status"])
+    assert [x["text"] for x in p["status"]] == [x["text"] for x in c.status_lines()]

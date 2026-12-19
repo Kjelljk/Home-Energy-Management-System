@@ -639,25 +639,31 @@ manual_modes: [heat, "off"]                  # which of the device's modes are o
 ### 8.1 The house card
 
 One card for the family dashboard (2.25.1). It works for every user, not only admins. Add it in the
-dashboard editor (*Add card → Power Controller house*) or in YAML:
+dashboard editor (*Add card → Power Controller house*); every option can be set in the visual editor
+(2.25.3). In YAML:
 
 ```yaml
 type: custom:power-controller-house-card
-title: House           # optional
+title: ""              # optional heading – none by default
+show_info: true        # what is going on now
 show_modes: true       # Mode and Occupancy buttons
-show_times: true       # Departure / Arrival fields
 show_bookings: true    # stays from the booking calendar
+show_times: true       # Arrival / Departure fields
 show_plan: true        # the plan for the next 24 h
 ```
 
-- **Mode** – *Home*, *Away* or *Arriving*. With a booking calendar, a line says whether Mode follows the
-  calendar or was changed by hand (then the calendar takes over again at the next arrival or departure).
-  Below: the **Departure** and **Arrival** times, each with *Clear*.
-- **Occupancy** – *Home and awake*, *Sleeping*, *Away*, with what is in effect now and what the house
-  schedule says. Greyed out while Mode is *Away*.
-- **Bookings** – the coming stays from the booking calendar: the stay now, the next and later ones with
-  the time left, gaps kept at eco and empty periods. Without a calendar: the Departure / Arrival times
-  when set.
+- **What is going on now** (2.25.3) – the same text as the *Power Controller Status* sensor: an EV
+  charging and when it is done, appliances running, limiting to stay within the capacity step, safe
+  mode, a step that needs approval. Hidden when there is nothing to tell.
+- **Mode** – *Home*, *Away* (a locked house) or *Arriving*. With a booking calendar, a line says
+  whether Mode follows the calendar or was changed by hand (then the calendar takes over again at the
+  next arrival or departure).
+- **Occupancy** – *Home and awake*, *Sleeping*, *Away* (a house with an arrow out), with what is in
+  effect now and what the house schedule says. Greyed out while Mode is *Away*.
+- **Bookings** – the coming stays from the booking calendar (30 days ahead): the stay now, the next and
+  later ones with the time left, gaps kept at eco and empty periods. Under them the **Arrival** and
+  **Departure** times, each with the time left and *Clear*. Without a calendar the section is called
+  *Arrival & departure* and has only the two times.
 - **Plan · next 24 h** – planned kWh and the estimated cost, kWh per category (heating, hot water, EV
   charging, …), a strip with the occupancy per hour, what starts next (or runs now), and a warning when
   some energy cannot be planned in time.

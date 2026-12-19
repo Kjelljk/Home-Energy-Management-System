@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.25.3
+
+### House card
+- **What is going on now** at the top: the same text as the *Power Controller Status* sensor (charging,
+  appliances, limiting, safe mode …), hidden when there is nothing to tell.
+- No heading by default (the *House* title is gone); set `title` for one.
+- New icons: *Away* (mode) is a locked house instead of a plane – it fits a cabin too – and *Away*
+  (occupancy) a house with an arrow out instead of a briefcase.
+- *Arrival* and *Departure* are now in the bookings section, Arrival first, each with the time left.
+- **Visual editor**: every option can be set in the dashboard editor (title, what is going on now,
+  Mode and Occupancy, bookings, Arrival and Departure, plan). New option `show_info`.
+
 ## 2.25.2
 
 ### Booking calendar: 30 days ahead
