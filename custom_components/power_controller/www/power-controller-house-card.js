@@ -16,10 +16,10 @@
  *   show_plan: true         # the plan for the next 24 h
  * A visual editor is included (2.25.3).
  */
-const PCH_VERSION = "2.25.3";
+const PCH_VERSION = "2.25.4";
 const PCH_MODE = {
   Home: ["mdi:home", "Home", "Normal comfort by the house schedule."],
-  Away: ["mdi:home-lock-outline", "Away", "Out of town: heating at the out-of-town temperature, no hot water for comfort."],
+  Away: ["mdi:home-lock", "Away", "Out of town: heating at the out-of-town temperature, no hot water for comfort."],
   Arriving: ["mdi:home-import-outline", "Arriving", "Heats up so the house is warm at the Arrival time."],
 };
 const PCH_OCC = {
@@ -27,7 +27,7 @@ const PCH_OCC = {
   sleep: ["mdi:sleep", "var(--info-color, #5c6bc0)"],
   away_work: ["mdi:home-export-outline", "var(--warning-color, #ffa600)"],
   home_office: ["mdi:laptop", "var(--success-color, #43a047)"],
-  out_of_town: ["mdi:home-lock-outline", "var(--disabled-text-color, #9e9e9e)"],
+  out_of_town: ["mdi:home-lock", "var(--disabled-text-color, #9e9e9e)"],
 };
 const PCH_DEFAULTS = { title: "", show_info: true, show_modes: true, show_bookings: true, show_times: true, show_plan: true };
 const PCH_LEVEL = { alarm: "var(--error-color, #db4437)", decision: "var(--warning-color, #ffa600)", info: "var(--primary-color)" };

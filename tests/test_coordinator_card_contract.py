@@ -2369,3 +2369,16 @@ def test_v2251_house_card_payload(coordinator):
     # 2.25.2: the status text (the same lines as the status sensor) for the card's info section
     assert isinstance(p["status"], list) and all({"icon", "text", "level"} <= set(x) for x in p["status"])
     assert [x["text"] for x in p["status"]] == [x["text"] for x in c.status_lines()]
+
+
+def test_v2254_panel_mode_and_occupancy_controls(coordinator):
+    c = coordinator
+    c.schedule_save = lambda: None
+    assert c.overview_payload()["panel_ui"] == {"head_mode": True, "head_occupancy": True, "ov_mode": False, "ov_occupancy": False}
+    # a cabin: Mode as buttons on the Overview, no Occupancy in the header; unknown keys are ignored
+    ui = c.set_panel_ui({"ov_mode": True, "head_occupancy": False, "bogus": True})
+    assert ui == {"head_mode": True, "head_occupancy": False, "ov_mode": True, "ov_occupancy": False}
+    assert c.overview_payload()["panel_ui"] == ui
+    stored = c._collect_store_data()["settings"]["panel_ui"]
+    assert stored == ui and json.dumps(stored)
+    assert c._parse_panel_ui(stored) == ui and c._parse_panel_ui(None)["head_mode"] is True

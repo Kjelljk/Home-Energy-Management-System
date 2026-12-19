@@ -1,5 +1,20 @@
 # Changelog
 
+## 2.25.4
+
+### Panel: choose where Mode and Occupancy are shown
+- *Settings → General → Appearance* has two new rows, each with a separate switch for Mode and for
+  Occupancy:
+  - **Menus in the header** – show or hide the Mode and the Occupancy menu at the top of every page.
+    E.g. a cabin: only Mode, and the schedule decides Occupancy without anyone seeing it.
+  - **Buttons on the Overview** – Mode (with the Arrival and Departure times) and / or Occupancy as
+    large buttons on the Overview. There they replace the header menu.
+- These choices are saved in Home Assistant and apply to every user and browser (style and light / dark
+  are still per browser).
+
+### House card
+- The *Away* mode button had no icon (the icon name did not exist); it is now a locked house.
+
 ## 2.25.3
 
 ### House card

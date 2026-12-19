@@ -16,7 +16,7 @@
  *          variables the page uses), bundled Inter font (www/fonts, SIL OFL). Left menu on wide screens,
  *          bottom menu on phones. No external dependencies.
  */
-const PCP_VERSION = "2.25.3";
+const PCP_VERSION = "2.25.4";
 const PCP_IMG = "/power_controller_frontend/img";
 const PCP_FONT = "/power_controller_frontend/fonts/InterVariable.woff2";
 // 2.25.0: series colours are theme tokens (--pc-c0 … --pc-c9, light and dark values in _css)
@@ -29,6 +29,10 @@ const PCP_OCC = {
   home_awake: ["Home & awake", "var(--pc-c2)"], home_office: ["Home office", "var(--pc-c3)"],
   away_work: ["Away", "var(--pc-meas)"], sleep: ["Sleeping", "var(--pc-c9)"], out_of_town: ["Out of town", "var(--pc-base)"],
 };
+// 2.25.4: Mode / Occupancy controls on the panel (server setting panel_ui, the same for every user)
+const PCP_UI_DEFAULTS = { head_mode: true, head_occupancy: true, ov_mode: false, ov_occupancy: false };
+const PCP_MODE_ICON = { Home: "mdi:home", Away: "mdi:home-lock", Arriving: "mdi:home-import-outline" };
+const PCP_OCC_ICON = { home_awake: "mdi:account", sleep: "mdi:sleep", away_work: "mdi:home-export-outline" };
 const PCP_TYPE = { climate_heating: "Heating", climate_hotwater: "Hot water", ev_charger: "EV charger", switch: "Switch", appliance: "Appliance", simple_appliance: "Simple appliance", pipe_heating: "Pipe heating" };
 const PCP_TABS = [["ov", "Overview"], ["pr", "Price"], ["pl", "Plan"], ["di", "Distribution"], ["dv", "Devices"], ["rp", "Reports"], ["se", "Settings"]];
 // 2.25.0: left menu (icons) and a one-line summary under the page title
@@ -134,6 +138,8 @@ const pPh = (d) => (Array.isArray(d?.phases_used) && d.phases_used.length ? d.ph
 const pE = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const pN = (v) => (v === null || v === undefined || v === "" || isNaN(Number(v)) ? null : Number(v));
 const pF = (v, d = 2, fb = "–") => (pN(v) === null ? fb : Number(v).toFixed(d));
+// 2.25.4: time left, e.g. 45 min / 5 h 10 min / 3 days
+const pDur = (h) => { const m = Math.max(0, Math.round(h * 60)); return m < 60 ? `${m} min` : m < 2880 ? `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ""}` : `${Math.round(m / 1440)} days`; };
 const pHH = (d) => `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 /* live power text for a device: controlled = live / granted, not controlled = measured only */
 const pEst = (x) => (["measured", "measured_current", "off", undefined].includes(x.power_source) ? "" : "*");
@@ -478,6 +484,7 @@ class PowerControllerPanel extends HTMLElement {
         <section id="v-ov">
           <h3 class="sec"><span>Now &amp; history</span><small>measured · updates every 10 s · charts: scroll/pinch to zoom, drag to pan, scroll on the left axis to stretch it, double-click to reset</small></h3>
           <div id="safe"></div><div id="steppend"></div>
+          <div class="card mb ovctl" id="ovctl" hidden></div>
           <div class="kpis" id="kpis"></div>
           <div class="card mb" id="stays" hidden></div>
           <div class="row half">
@@ -542,10 +549,15 @@ class PowerControllerPanel extends HTMLElement {
           <div class="card mb"><div class="hd"><div><h2>General</h2><div class="hint">The values you change most often. Changes are saved and the plan is recalculated at once.
             Sensors, devices and zones are under Settings → Devices &amp; services.</div></div>
             <a class="btn" href="/config/integrations/integration/power_controller">Open integration settings</a></div></div>
-          <div class="card mb" id="appear"><div class="hd"><div><h2>Appearance</h2><div class="hint">How this panel looks in this browser. <i>Nordic</i> is Power Controller's own calm light and dark style.
-            <i>Home Assistant theme</i> takes colours, cards and font from your Home Assistant theme. The layout and the chart colours are the same in both.</div></div></div>
+          <div class="card mb" id="appear"><div class="hd"><div><h2>Appearance</h2><div class="hint">How this panel looks. <i>Nordic</i> is Power Controller's own calm light and dark style.
+            <i>Home Assistant theme</i> takes colours, cards and font from your Home Assistant theme. The layout and the chart colours are the same in both.
+            Style and light / dark are kept per browser; the Mode and Occupancy choices apply to everyone.</div></div></div>
             <div class="sfl"><div class="sf"><span>Style</span><span class="sc2">${seg("data-style", "Style", [["nordic", "Nordic"], ["ha", "Home Assistant theme"]])}</span></div>
-            <div class="sf"><span>Light or dark<small id="thmh"></small></span><span class="sc2">${seg("data-theme", "Light or dark", [["auto", "Auto"], ["light", "Light"], ["dark", "Dark"]])}</span></div></div></div>
+            <div class="sf"><span>Light or dark<small id="thmh"></small></span><span class="sc2">${seg("data-theme", "Light or dark", [["auto", "Auto"], ["light", "Light"], ["dark", "Dark"]])}</span></div>
+            <div class="sf"><span>Menus in the header<small>Mode and Occupancy at the top of every page. Turn one off to hide it – e.g. in a cabin, show only Mode and let the schedule decide Occupancy.</small></span>
+              <span class="sc2">${seg("data-ui", "Menus in the header", [["head_mode", "Mode"], ["head_occupancy", "Occupancy"]])}</span></div>
+            <div class="sf"><span>Buttons on the Overview<small>Mode and Occupancy as buttons on the Overview, in place of the header menu there.</small></span>
+              <span class="sc2">${seg("data-ui", "Buttons on the Overview", [["ov_mode", "Mode"], ["ov_occupancy", "Occupancy"]])}</span></div></div></div>
           <div class="setg" id="setg"></div>
           <div class="card mb" id="dlog"><div class="hd"><div><h2>Decision log</h2><div class="hint">What the plan intended, what the distributor granted and what each device did – one line per minute, plus every new plan and every EV start / pause. Download it and hand it over for an evaluation of how Power Controller reaches its targets. The files stay on this Home Assistant (<code>/config/power_controller_log</code>); how many days are kept is set above (<i>Decision Log Days</i>, 0 = off).</div></div></div>
             <div class="dlrow"><label>Days <select id="dldays"><option>1</option><option selected>3</option><option>7</option><option>14</option></select></label>
@@ -695,6 +707,16 @@ class PowerControllerPanel extends HTMLElement {
         this._applyTheme(true);
       }));
     }
+    r.querySelectorAll("[data-ui]").forEach((b) => b.addEventListener("click", () => {
+      if (!this._data) return;
+      const key = b.dataset.ui, val = b.getAttribute("aria-pressed") !== "true";
+      this._data.panel_ui = { ...this._ui(), [key]: val };
+      this._applyUi();
+      if (this._tab === "ov") this._renderCtl(this._data);
+      this._hass.callWS({ type: "power_controller/panel_ui", [key]: val })
+        .then((ui) => { if (this._data) this._data.panel_ui = ui; this._applyUi(); })
+        .catch((err) => this._say(`Could not save: ${err?.message || err}`));
+    }));
     try { if (localStorage.getItem("pc-collapsed") === "1") this.setAttribute("collapsed", ""); } catch (e) { /* private mode */ }
     r.getElementById("collapse").addEventListener("click", () => {
       const c = !this.hasAttribute("collapsed");
@@ -755,6 +777,20 @@ class PowerControllerPanel extends HTMLElement {
     if (h) h.textContent = nordic ? "Auto follows Home Assistant's dark mode" : "Follows your Home Assistant theme";
   }
 
+  _ui() { return { ...PCP_UI_DEFAULTS, ...(this._data?.panel_ui || {}) }; }
+
+  /* 2.25.4: which header menus show – on the Overview, buttons there replace the header menu */
+  _applyUi() {
+    const r = this.shadowRoot, ui = this._ui(), ov = this._tab === "ov";
+    const show = { mode: ui.head_mode && !(ov && ui.ov_mode), occ: ui.head_occupancy && !(ov && ui.ov_occupancy) };
+    for (const k of ["occ", "mode"]) {
+      const dd = r.getElementById(`dd-${k}`); if (!dd) continue;
+      dd.hidden = !show[k];
+      if (!show[k] && this._popOpen === k) this._pop(null);
+    }
+    r.querySelectorAll("[data-ui]").forEach((b) => b.setAttribute("aria-pressed", ui[b.dataset.ui] ? "true" : "false"));
+  }
+
   _setEnt(d, key) {
     for (const g of d?.settings || []) for (const e of g.entities || []) if (e.key === key) return e.id;
     return null;
@@ -787,6 +823,7 @@ class PowerControllerPanel extends HTMLElement {
       + (k.step_locked ? `<span class="pill warn">Step accepted <b>${pF(k.active_step_kw, 0)} kW</b></span>` : "");
     // 2.25.1: when and how the plan was made sits on the date line (the price model is on the Price page)
     r.getElementById("plinfo").textContent = ` · Plan ${solved} · ${(d.plan.solver || "").toUpperCase()} ${pF(d.plan.solve_ms, 0)} ms`;
+    this._applyUi();
     if (this._popOpen) this._renderPop(this._popOpen);
   }
 
@@ -1145,6 +1182,7 @@ class PowerControllerPanel extends HTMLElement {
         : ["Norgespris benefit", k.shadow_benefit_nok === null || k.shadow_benefit_nok === undefined ? (d.shadow?.waiting ? "Starting" : "Off") : `${k.shadow_benefit_nok >= 0 ? "+" : ""}${pNok(k.shadow_benefit_nok)}`, k.shadow_benefit_nok === null || k.shadow_benefit_nok === undefined ? "" : "NOK", "vs. optimised spot this month", null, null, "", te.shadow_benefit],
     ]);
     this._gridDot();
+    this._renderCtl(d);
     this._renderStays(d);
     this._renderLive(d);
     this._renderPhases(d);
@@ -1160,6 +1198,72 @@ class PowerControllerPanel extends HTMLElement {
 
   // 2.25.0: planned arrivals, stays and departures – from the booking calendar, else Mode with its
   // Arrival / Departure times. Hidden when there is nothing planned.
+  /* 2.25.4: Mode / Occupancy buttons on the Overview (Settings → General → Appearance) */
+  _renderCtl(d) {
+    const r = this.shadowRoot, el = r.getElementById("ovctl"), ui = this._ui();
+    if (!el) return;
+    el.hidden = !(ui.ov_mode || ui.ov_occupancy);
+    if (el.hidden) { this._ctlSig = null; return; }
+    const act = r.activeElement;
+    if (act && el.contains(act) && act.tagName === "INPUT") return;              // typing a time: keep the field
+    const mEnt = d.entities?.mode_select, oEnt = d.entities?.occupancy_select;
+    const arrId = this._setEnt(d, "arrival_time"), depId = this._setEnt(d, "departure_time");
+    const arr = this._timeOf(arrId), dep = this._timeOf(depId);
+    const sig = JSON.stringify([ui, d.mode, d.occupancy_selected, d.occupancy, d.occupancy_scheduled, arr?.getTime(), dep?.getTime(),
+      d.booking?.override, d.booking?.next?.start, !!mEnt, !!oEnt]);
+    if (sig === this._ctlSig) return;
+    this._ctlSig = sig;
+    const btn = (attr, val, on, icon, label, help, ok) => `<button type="button" class="cb" ${attr}="${pE(val)}" aria-pressed="${on}" ${ok ? "" : "disabled"} title="${pE(help || "")}">
+      <ha-icon icon="${icon}"></ha-icon><span>${pE(label)}</span></button>`;
+    const now = new Date(d.now);
+    const tf = (id, key, label, v) => {
+      if (!id) return "";
+      const loc = v ? new Date(v.getTime() - v.getTimezoneOffset() * 60000).toISOString().slice(0, 16) : "";
+      const left = v && v > now ? ` · in ${pDur((v - now) / 3600e3)}` : "";
+      return `<label class="ptf"><span>${label}${left}</span><input type="datetime-local" data-dt="${pE(id)}" data-key="${key}" value="${loc}">
+        ${loc ? `<button type="button" class="lnk" data-clr="${key === "arrival_time" ? "arrival" : "departure"}">Clear</button>` : ""}</label>`;
+    };
+    const parts = [];
+    if (ui.ov_mode) {
+      const opts = this._hass?.states?.[mEnt]?.attributes?.options || ["Home", "Away", "Arriving"], help = PCP_OPT_HELP.mode || {};
+      const bk = d.booking && d.booking.read ? `<div class="hint">${d.booking.override ? "Changed by hand – the booking calendar takes over again at the next arrival or departure."
+        : `Follows the booking calendar${d.booking.next ? ` – next stay ${pE(this._bookingText(d.booking.next))}` : ""}.`}</div>` : "";
+      parts.push(`<div class="cg"><div class="lbl">Mode</div><div class="cbs">${opts.map((o) => btn("data-cmode", o, o === d.mode, PCP_MODE_ICON[o] || "mdi:home", o, help[o], !!mEnt)).join("")}</div>
+        ${bk}<div class="ptimes">${tf(arrId, "arrival_time", "Arrival", arr)}${tf(depId, "departure_time", "Departure", dep)}</div></div>`);
+    }
+    if (ui.ov_occupancy) {
+      const labels = d.occupancy_labels || {}, away = d.mode === "Away", help = PCP_OPT_HELP.occupancy_select || {};
+      parts.push(`<div class="cg"><div class="lbl">Occupancy</div><div class="cbs">${Object.entries(labels).map(([k, l]) =>
+        btn("data-cocc", l, d.occupancy_selected === k, PCP_OCC_ICON[k] || "mdi:home", l, help[l], !!oEnt && !away)).join("")}</div>
+        <div class="hint">${away ? "Ignored while Mode is Away." : `Schedule says <b>${pE((PCP_OCC[d.occupancy_scheduled] || ["–"])[0])}</b> · effective now <b>${pE((PCP_OCC[d.occupancy] || ["–"])[0])}</b>`}</div></div>`);
+    }
+    el.innerHTML = `<div class="cgs">${parts.join("")}</div>`;
+    el.querySelectorAll("[data-cmode]").forEach((b) => b.addEventListener("click", () => {
+      if (b.getAttribute("aria-pressed") === "true") return;
+      el.querySelectorAll("[data-cmode]").forEach((x) => x.setAttribute("aria-pressed", x === b ? "true" : "false"));
+      this._call("select", "select_option", { entity_id: mEnt, option: b.dataset.cmode });
+      this._say(`Mode set to ${b.dataset.cmode}. Replanning.`);
+    }));
+    el.querySelectorAll("[data-cocc]").forEach((b) => b.addEventListener("click", () => {
+      if (b.getAttribute("aria-pressed") === "true") return;
+      el.querySelectorAll("[data-cocc]").forEach((x) => x.setAttribute("aria-pressed", x === b ? "true" : "false"));
+      this._call("select", "select_option", { entity_id: oEnt, option: b.dataset.cocc });
+      this._say(`Occupancy set to ${b.dataset.cocc}. Replanning.`);
+    }));
+    el.querySelectorAll("[data-dt]").forEach((inp) => inp.addEventListener("change", () => {
+      const which = inp.dataset.key === "arrival_time" ? "arrival" : "departure";
+      if (inp.value) this._call("datetime", "set_value", { entity_id: inp.dataset.dt, datetime: `${inp.value.replace("T", " ")}:00` });
+      else this._call("power_controller", "clear_time", { which });
+      this._say(`${which === "arrival" ? "Arrival" : "Departure"} time ${inp.value ? "saved" : "cleared"}`);
+      inp.blur();
+    }));
+    el.querySelectorAll("[data-clr]").forEach((b) => b.addEventListener("click", (ev) => {
+      ev.preventDefault();
+      this._call("power_controller", "clear_time", { which: b.dataset.clr });
+      this._say(`${b.dataset.clr === "arrival" ? "Arrival" : "Departure"} time cleared`);
+    }));
+  }
+
   _renderStays(d) {
     const el = this.shadowRoot.getElementById("stays");
     if (!el) return;
@@ -3120,6 +3224,17 @@ class PowerControllerPanel extends HTMLElement {
          phones – the menu ended up far down the page) */
       .dd{position:static}.pop{position:absolute;left:0;right:0;top:calc(100% - 12px);width:auto;max-height:65vh;overflow:auto}}
     @media (prefers-reduced-motion: reduce){.nv,.mi2,.chipb{transition:none}}
+    .ovctl .cgs{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(300px,100%),1fr));gap:16px 28px}
+    .ovctl .lbl{font-size:11px;text-transform:uppercase;letter-spacing:.1em;color:var(--secondary-text-color);font-weight:500;margin-bottom:8px}
+    .ovctl .cbs{display:grid;grid-template-columns:repeat(auto-fit,minmax(92px,1fr));gap:8px}
+    .ovctl .cb{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;min-height:68px;padding:10px 6px;border:1px solid var(--divider-color);border-radius:12px;
+      background:transparent;color:var(--primary-text-color);font:inherit;font-size:13px;cursor:pointer;--mdc-icon-size:24px}
+    .ovctl .cb ha-icon{color:var(--secondary-text-color)}
+    .ovctl .cb[aria-pressed=true]{border-color:var(--primary-color);background:color-mix(in srgb, var(--primary-color) 12%, transparent);font-weight:500}
+    .ovctl .cb[aria-pressed=true] ha-icon{color:var(--primary-color)}
+    .ovctl .cb:disabled{opacity:.45;cursor:default}
+    .ovctl .cb:focus-visible{outline:2px solid var(--primary-color);outline-offset:2px}
+    .ovctl .hint{margin-top:8px}.ovctl .ptimes{margin:12px 0 0;padding:12px 0 0}
     .seg{display:inline-flex;background:var(--pc-soft);border-radius:9px;padding:3px;flex-wrap:wrap}
     .seg button{border:0;background:transparent;color:var(--secondary-text-color);font:inherit;font-size:12.5px;padding:6px 12px;border-radius:7px;cursor:pointer;min-height:32px}
     .seg button[aria-pressed=true],.seg button[aria-selected=true]{background:var(--card-background-color);color:var(--primary-text-color);font-weight:500;box-shadow:0 1px 2px rgba(0,0,0,.1)}
