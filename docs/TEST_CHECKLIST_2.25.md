@@ -121,3 +121,9 @@ Restart Home Assistant after the update and hard-refresh the browser (the panel 
 - [ ] Press it: Mode / Arrival / Departure are set from the calendar at once (Away with the next arrival, or Home with the departure during a stay); the button disappears and *Follows the booking calendar* is shown.
 - [ ] Developer tools → Actions: `power_controller.booking_release` does the same; without a booking calendar it gives an error message.
 - [ ] A non-admin user can press the button on the house card.
+
+## Overview tiles
+- [ ] The coloured bars (This hour, Capacity step, Norgespris left …) are on one line across a row of tiles, also on the Price page and on a narrow screen.
+
+## Text size
+- [ ] The small text (tile labels and subtitles, chart axes, chips, Settings field notes) is easier to read; nothing overlaps or wraps badly – check the tiles, the plan and price charts, the capacity-step ladder, the header menus and a phone.

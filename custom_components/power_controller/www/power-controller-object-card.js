@@ -815,7 +815,7 @@ class PowerControllerObjectCard extends HTMLElement {
       .nm{min-width:0;flex:1;cursor:pointer}
       .nm b{display:block;font-size:14px;font-weight:600;line-height:1.25;overflow-wrap:anywhere;color:var(--ink)}
       .nm span{display:block;font-size:12.5px;color:var(--mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
-      .badge{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:600;border-radius:999px;padding:5px 10px 5px 8px;border:1px solid var(--divider-color);background:var(--soft);color:var(--mut);cursor:pointer;flex:none;white-space:nowrap;--mdc-icon-size:16px}
+      .badge{display:inline-flex;align-items:center;gap:6px;font-size:13px;font-weight:600;border-radius:999px;padding:5px 10px 5px 8px;border:1px solid var(--divider-color);background:var(--soft);color:var(--mut);cursor:pointer;flex:none;white-space:nowrap;--mdc-icon-size:16px}
       .badge[aria-pressed=true]{color:var(--success-color, #43a047);background:color-mix(in srgb, var(--success-color, #43a047) 14%, transparent);border-color:color-mix(in srgb, var(--success-color, #43a047) 40%, transparent)}
       .badge:disabled{cursor:default;opacity:.6}.badge.ro{cursor:default;padding:5px 10px}
       .dist{display:flex;align-items:center;gap:8px;margin-top:10px;font-size:12.5px;padding:7px 10px;border-radius:calc(var(--r) * .7);background:var(--soft);min-width:0}
@@ -829,10 +829,10 @@ class PowerControllerObjectCard extends HTMLElement {
       .meter{height:4px;border-radius:4px;background:var(--soft2);margin-top:6px;overflow:hidden;position:relative}
       .meter i{position:absolute;top:0;bottom:0;left:0;border-radius:4px}
       .strip{margin-top:10px;position:relative}
-      .tipv{position:absolute;z-index:2;pointer-events:none;white-space:nowrap;font-size:11.5px;font-weight:600;padding:3px 7px;border-radius:6px;
+      .tipv{position:absolute;z-index:2;pointer-events:none;white-space:nowrap;font-size:12.5px;font-weight:600;padding:3px 7px;border-radius:6px;
         background:var(--card-background-color, #fff);color:var(--primary-text-color);border:1px solid var(--divider-color);box-shadow:0 2px 6px rgba(0,0,0,.18);transform:translateY(-100%)}
       .tipv[hidden]{display:none}
-      .sh{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:11px;color:var(--mut);margin-bottom:3px}
+      .sh{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:12px;color:var(--mut);margin-bottom:3px}
       .sh span{display:inline-flex;align-items:center;gap:4px;margin-right:8px}.sh b{color:var(--ink);font-weight:600}
       .lb{display:inline-block;width:9px;height:9px;border-radius:2px;background:var(--c)}
       .ll{display:inline-block;width:12px;border-top:2px solid var(--ink)}
@@ -842,7 +842,7 @@ class PowerControllerObjectCard extends HTMLElement {
       svg.chart{display:block;width:100%;height:auto;touch-action:pan-y;cursor:crosshair}
       svg.chart .b{fill:var(--c)}svg.chart .b.now{stroke:var(--ink);stroke-width:1}
       svg.chart .ax{stroke:color-mix(in srgb, var(--primary-text-color) 35%, transparent)}svg.chart .gl{stroke:color-mix(in srgb, var(--primary-text-color) 25%, transparent);stroke-dasharray:2 3}
-      svg.chart .tl{fill:var(--mut);font-size:8.5px}
+      svg.chart .tl{fill:var(--mut);font-size:9.5px}
       svg.chart .spl{fill:none;stroke:var(--ink);stroke-width:1.4;vector-effect:non-scaling-stroke}
       svg.chart .tgl{fill:none;stroke:color-mix(in srgb, var(--success-color, #43a047) 70%, transparent);stroke-width:3;vector-effect:non-scaling-stroke;stroke-linejoin:round}
       svg.chart .ptl{fill:none;stroke:var(--info-color, #039be5);stroke-width:1.4;stroke-dasharray:3 2;vector-effect:non-scaling-stroke}
@@ -851,10 +851,10 @@ class PowerControllerObjectCard extends HTMLElement {
       details.gov summary{cursor:pointer;font-weight:600;color:var(--ink)}
       .gv{display:grid;grid-template-columns:1fr auto;gap:4px 12px;margin:8px 0 6px;font-variant-numeric:tabular-nums}
       .gv span{color:var(--mut)}
-      .gv.evlog{font-size:12px;border-top:1px solid var(--divider-color,rgba(127,127,127,.2));padding-top:6px}
+      .gv.evlog{font-size:13px;border-top:1px solid var(--divider-color,rgba(127,127,127,.2));padding-top:6px}
       .gv.evlog b{font-weight:500;text-align:right}
-      .sl{display:flex;justify-content:space-between;font-size:10.5px;color:var(--mut);margin-top:3px}
-      .nxt,.hint{font-size:12px;color:var(--mut)}
+      .sl{display:flex;justify-content:space-between;font-size:11.5px;color:var(--mut);margin-top:3px}
+      .nxt,.hint{font-size:13px;color:var(--mut)}
       .nxt{margin-top:6px}.nxt b{color:var(--ink);font-weight:600}
       .feat{display:flex;flex-direction:column;gap:8px;margin-top:10px}
       .seg{display:flex;gap:6px;background:var(--soft);border-radius:calc(var(--r) * .9)}
@@ -864,7 +864,7 @@ class PowerControllerObjectCard extends HTMLElement {
       .stp{display:flex;align-items:center;height:44px;border-radius:calc(var(--r) * .9);background:var(--soft);padding:0 4px}
       .stp button{width:40px;height:40px;border:0;background:transparent;color:var(--ink);font-size:20px;cursor:pointer;border-radius:10px}
       .stp output{flex:1;text-align:center;font-size:14px;color:var(--ink);font-variant-numeric:tabular-nums}
-      .stp output small{display:block;font-size:10.5px;color:var(--mut);line-height:1.1}
+      .stp output small{display:block;font-size:11.5px;color:var(--mut);line-height:1.1}
       .sel{display:flex;align-items:center;gap:10px;height:44px;border-radius:calc(var(--r) * .9);background:var(--soft);padding:0 12px;color:var(--mut);--mdc-icon-size:18px}
       .sel{min-width:0;max-width:100%;box-sizing:border-box}
       .sel select,.sel input{flex:1;width:100%;border:0;background:transparent;font:inherit;font-size:14px;padding:0;color:var(--ink);min-width:0;color-scheme:inherit}
@@ -873,7 +873,7 @@ class PowerControllerObjectCard extends HTMLElement {
       .sel:has(select)::after{content:'';border:5px solid transparent;border-top-color:var(--mut);margin-top:5px}
       .row2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px}
       .acts{display:flex;gap:8px;align-items:center;justify-content:space-between;margin-top:10px;flex-wrap:wrap}
-      .pn{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:600;border-radius:999px;padding:6px 12px;cursor:pointer;border:1px solid var(--divider-color);background:transparent;color:var(--mut);--mdc-icon-size:14px}
+      .pn{display:inline-flex;align-items:center;gap:6px;font-size:13px;font-weight:600;border-radius:999px;padding:6px 12px;cursor:pointer;border:1px solid var(--divider-color);background:transparent;color:var(--mut);--mdc-icon-size:14px}
       .pn[aria-pressed=true]{background:var(--warning-color, #ffa600);border-color:var(--warning-color, #ffa600);color:#fff}
       .pn:disabled{opacity:.5;cursor:default}
       .socb{height:10px;border-radius:6px;background:var(--soft2);position:relative;overflow:hidden;margin-top:2px}
@@ -891,13 +891,13 @@ class PowerControllerObjectCard extends HTMLElement {
       .evwarn{display:flex;gap:8px;align-items:flex-start;font-size:12.5px;line-height:1.4;padding:8px 10px;border-radius:calc(var(--r) * .7);
         color:var(--ink);background:color-mix(in srgb, var(--warning-color, #ffa600) 14%, transparent);border:1px solid color-mix(in srgb, var(--warning-color, #ffa600) 45%, transparent);--mdc-icon-size:18px}
       .evwarn ha-icon{color:var(--warning-color, #ffa600);flex:none}
-      .sensh{font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:var(--mut);margin-top:2px}
+      .sensh{font-size:12px;text-transform:uppercase;letter-spacing:.05em;color:var(--mut);margin-top:2px}
       .sensl{display:flex;flex-direction:column}
       .sens{display:flex;justify-content:space-between;align-items:center;gap:10px;width:100%;text-align:left;font:inherit;font-size:12.5px;color:var(--ink);
         background:transparent;border:0;border-top:1px solid var(--divider-color);padding:5px 2px;cursor:pointer}
-      .sens span{min-width:0;color:var(--mut)}.sens small{display:block;font-size:10.5px;font-family:ui-monospace,Consolas,monospace;overflow-wrap:anywhere;opacity:.85}
+      .sens span{min-width:0;color:var(--mut)}.sens small{display:block;font-size:11.5px;font-family:ui-monospace,Consolas,monospace;overflow-wrap:anywhere;opacity:.85}
       .sens b{font-weight:600;text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}.sens b.bad{color:var(--error-color, #db4437)}
-      .chip2{display:inline-flex;align-items:center;gap:6px;font:inherit;font-size:12px;border-radius:999px;padding:6px 11px;cursor:pointer;border:1px solid var(--divider-color);background:transparent;color:var(--mut);--mdc-icon-size:15px}
+      .chip2{display:inline-flex;align-items:center;gap:6px;font:inherit;font-size:13px;border-radius:999px;padding:6px 11px;cursor:pointer;border:1px solid var(--divider-color);background:transparent;color:var(--mut);--mdc-icon-size:15px}
       .chip2:disabled{opacity:.45;cursor:default}
       .chip2[aria-pressed=true]{color:var(--c);border-color:color-mix(in srgb, var(--c) 50%, transparent);background:color-mix(in srgb, var(--c) 12%, transparent);font-weight:600}
       .sel.dim{opacity:.5}
