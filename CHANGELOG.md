@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.25.2
+
+### Booking calendar: 30 days ahead
+- The booking calendar is read 30 days ahead (was 4), so the coming stays show up on the Overview, the
+  house card and *Settings → Presence* well in advance, and the Arrival time is set as soon as the next
+  stay is known. The plan still uses the stays in its 72 hours.
+
 ## 2.25.1
 
 ### New house card

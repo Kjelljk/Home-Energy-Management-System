@@ -16,7 +16,7 @@
  *          variables the page uses), bundled Inter font (www/fonts, SIL OFL). Left menu on wide screens,
  *          bottom menu on phones. No external dependencies.
  */
-const PCP_VERSION = "2.25.1";
+const PCP_VERSION = "2.25.2";
 const PCP_IMG = "/power_controller_frontend/img";
 const PCP_FONT = "/power_controller_frontend/fonts/InterVariable.woff2";
 // 2.25.0: series colours are theme tokens (--pc-c0 … --pc-c9, light and dark values in _css)

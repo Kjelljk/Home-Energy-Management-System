@@ -1563,7 +1563,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "override": self.booking_override,
                 "now": "gap" if cur is not None and cur.in_gap(now) else ("stay" if cur is not None else "empty"),
                 "current": cur.to_dict() if cur else None, "next": nxt.to_dict() if nxt else None,
-                "blocks": [b.to_dict() for b in (self.booking_blocks or []) if b.end > now][:8]}
+                "blocks": [b.to_dict() for b in (self.booking_blocks or []) if b.end > now][:20]}
 
     # ------------------------------------------------------------------ pipe heating (2.25.0)
     def pipe_cfg(self, d: dict) -> dict[str, Any]:

@@ -805,7 +805,9 @@ Without a booking calendar nothing changes.
   next arrival.
 - **All-day events** are a stay from 12:00 on the first day to 16:00 on the last day. Change the two
   times on the hub. Events with times are used as they are.
-- The calendar is read every 5 minutes. The plan covers **all** stays in the next 72 hours, not only
+- The calendar is read every 5 minutes, **30 days ahead** (2.25.2; before: 4 days). Stays in that
+  period are listed on the Overview, the house card and *Settings → Presence*, and the Arrival time is
+  set as soon as the next stay is known. The plan covers **all** stays in the next 72 hours, not only
   the next one.
 - **By hand:** changing Mode, Arrival or Departure (on the panel, the select or the presence input) lasts
   until the next arrival or departure, or until the current or next stay is changed in the calendar.

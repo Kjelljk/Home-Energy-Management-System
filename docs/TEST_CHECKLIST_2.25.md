@@ -81,3 +81,8 @@ Restart Home Assistant after the update and hard-refresh the browser (the panel 
 - [ ] Phone: the Occupancy and Mode menus open right under the header, fully visible.
 - [ ] No *Price model* / *Plan* pill; the date line ends with *· Plan hh:mm · solver n ms*.
 - [ ] EV card: current limit, target SoC and *Ready by* are shown without opening *Details*.
+
+# 2.25.2
+
+## Booking calendar
+- [ ] Booking calendar: a booking 2–4 weeks ahead is listed on the Overview, the house card and Settings → Presence within 5 minutes; with no stay now, the Arrival time is that booking's start.
