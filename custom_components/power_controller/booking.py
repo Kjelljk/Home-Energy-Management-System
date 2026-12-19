@@ -23,7 +23,7 @@ DEFAULT_ALLDAY_DEPARTURE = "16:00"
 DEFAULT_ECO_GAP_H = 12.0
 FETCH_INTERVAL_S = 300          # read the calendar every 5 minutes
 FETCH_BACK_DAYS = 1             # events that started before now (a stay in progress)
-FETCH_AHEAD_DAYS = 4            # the 72-hour plan plus a margin
+FETCH_AHEAD_DAYS = 30           # 2.25.2: the lists show 30 days ahead; the planner uses its own 72 h
 
 
 @dataclass(frozen=True)

@@ -14,7 +14,7 @@
  *   show_plan: true         # the plan for the next 24 h
  *   show_times: true        # Departure / Arrival fields
  */
-const PCH_VERSION = "2.25.1";
+const PCH_VERSION = "2.25.2";
 const PCH_MODE = {
   Home: ["mdi:home", "Home", "Normal comfort by the house schedule."],
   Away: ["mdi:airplane", "Away", "Out of town: heating at the out-of-town temperature, no hot water for comfort."],
