@@ -16,7 +16,7 @@
  *          variables the page uses), bundled Inter font (www/fonts, SIL OFL). Left menu on wide screens,
  *          bottom menu on phones. No external dependencies.
  */
-const PCP_VERSION = "2.25.4";
+const PCP_VERSION = "2.25.5";
 const PCP_IMG = "/power_controller_frontend/img";
 const PCP_FONT = "/power_controller_frontend/fonts/InterVariable.woff2";
 // 2.25.0: series colours are theme tokens (--pc-c0 … --pc-c9, light and dark values in _css)
@@ -484,8 +484,8 @@ class PowerControllerPanel extends HTMLElement {
         <section id="v-ov">
           <h3 class="sec"><span>Now &amp; history</span><small>measured · updates every 10 s · charts: scroll/pinch to zoom, drag to pan, scroll on the left axis to stretch it, double-click to reset</small></h3>
           <div id="safe"></div><div id="steppend"></div>
-          <div class="card mb ovctl" id="ovctl" hidden></div>
           <div class="kpis" id="kpis"></div>
+          <div class="card mb ovctl" id="ovctl" hidden></div>
           <div class="card mb" id="stays" hidden></div>
           <div class="row half">
             <div class="card"><div class="hd"><div><h2>Power per device · last hour</h2><div class="hint">kW, measured, stacked by plan priority (1 at the bottom). "Other" = grid − controllable devices. Live values in the legend.</div></div></div>
@@ -556,7 +556,7 @@ class PowerControllerPanel extends HTMLElement {
             <div class="sf"><span>Light or dark<small id="thmh"></small></span><span class="sc2">${seg("data-theme", "Light or dark", [["auto", "Auto"], ["light", "Light"], ["dark", "Dark"]])}</span></div>
             <div class="sf"><span>Menus in the header<small>Mode and Occupancy at the top of every page. Turn one off to hide it – e.g. in a cabin, show only Mode and let the schedule decide Occupancy.</small></span>
               <span class="sc2">${seg("data-ui", "Menus in the header", [["head_mode", "Mode"], ["head_occupancy", "Occupancy"]])}</span></div>
-            <div class="sf"><span>Buttons on the Overview<small>Mode and Occupancy as buttons on the Overview, in place of the header menu there.</small></span>
+            <div class="sf"><span>Buttons on the Overview<small>Mode and Occupancy as buttons on the Overview. They replace the header menu on every page.</small></span>
               <span class="sc2">${seg("data-ui", "Buttons on the Overview", [["ov_mode", "Mode"], ["ov_occupancy", "Occupancy"]])}</span></div></div></div>
           <div class="setg" id="setg"></div>
           <div class="card mb" id="dlog"><div class="hd"><div><h2>Decision log</h2><div class="hint">What the plan intended, what the distributor granted and what each device did – one line per minute, plus every new plan and every EV start / pause. Download it and hand it over for an evaluation of how Power Controller reaches its targets. The files stay on this Home Assistant (<code>/config/power_controller_log</code>); how many days are kept is set above (<i>Decision Log Days</i>, 0 = off).</div></div></div>
@@ -779,10 +779,10 @@ class PowerControllerPanel extends HTMLElement {
 
   _ui() { return { ...PCP_UI_DEFAULTS, ...(this._data?.panel_ui || {}) }; }
 
-  /* 2.25.4: which header menus show – on the Overview, buttons there replace the header menu */
+  /* 2.25.4: which header menus show; 2.25.5: buttons on the Overview replace the header menu on every page */
   _applyUi() {
-    const r = this.shadowRoot, ui = this._ui(), ov = this._tab === "ov";
-    const show = { mode: ui.head_mode && !(ov && ui.ov_mode), occ: ui.head_occupancy && !(ov && ui.ov_occupancy) };
+    const r = this.shadowRoot, ui = this._ui();
+    const show = { mode: ui.head_mode && !ui.ov_mode, occ: ui.head_occupancy && !ui.ov_occupancy };
     for (const k of ["occ", "mode"]) {
       const dd = r.getElementById(`dd-${k}`); if (!dd) continue;
       dd.hidden = !show[k];

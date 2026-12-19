@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.25.5
+
+### Panel: Mode and Occupancy buttons
+- The Mode / Occupancy buttons on the Overview are now under the tiles, above *Arrivals, stays &
+  departures*.
+- With the buttons on, the header menu for the same control is hidden on **every** page (it was only
+  hidden on the Overview).
+
 ## 2.25.4
 
 ### Panel: choose where Mode and Occupancy are shown

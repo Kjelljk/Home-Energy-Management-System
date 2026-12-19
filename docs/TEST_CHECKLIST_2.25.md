@@ -107,3 +107,9 @@ Restart Home Assistant after the update and hard-refresh the browser (the panel 
 - [ ] *Buttons on the Overview* Mode: buttons with Arrival / Departure at the top of the Overview, and no Mode menu in the header there (other pages keep it). The same for Occupancy (disabled while Away).
 - [ ] The choices survive a restart and are the same in another browser / for another admin user.
 - [ ] Typing a time in the Overview's Arrival field is not lost by the 10-s update.
+
+# 2.25.5
+
+## Mode and Occupancy buttons
+- [ ] The Overview buttons are under the tiles and above *Arrivals, stays & departures*.
+- [ ] With *Buttons on the Overview* Mode on, no Mode menu in the header on any page (Price, Plan, Settings …); the same for Occupancy. Turning the buttons off brings the menu back (if *Menus in the header* is on).
