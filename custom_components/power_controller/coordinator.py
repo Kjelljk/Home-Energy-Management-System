@@ -1551,7 +1551,9 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if self.mode == GridMode.HOME:
                 self.mode = GridMode.AWAY
             self.arrival_time = nxt.start if nxt else None
-            self.departure_time = None
+            # 2.25.7: the next stay's departure too (Away ignores it; at the arrival Mode turns Home and
+            # the departure is already right)
+            self.departure_time = nxt.end if nxt else None
         _LOGGER.info("Booking calendar: mode %s, arrival %s, departure %s", self.mode.value,
                      self.arrival_time, self.departure_time)
         self.schedule_save()

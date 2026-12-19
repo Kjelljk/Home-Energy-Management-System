@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.25.7
+
+### Booking calendar: departure of the next stay
+- Between stays, the Departure time is now set from the next stay too (its end), not only the Arrival
+  time. While Mode is *Away* the departure is not used; at the arrival Mode turns *Home* and the
+  departure is already right.
+- Moving only the end of the next stay in the calendar now updates the Departure time as well.
+- After updating, the first calendar read sets Mode, Arrival and Departure from the calendar once (also if
+  they were changed by hand).
+
 ## 2.25.6
 
 ### Booking calendar: follow the calendar again

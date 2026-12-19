@@ -808,11 +808,12 @@ For a cabin, a holiday home or a house that is rented out, choose a `calendar` e
 calendar* on the hub. Every event is one **stay**: its start is the arrival and its end the departure.
 Without a booking calendar nothing changes.
 
-- **Before a stay:** Mode *Away*, and the Arrival time is the stay's start. The house heats up so it
+- **Before a stay:** Mode *Away*, the Arrival time is the stay's start and the Departure time its end
+  (2.25.7). The house heats up so it
   is warm (comfort, by the house schedule) at the arrival, as with Mode *Arriving*.
 - **During a stay:** Mode *Home*, and the Departure time is the stay's end. The house schedule decides
   comfort, eco and sleep.
-- **After a stay:** Mode *Away* again, with the next stay's start as Arrival.
+- **After a stay:** Mode *Away* again, with the next stay's start as Arrival and its end as Departure.
 - **Overlapping stays** count as one stay.
 - **Two stays close together:** if the gap is shorter than *gap kept at eco* (12 h by default), the
   house is not set to Away in between. It is kept at eco, as *Away at work*, and is warm again for the
