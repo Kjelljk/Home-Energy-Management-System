@@ -534,8 +534,8 @@ Mode and for Occupancy. These are saved in Home Assistant and apply to everyone:
 - **Menus in the header** – turn one off to hide its menu on every page. In a cabin, for example, show
   only Mode and let the house schedule decide Occupancy without anyone seeing it.
 - **Buttons on the Overview** – Mode (with the Arrival and Departure times) and / or Occupancy as large
-  buttons at the top of the Overview. On the Overview they replace the header menu; the other pages
-  keep the menu (if it is on).
+  buttons on the Overview, under the tiles and above *Arrivals, stays & departures*. They replace the
+  header menu on every page (2.25.5; before, only on the Overview).
 
 ### Overview
 KPIs (grid power, hour allowance, energy this hour, projection, capacity step, price now), live power

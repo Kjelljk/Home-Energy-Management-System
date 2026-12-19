@@ -16,7 +16,7 @@
  *   show_plan: true         # the plan for the next 24 h
  * A visual editor is included (2.25.3).
  */
-const PCH_VERSION = "2.25.4";
+const PCH_VERSION = "2.25.5";
 const PCH_MODE = {
   Home: ["mdi:home", "Home", "Normal comfort by the house schedule."],
   Away: ["mdi:home-lock", "Away", "Out of town: heating at the out-of-town temperature, no hot water for comfort."],
