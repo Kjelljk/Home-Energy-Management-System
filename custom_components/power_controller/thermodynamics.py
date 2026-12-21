@@ -10,6 +10,7 @@ HISTORY_POINTS = 7 * 24          # one point per hour, 7 days
 ALPHA_MIN, ALPHA_MAX = 0.05, 10.0    # °C per kWh  (heat capacity 20 … 0.1 kWh/°C)
 BETA_MIN, BETA_MAX = 0.002, 0.50     # 1/h         (time constant 500 … 2 h)
 LIMIT_TOL = 1.02                     # within 2 % of a bound counts as "at the limit"
+PLAUSIBLE_FACTOR = 8.0               # 2.26.0: a learned heat response this far from the start value is not trusted
 ERR_EMA_WEIGHT = 0.05            # smoothing of the prediction error
 
 
@@ -110,9 +111,23 @@ class ThermalZoneModel:
                 or self.beta <= BETA_MIN * LIMIT_TOL or self.beta >= BETA_MAX / LIMIT_TOL)
 
     @property
+    def implausible(self) -> bool:
+        """2.26.0: the learned response to heat (alpha) is many times weaker or stronger than the start
+        value. A sensor with whole-degree steps that lags the heater teaches "heat does nothing"; the
+        plan then books full power all day and still expects the room to cool. Not trusted."""
+        if self.manual or self.samples < 30 or not self.seed_alpha:
+            return False
+        ratio = self.alpha / float(self.seed_alpha)
+        return ratio < 1.0 / PLAUSIBLE_FACTOR or ratio > PLAUSIBLE_FACTOR
+
+    @property
+    def unreliable(self) -> bool:
+        return self.at_limit or self.implausible
+
+    @property
     def plan_params(self) -> tuple[float, float]:
         """(alpha, beta) the planner uses: the learned values, or the start values while unreliable."""
-        if self.at_limit:
+        if self.unreliable:
             return float(self.seed_alpha), float(self.seed_beta)
         return self.alpha, self.beta
 
@@ -120,7 +135,7 @@ class ThermalZoneModel:
     def status(self) -> str:
         if self.frozen:
             return "manual"
-        if self.at_limit:
+        if self.unreliable:
             return "unreliable"
         if self.samples < 30:
             return "learning"
@@ -260,6 +275,7 @@ class ThermalZoneModel:
             "samples": self.samples, "skipped": self.skipped, "last_update": self.last_update,
             "err_ema_c": None if self.err_ema_c is None else round(self.err_ema_c, 3),
             "status": self.status, "frozen": self.frozen, "manual": self.manual, "at_limit": self.at_limit,
+            "implausible": self.implausible,
             "history": [[h[0], derived_parameters(h[1], h[2])["heat_loss_w_per_c"],
                          derived_parameters(h[1], h[2])["time_constant_h"], h[3]] for h in self.history],
         }

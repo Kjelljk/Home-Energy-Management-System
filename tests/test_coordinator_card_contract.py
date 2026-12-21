@@ -2417,3 +2417,94 @@ def test_v2256_manual_change_released_back_to_the_booking_calendar(coordinator):
     assert c.booking_override is False and c.mode == GridMode.AWAY and c.arrival_time == h(2) and c.departure_time == h(10)
     assert c.plan_stays() == [(h(2), h(10))] and changed == [{"immediate": True}]
     assert c.booking_payload()["override"] is False
+
+
+def test_v2260_uncontrolled_load_blocks_a_running_heater(coordinator):
+    """The rest of the house uses the hour budget: the heater is set to eco instead of running on top."""
+    import asyncio
+    from custom_components.power_controller import coordinator as cmod
+    c = coordinator
+
+    class _St:
+        def __init__(self, s, unit="kW", **attrs):
+            self.state, self.last_updated, self.last_changed = str(s), NOW, NOW - timedelta(hours=1)
+            self.attributes = {"unit_of_measurement": unit, **attrs}
+    st = {"sensor.grid": _St(2.0), "sensor.hp_kw": _St(1.5)}
+    old_get = c.hass.states.get
+    c.hass.states = type("S", (), {"get": staticmethod(lambda e: st.get(e) or old_get(e))})()
+    c.hub_entry.data["active_power_sensor"] = "sensor.grid"
+    c.device_entries["HP"].data.update(power_sensor="sensor.hp_kw", heater_kind="on_off")
+    c.hass.async_create_task = lambda x: x.close()
+    c.schedule_save = lambda: None
+    c.committed.update(HP=True, EV=False)
+    c.plans_15m = {**c.plans_15m, "HP": [1.5] * 72}
+    calls = []
+
+    async def _call(domain, service, data, blocking=False):
+        calls.append((service, data))
+        return True
+    c._safe_call = _call
+    clock = {"t": NOW}
+    real = cmod.dt_util.now, cmod.dt_util.utcnow
+    cmod.dt_util.now = cmod.dt_util.utcnow = lambda: clock["t"]
+    try:
+        def run(minutes):
+            for _ in range(minutes * 6):
+                clock["t"] += timedelta(seconds=10)
+                for x in st.values():
+                    x.last_updated = clock["t"]
+                asyncio.run(c._async_update_data())
+        run(2)
+        assert c.allocations["HP"].allowed_kw == 1.5 and c.uncontrolled_kw == pytest.approx(0.5)
+        calls.clear()
+        st["sensor.grid"] = _St(8.5)                                   # 7 kW outside Power Controller
+        run(6)
+        assert c.allocations["HP"].reason == "blocked" and c.uncontrolled_kw == pytest.approx(7.0)
+        temps = [d["temperature"] for s, d in calls if s == "set_temperature"]
+        assert temps and temps[-1] == 18.0                             # eco
+    finally:
+        cmod.dt_util.now, cmod.dt_util.utcnow = real
+
+
+def test_v2260_running_appliance_is_on_time_in_the_hh59_plan(coordinator):
+    from custom_components.power_controller import coordinator as cmod
+    from custom_components.power_controller.appliance_model import ApplianceModel
+    c = coordinator
+    c.appliances["W"] = ApplianceModel("W", default_kwh=2.0, default_duration_h=2.0)
+    c.appliance_status = lambda eid, now=None: {"state_class": "running", "program": None, "start_at": None,
+                                                "remaining_h": 1.0, "progress": None}
+    real = cmod.dt_util.now
+    cmod.dt_util.now = lambda: NOW.replace(minute=59)
+    try:
+        c.occ_start = NOW.replace(minute=0) + timedelta(hours=1)      # the plan starts with the next hour
+        load = c.appliance_expected_15m("W")
+    finally:
+        cmod.dt_util.now = real
+    assert load[0] > 0.5 and load[3] > 0.5 and load[4] == 0.0
+
+
+def test_v2260_residence_type_order_and_ev_ready_by_departure(coordinator):
+    from custom_components.power_controller import coordinator as cmod
+    c = coordinator
+
+    def order():
+        g = next(g for g in c.overview_payload()["settings"] if g["title"] == "House")
+        return [e["key"] for e in g["entities"] if e["key"].endswith("_time")]
+    real = cmod.dt_util.now
+    cmod.dt_util.now = lambda: NOW
+    try:
+        c.mode, c.departure_time = cmod.GridMode.HOME, NOW + timedelta(hours=20)
+        assert c.overview_payload()["residence"] == c.house_payload()["residence"] == "primary"
+        assert order() == ["departure_time", "arrival_time"]
+        c.ev_deadline_enabled["EV"] = False
+        assert c._device_spec("EV", {})["finish_by"] is None
+        c.hub_entry.data["residence_type"] = "part_time"
+        assert c.overview_payload()["residence"] == c.house_payload()["residence"] == "part_time"
+        assert order() == ["arrival_time", "departure_time"]
+        assert c._device_spec("EV", {})["finish_by"] == NOW + timedelta(hours=20)
+        c.ev_deadline_enabled["EV"] = True                             # an own Ready by time wins
+        assert c._device_spec("EV", {})["finish_by"] == c.finish_by["EV"]
+        c.ev_deadline_enabled["EV"], c.departure_time = False, NOW - timedelta(hours=1)
+        assert c._device_spec("EV", {})["finish_by"] is None
+    finally:
+        cmod.dt_util.now = real

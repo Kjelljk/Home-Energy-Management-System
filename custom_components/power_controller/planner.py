@@ -59,12 +59,23 @@ from .const import (
 AMPS_PER_KW = 1000.0 / NOMINAL_VOLTAGE_IT
 EV_MIN_SOC_WEIGHT_RANK = 0          # minimum state of charge is as important as Priority now
 EV_FREE_WAIT_H = 24.0               # no delay cost for the first 24 hours (EV without deadline)
+# 2.26.0: a charge that needs more than one cheap night waits for the next one too: up to 48 h only a
+# small part of the delay cost counts (sooner is still better), the full cost after that
+EV_SOFT_WAIT_H = 48.0
+EV_SOFT_WAIT_SHARE = 0.2
+WARMUP_LOOKAHEAD_H = 3.0           # 2.26.0: see _heating_setpoints
 DEFAULT_EV_DELAY_PENALTY = 0.02     # NOK per kWh per hour of delay when the EV has no deadline
 
 
 def priority_weight(rank: int) -> float:
     """NOK penalty per unit of unmet requirement (°C·h or kWh). Rank 0 = Priority Now."""
     return 5.0 * (2.0 ** max(0, 10 - int(rank)))
+
+
+def ev_delay_cost(hours_ahead: float, penalty: float) -> float:
+    """NOK per kWh for charging ``hours_ahead`` from now (EV without a deadline)."""
+    soft = min(max(0.0, hours_ahead - EV_FREE_WAIT_H), EV_SOFT_WAIT_H - EV_FREE_WAIT_H)
+    return penalty * (EV_SOFT_WAIT_SHARE * soft + max(0.0, hours_ahead - EV_SOFT_WAIT_H))
 
 
 def ev_loss_shares(dev: dict, t_out: list[float], H: int, dt: float) -> list[float]:
@@ -455,14 +466,22 @@ class EnergyPlanner:
         arrival_time: datetime | None,
         departure_time: datetime | None,
     ) -> GridMode:
-        """Away/Arriving lasts until arrival; in Home, departure is used for *planning* only."""
+        """Away/Arriving lasts until arrival; in Home, departure is used for *planning* only.
+
+        2.26.0: both times count when they follow each other: a trip (Home, departure, later arrival)
+        ends at the arrival, a stay (Away, arrival, later departure) ends at the departure. A second
+        time that lies before the first one is an old one and is ignored."""
         if base_mode in (GridMode.AWAY, GridMode.ARRIVING):
-            if arrival_time is not None and hour_ts >= arrival_time:
-                return GridMode.HOME
-            return GridMode.AWAY
-        if departure_time is not None and hour_ts >= departure_time:
-            return GridMode.AWAY
-        return GridMode.HOME
+            if arrival_time is None or hour_ts < arrival_time:
+                return GridMode.AWAY
+            if departure_time is not None and departure_time > arrival_time and hour_ts >= departure_time:
+                return GridMode.AWAY
+            return GridMode.HOME
+        if departure_time is None or hour_ts < departure_time:
+            return GridMode.HOME
+        if arrival_time is not None and arrival_time > departure_time and hour_ts >= arrival_time:
+            return GridMode.HOME
+        return GridMode.AWAY
 
     def _away_mask(self, now, H, mode, arrival_time, departure_time, dt: float = 1.0,
                    stays: list[tuple[datetime, datetime]] | None = None) -> list[bool]:
@@ -549,8 +568,8 @@ class EnergyPlanner:
             if DeviceType(dev["device_type"]) == DeviceType.EV_CHARGER and dev.get("finish_by") is None:
                 # no deadline: charge as cheaply as possible, but sooner is better
                 # waiting is free within the first 24 h (cheapest hours tonight/tomorrow are
-                # used as they are); only waiting beyond 24 h costs a little per kWh and hour
-                costs = [c + ev_delay_penalty * max(0.0, t * dt - EV_FREE_WAIT_H) * dt for t, c in enumerate(costs)]
+                # used as they are), nearly free up to 48 h, then it costs per kWh and hour
+                costs = [c + ev_delay_cost(t * dt, ev_delay_penalty) * dt for t, c in enumerate(costs)]
             p_idx[dev["entry_id"]] = V.add(H, cost=costs, ub=p_nom)
 
         def ub_zero(eid: str, t: int) -> None:
@@ -788,7 +807,8 @@ class EnergyPlanner:
             for d in zdevs:
                 eid = d["entry_id"]
                 result.predicted_temps[eid] = [round(v, 2) for v in temps]
-                result.setpoints[eid] = self._heating_setpoints(result.plans[eid], meta["req"], temps)
+                result.setpoints[eid] = self._heating_setpoints(
+                    result.plans[eid], meta["req"], temps, float(d.get("nominal_power_kw", 1.0)), spp)
             miss = sum(x[meta["s_lo"] + t] + (x[meta["s_firm"] + t] if meta.get("s_firm") is not None else 0.0)
                        for t in range(H))
             result.unmet[f"zone:{zid}"] = round(float(miss) * dt, 3)
@@ -1169,12 +1189,28 @@ class EnergyPlanner:
         return out
 
     @staticmethod
-    def _heating_setpoints(plan, req, temps) -> list[float]:
+    def _heating_setpoints(plan, req, temps, p_nom: float | None = None, spp: int = 1) -> list[float]:
         """Planned heat -> setpoint = predicted temperature (warm-up / pre-heat), else slot target.
 
         2.15.1: not capped at target + MAX_PREHEAT_C any more – a warm-up from eco to comfort
         needs the comfort temperature as setpoint, or an on/off thermostat never switches on.
-        The planner's upper temperature bound keeps the predicted temperature sensible."""
+        The planner's upper temperature bound keeps the predicted temperature sensible.
+
+        2.26.0: full power for a higher target within WARMUP_LOOKAHEAD_H that the plan does not expect
+        to reach: the setpoint is that target. The predicted temperature could lie at or below the
+        room's temperature now, and the heater's own thermostat then never switched on."""
+        look = int(WARMUP_LOOKAHEAD_H * spp)
+
+        def warmup_target(t: int) -> float | None:
+            if not p_nom or not plan[t] or plan[t] < 0.95 * p_nom:
+                return None
+            top = req[t]
+            for j in range(t + 1, min(len(plan), t + look + 1)):
+                top = max(top, req[j])
+                if not plan[j] or plan[j] < 0.95 * p_nom:
+                    break
+            return top if top > req[t] and top > max(temps[t:min(len(plan), t + look + 1)]) + 0.25 else None
+
         out = []
         for t, p in enumerate(plan):
             target = req[t]
@@ -1197,6 +1233,10 @@ class EnergyPlanner:
                 t = j
             else:
                 t += 1
+        for t in range(len(out)):
+            top = warmup_target(t)
+            if top is not None:
+                out[t] = max(out[t], round(top * 2.0) / 2.0)
         return out
 
     @staticmethod

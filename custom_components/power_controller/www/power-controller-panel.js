@@ -16,7 +16,7 @@
  *          variables the page uses), bundled Inter font (www/fonts, SIL OFL). Left menu on wide screens,
  *          bottom menu on phones. No external dependencies.
  */
-const PCP_VERSION = "2.25.7";
+const PCP_VERSION = "2.26.0";
 const PCP_IMG = "/power_controller_frontend/img";
 const PCP_FONT = "/power_controller_frontend/fonts/InterVariable.woff2";
 // 2.25.0: series colours are theme tokens (--pc-c0 … --pc-c9, light and dark values in _css)
@@ -82,8 +82,10 @@ const PCP_HELP = {
   ev_loss_cold: "The same at −10 °C (in between it is interpolated from the outdoor forecast). Right after plug-in the battery is still warm from driving: the warm value is used, moving to the cold one over 3 hours without charging.",
   comfort_tolerance: "How far below the comfort temperature a room may be when a comfort period starts (and during it). Below that the plan pays a very high price, so the warm-up starts early enough even when the morning hours are dear. Within the tolerance the room's priority decides. Smaller = warmer mornings, more energy.",
   ev_min_block: "EV charging blocks shorter than this are always merged into the next block, whatever the price (a short block spends much of its energy warming the battery). A charge smaller than one block stays one short block, and a running charge with little left goes on to the target. 0 = off.",
-  ev_delay_penalty: "For EVs without a deadline. Waiting is free for the first 24 hours (the cheapest hours tonight/tomorrow are simply used). Only waiting beyond 24 h costs this much per kWh and hour, so charging is not postponed for days to save a few øre. 2 øre/kWh/h: waiting 10 h beyond 24 h must save more than 20 øre/kWh.",
+  ev_delay_penalty: "For EVs without a deadline. Waiting is free for the first 24 hours (the cheapest hours tonight/tomorrow are simply used). From 24 to 48 hours a fifth of this counts, so a charge that needs two nights waits for the second one; beyond 48 h it costs this much per kWh and hour, so charging is not postponed for days to save a few øre. 2 øre/kWh/h: waiting 20 h beyond the first 24 must save more than 8 øre/kWh.",
 };
+// 2.26.0: order of the two times – a primary residence: Departure, Arrival; a cabin: Arrival, Departure
+const pTimes = (d, arr, dep) => (d?.residence === "part_time" ? arr + dep : dep + arr);
 const PCP_OPT_HELP = {
   price_model: {
     "Norgespris": "Fixed energy price up to the monthly volume, spot price above it. Little price variation – the grid tariff (day/night) and the capacity charge matter most.",
@@ -884,7 +886,7 @@ class PowerControllerPanel extends HTMLElement {
       ? `Changed by hand – until the next arrival or departure. <button type="button" class="btn sm brel" data-brel>Follow the calendar again</button>` : "A change here lasts until the next arrival or departure."}</div>` : "";
     p.innerHTML = `<div class="pph"><div class="lbl">Mode</div>${bk}</div>
       ${opts.map((o) => opt("data-mode", o, o === d.mode, mc[o] || "var(--pc-base)", o, help[o], !!ent)).join("")}
-      <div class="ptimes">${tf("departure_time", "Departure")}${tf("arrival_time", "Arrival")}</div>`;
+      <div class="ptimes">${pTimes(d, tf("arrival_time", "Arrival"), tf("departure_time", "Departure"))}</div>`;
     p.querySelectorAll("[data-mode]").forEach((b) => b.addEventListener("click", () => {
       p.querySelectorAll("[data-mode]").forEach((x) => x.setAttribute("aria-pressed", x === b ? "true" : "false"));
       r.getElementById("modev").textContent = b.dataset.mode;
@@ -1214,7 +1216,7 @@ class PowerControllerPanel extends HTMLElement {
     const mEnt = d.entities?.mode_select, oEnt = d.entities?.occupancy_select;
     const arrId = this._setEnt(d, "arrival_time"), depId = this._setEnt(d, "departure_time");
     const arr = this._timeOf(arrId), dep = this._timeOf(depId);
-    const sig = JSON.stringify([ui, d.mode, d.occupancy_selected, d.occupancy, d.occupancy_scheduled, arr?.getTime(), dep?.getTime(),
+    const sig = JSON.stringify([ui, d.residence, d.mode, d.occupancy_selected, d.occupancy, d.occupancy_scheduled, arr?.getTime(), dep?.getTime(),
       d.booking?.override, d.booking?.next?.start, !!mEnt, !!oEnt]);
     if (sig === this._ctlSig) return;
     this._ctlSig = sig;
@@ -1234,7 +1236,7 @@ class PowerControllerPanel extends HTMLElement {
       const bk = d.booking && d.booking.read ? `<div class="hint">${d.booking.override ? `Changed by hand – the booking calendar takes over again at the next arrival or departure. <button type="button" class="btn sm brel" data-brel>Follow the calendar again</button>`
         : `Follows the booking calendar${d.booking.next ? ` – next stay ${pE(this._bookingText(d.booking.next))}` : ""}.`}</div>` : "";
       parts.push(`<div class="cg"><div class="lbl">Mode</div><div class="cbs">${opts.map((o) => btn("data-cmode", o, o === d.mode, PCP_MODE_ICON[o] || "mdi:home", o, help[o], !!mEnt)).join("")}</div>
-        ${bk}<div class="ptimes">${tf(arrId, "arrival_time", "Arrival", arr)}${tf(depId, "departure_time", "Departure", dep)}</div></div>`);
+        ${bk}<div class="ptimes">${pTimes(d, tf(arrId, "arrival_time", "Arrival", arr), tf(depId, "departure_time", "Departure", dep))}</div></div>`);
     }
     if (ui.ov_occupancy) {
       const labels = d.occupancy_labels || {}, away = d.mode === "Away", help = PCP_OPT_HELP.occupancy_select || {};
@@ -1296,8 +1298,10 @@ class PowerControllerPanel extends HTMLElement {
       });
     } else {
       const arr = this._timeOf(this._setEnt(d, "arrival_time")), dep = this._timeOf(this._setEnt(d, "departure_time"));
-      if (dep && dep > now) rows.push({ kind: "stay", html: `<span class="chip c-info">Departure</span><span class="stw">${at(dep)} <small>(${until(dep)})</small></span><span></span>` });
-      if (arr && arr > now) rows.push({ kind: "stay", html: `<span class="chip c-info">Arrival</span><span class="stw">${at(arr)} <small>(${until(arr)})</small> – the house is warm by then</span><span></span>` });
+      const two = [];
+      if (dep && dep > now) two.push({ kind: "stay", html: `<span class="chip c-info">Departure</span><span class="stw">${at(dep)} <small>(${until(dep)})</small></span><span></span>` });
+      if (arr && arr > now) two.unshift({ kind: "stay", html: `<span class="chip c-info">Arrival</span><span class="stw">${at(arr)} <small>(${until(arr)})</small> – the house is warm by then</span><span></span>` });
+      rows.push(...(d.residence === "part_time" ? two : two.reverse()));
     }
     const sig = JSON.stringify([rows.map((r) => r.html), b?.override, b?.error]);
     if (sig === this._staySig) return;
@@ -2751,7 +2755,7 @@ class PowerControllerPanel extends HTMLElement {
           ${z.window_hold ? "<br><b>Window open – heaters held at eco</b>" : ""}</div></div>
           <span class="chip c-${st[1]}">${st[0]}</span></div>
         <div class="hint" style="margin-bottom:10px">Heating: ${devs}</div>
-        ${z.status === "unreliable" ? `<div class="hint" role="alert" style="margin-bottom:10px;color:var(--warning-color,#b45309)"><b>Not trusted:</b> a learned value is stuck at its limit – the room temperature does not follow the heating as the model expects. The plan uses the start values meanwhile. Check that the room sensor measures the air (not a floor sensor held by the thermostat) and that the heater's power is known (power sensor, or heating/idle from the device); then reset.</div>` : ""}
+        ${z.status === "unreliable" ? `<div class="hint" role="alert" style="margin-bottom:10px;color:var(--warning-color,#b45309)"><b>Not trusted:</b> a learned value is stuck at its limit, or many times away from the start value – the room temperature does not follow the heating as the model expects. The plan uses the start values meanwhile. Check that the room sensor measures the air (not a floor sensor held by the thermostat) and that the heater's power is known (power sensor, or heating/idle from the device); then reset.</div>` : ""}
         <div class="tfs">
           ${z.floor ? fact("Floor now", H.room, z.room_temp === null ? "–" : `${pF(z.room_temp, 1)} °C`, z.air_temp === null || z.air_temp === undefined ? "air: no sensor – 20 °C assumed" : `air ${pF(z.air_temp, 1)} °C`)
             : fact("Room now", H.room, z.room_temp === null ? "–" : `${pF(z.room_temp, 1)} °C`)}
@@ -2905,7 +2909,7 @@ class PowerControllerPanel extends HTMLElement {
       { key: "gl", title: "Grid limiter", lines: [`${pF(rated.L1, 0)} A ${d.grid_system === "it_1ph" ? "(single-phase L1-L2)" : "per phase"}`, `internal ${pF(gl.internal_a, 0)} · external ${gl.external_a ? pF(gl.external_a, 0) : "–"} A`, `binding: ${gl.binding || "internal"}`], c: "var(--pc-c3)" },
       { key: "tl", title: "Tariff limiter", lines: [`${pF(tl.energy_this_hour_kwh)} / ${pF(tl.hour_allowance_kwh)} kWh this hour`, `limit now ${pF(tl.limit_now_kw)} kW`, tl.safe_mode ? (d.kpi.safe_mode_sensor_ok ? "SAFE MODE until the end of the hour" : "SAFE MODE (grid sensor stale)") : ""], c: tl.safe_mode ? "var(--error-color)" : "var(--pc-c3)" },
       { key: "oa", title: "Overload acceptance", lines: pPh(d).map((ph) => `${ph} ${oa[ph]?.state || "ok"} · ${pF(oa[ph]?.budget_pct, 0)} %`), c: oaWorst },
-      { key: "dist", title: "Distribution", lines: [`budget ${pF(dist.budget_kw)} kW`, `reserved ${pF(dist.reserved_kw)} · lent ${pF(dist.lent_kw)} kW`, `unused ${pF(dist.unused_kw)} kW`], c: "var(--pc-c2)" },
+      { key: "dist", title: "Distribution", lines: [`budget ${pF(dist.budget_kw)} · other loads ${pF(dist.uncontrolled_kw)} kW`, `reserved ${pF(dist.reserved_kw)} · lent ${pF(dist.lent_kw)} kW`, `unused ${pF(dist.unused_kw)} kW`], c: "var(--pc-c2)" },
     ];
     // 2.13.1: right half top-down = Baseload, then the devices that are NOT controlled (each fed
     // straight from the grid, dashed), then the controlled devices fed from Distribution.

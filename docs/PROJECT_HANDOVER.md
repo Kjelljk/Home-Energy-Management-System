@@ -4,8 +4,8 @@
 without the earlier conversation. Read this first, then `README.md` (features) and
 `CHANGELOG.md` (per version).
 
-**Current version:** 2.25.7. **Repository:** https://github.com/Kjelljk/Home-Energy-Management-System (public). **Status:**
-- Pure-Python engines: unit-tested (231 tests pass, ~3 s).
+**Current version:** 2.26.0. **Repository:** https://github.com/Kjelljk/Home-Energy-Management-System (public). **Status:**
+- Pure-Python engines: unit-tested (297 tests pass, ~4 s).
 - HA layer: options flow and the card contract/panel feed are exercised with HA stubs. Running in
   the owner's Home Assistant since 2.13.1; 2.14.0 reviewed in HA, 2.14.2 run there (EV start still failed → 2.14.3).
 - Frontend JS: exercised in Chromium with a mock `hass` (all buttons/steppers/selects, panel tabs,
@@ -104,7 +104,7 @@ real-time loop); `plans_72h` / `plan_result` are the hourly view for UI, history
 6. **Only planned loads get power**; idle reservations are lent; EV behind deadline may borrow.
 7. **Grid tariff is data** (versions per year, editable in UI); BKK 2026 only a preset.
 8. **Overload acceptance** inverse-time per phase; planner uses rated limits.
-9. **Departure time is for planning only**; Away→Arriving when pre-heat starts, Arriving→Home at arrival.
+9. **Departure time is for planning only** (since 2.26.0 a later arrival / departure ends the trip / stay); Away→Arriving when pre-heat starts, Arriving→Home at arrival.
 10. **Shadow evaluation never actuates** and carries its own state (no "saving" by being colder).
 11. **Occupancy drives comfort** when not out of town; a device's own schedule (or HA schedule
     helper) wins. Two separate inputs: **Mode** (Home/Away/Arriving = days ahead) and the **Occupancy
@@ -141,6 +141,13 @@ real-time loop); `plans_72h` / `plan_result` are the hourly view for UI, history
 18. **(2.14.0) Mask precedence:** own schedule > HA schedule helper > occupancy.
 19. **(2.14.0) Short runs of simple appliances** are corrected out of the hour projection
     (`short_run_kw`); phase limits are never corrected.
+20. **(2.26.0) Uncontrolled load comes out of the hour budget** in `distributor.distribute(uncontrolled_kw=…)`
+    (grid − committed live − short runs, averaged like the EV's house load); the EV grant is exempt, because
+    `compute_ev_feedforward_amps` already subtracts the house load. EV delay cost: `planner.ev_delay_cost`
+    (0–24 h free, 24–48 h a fifth, then full). `ThermalZoneModel.implausible` (alpha more than 8 times off
+    the seed) → the plan uses the seeds. Device specs count from `occ_start` (= the plan's start), not from now.
+21. **(2.26.0) Residence type** (`const.residence_type`, hub option `residence_type`): order of Departure /
+    Arrival in the UI, and for part-time houses the departure as the EV's deadline (`ev_leaves_at`).
 
 ---
 

@@ -1,5 +1,45 @@
 # Changelog
 
+## 2.26.0
+
+### Uncontrolled loads count in the live distribution
+- What the rest of the house draws right now (devices that are not controlled, and the baseload) now comes
+  out of the hour budget before the controlled devices get their share. With a washing machine and a
+  dishwasher running, the controlled heaters with the lowest distribution priority wait (eco setpoint /
+  switch off) instead of running on top of them. Before, only the phase limits took these loads into
+  account, so the warning was sent but a heater that already had power kept it.
+- The load is averaged over up to 5 minutes, so a short peak does not switch heaters. The EV is as before: its
+  current already followed the measured house load.
+- *Distribution* page: the Distribution box shows these *other loads*. The decision log has them as `unc_kw`.
+
+### EV without a deadline: waits for the second cheap night
+- A charge that needs more than one cheap night no longer goes on through the dear daytime hours. Waiting
+  is free for 24 hours as before; from 24 to 48 hours only a fifth of *EV Delay Penalty* counts, and after
+  48 hours all of it. Before, the full penalty from 24 hours made the next night look dearer than the day.
+
+### Forecast of the plan made just before the hour
+- A running or waiting appliance, and the learned hot-water use, came one hour late in the plan made at
+  hh:59 – a running washing machine was missing in the hour that started. Fixed.
+- The plan made at 23:59 no longer counts the ending day's runtime / hot-water energy as already done for the
+  new day.
+
+### Primary residence or cabin / part-time house
+- New hub setting *How the house is used*. **Primary residence:** Departure is shown before Arrival.
+  **Cabin / part-time house:** Arrival before Departure – in the header's Mode menu, on the Overview, under
+  *Settings → General* and on the house card. Not chosen yet: a house with a booking calendar counts as
+  part-time, others as primary.
+- The plan uses both times: a trip (Mode Home, Departure, a later Arrival) is Away only until the arrival,
+  so the house is warm again; a stay (Mode Away, Arrival, a later Departure) is Away again after it.
+- Cabin / part-time house: an EV without a *Ready by* time is charged by the departure.
+
+### Heating
+- A learned thermal model whose response to heat is more than 8 times away from the start value is not used
+  any more (*Unreliable*, the plan uses the start values). It happened with floor sensors that report whole
+  degrees: the plan booked full power all day and still expected the floor to cool.
+- When full power is planned for a comfort period within 3 hours but the target will not be reached, the
+  setpoint is the comfort temperature. Before it was the predicted temperature, which could be below the
+  room's, and the heater did not start.
+
 ## 2.25.7
 
 ### Booking calendar: departure of the next stay

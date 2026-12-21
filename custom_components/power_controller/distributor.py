@@ -68,8 +68,15 @@ class PowerDistributor:
         tariff_limit_now_kw: float,
         phase_limits_a: dict[str, float],
         grid_phase_currents_a: dict[str, float],
+        uncontrolled_kw: float = 0.0,
     ) -> dict[str, DeviceAllocation]:
-        """Allocate instantaneous power budget across committed devices with unused-power lending."""
+        """Allocate instantaneous power budget across committed devices with unused-power lending.
+
+        2.26.0: ``uncontrolled_kw`` is what the rest of the house draws now (devices that are not
+        controlled and the baseload). It comes out of the hour budget first: a washing machine and a
+        dishwasher leave less for the heaters, which then wait instead of running on top of them. The
+        EV grant is not reduced by it here – compute_ev_feedforward_amps already takes the measured
+        house load off the EV's current."""
         allocations: dict[str, DeviceAllocation] = {}
         committed: list[dict] = []
 
@@ -114,6 +121,9 @@ class PowerDistributor:
         avail_tariff_kw = max(0.0, float(tariff_limit_now_kw))
 
         budget_in = avail_tariff_kw
+        uncontrolled_kw = max(0.0, float(uncontrolled_kw))
+        taken_kw = min(avail_tariff_kw, uncontrolled_kw)      # the part of the budget the house uses itself
+        avail_tariff_kw -= taken_kw
         lenders: list[list] = []   # [entry_id, remaining_kw] in priority order
         edges: list[dict] = []
         # Pass 1: reservations for devices the plan wants running now (or Priority Now)
@@ -139,10 +149,11 @@ class PowerDistributor:
             want_kw = p_nom if (not modulating or dev.get("priority_now")) else max(min_kw, min(p_nom, planned_kw))
             phase_headroom_kw = it_phase_amps_to_power_kw(min(avail_phase_a[p1], avail_phase_a[p2]))
             on_off_heat = dtype == DeviceType.CLIMATE_HEATING and not modulating and not dev.get("priority_now")
+            budget_kw = avail_tariff_kw + (taken_kw if dtype == DeviceType.EV_CHARGER else 0.0)
             # on/off heater: the budget must hold its planned energy rate, the phases its full power
             tariff_need = min(want_kw, planned_kw) if on_off_heat else want_kw
-            max_grant_kw = min(want_kw, phase_headroom_kw) if avail_tariff_kw >= tariff_need - 1e-6 \
-                else min(want_kw, avail_tariff_kw, phase_headroom_kw)
+            max_grant_kw = min(want_kw, phase_headroom_kw) if budget_kw >= tariff_need - 1e-6 \
+                else min(want_kw, budget_kw, phase_headroom_kw)
 
             if max_grant_kw >= min_kw:
                 grant_kw = max_grant_kw if modulating else p_nom
@@ -151,7 +162,7 @@ class PowerDistributor:
                 # phases must carry it), but over the hour it only uses its PLANNED energy – the
                 # thermostat cycles. The hour's energy budget is charged with that, not with p_nom.
                 on_off_heater = dtype == DeviceType.CLIMATE_HEATING and not modulating and not dev.get("priority_now")
-                avail_tariff_kw -= min(grant_kw, planned_kw) if on_off_heater else grant_kw
+                avail_tariff_kw = max(0.0, avail_tariff_kw - (min(grant_kw, planned_kw) if on_off_heater else grant_kw))
                 avail_phase_a[p1] -= grant_a
                 avail_phase_a[p2] -= grant_a
 
@@ -195,7 +206,8 @@ class PowerDistributor:
             p1, p2 = phase_pair_conductors(dev.get("phase_pair", PhasePair.L1_L2))
             min_kw = self._min_kw(dev, dtype, p_nom)
             eligible = dev.get("_was_planned") or bool(dev.get("opportunistic_need", False))
-            headroom_kw = min(p_nom, total_kw, it_phase_amps_to_power_kw(min(total_a[p1], total_a[p2])))
+            room_kw = total_kw + (taken_kw if dtype == DeviceType.EV_CHARGER else 0.0)
+            headroom_kw = min(p_nom, room_kw, it_phase_amps_to_power_kw(min(total_a[p1], total_a[p2])))
             if eligible and headroom_kw >= min_kw:
                 grant_kw = headroom_kw if self._modulating(dev, dtype) else p_nom
                 grant_a = power_kw_to_it_phase_amps(grant_kw)
@@ -214,7 +226,7 @@ class PowerDistributor:
                         edges.append({"from": lender[0], "to": eid, "kw": round(take, 3)})
                         lender[1] -= take
                         need -= take
-                total_kw -= grant_kw
+                total_kw = max(0.0, total_kw - grant_kw)
                 total_a[p1] -= grant_a
                 total_a[p2] -= grant_a
                 allocations[eid] = DeviceAllocation(
@@ -244,12 +256,12 @@ class PowerDistributor:
                     or al.allowed_kw <= 0.0 or al.allowed_kw >= opt_kw - 1e-3):
                 continue
             p1, p2 = phase_pair_conductors(dev.get("phase_pair", PhasePair.L1_L2))
-            extra = min(opt_kw - al.allowed_kw, max(0.0, total_kw),
+            extra = min(opt_kw - al.allowed_kw, max(0.0, total_kw + taken_kw),
                         it_phase_amps_to_power_kw(max(0.0, min(total_a[p1], total_a[p2]))),
                         float(dev.get("nominal_power_kw", opt_kw)) - al.allowed_kw)
             if extra > 0.05:
                 ea = power_kw_to_it_phase_amps(extra)
-                total_kw -= extra
+                total_kw = max(0.0, total_kw - extra)
                 total_a[p1] -= ea
                 total_a[p2] -= ea
                 al.allowed_kw = round(al.allowed_kw + extra, 3)
@@ -263,6 +275,7 @@ class PowerDistributor:
         self.last_edges = edges
         self.last_summary = {
             "budget_kw": round(budget_in, 3),
+            "uncontrolled_kw": round(uncontrolled_kw, 3),
             "reserved_kw": round(sum(a.allowed_kw for a in allocations.values()), 3),
             "lent_kw": round(sum(e["kw"] for e in edges if e["from"]), 3),
             "unused_kw": round(max(0.0, total_kw), 3),
