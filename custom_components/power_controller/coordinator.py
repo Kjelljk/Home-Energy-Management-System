@@ -31,6 +31,8 @@ from .const import (
     CONF_CURRENT_L1_SENSOR,
     CONF_GRID_SYSTEM,
     GRID_IT_1PH,
+    RESIDENCE_PART_TIME,
+    residence_type,
     CONF_CURRENT_L2_SENSOR,
     CONF_CURRENT_L3_SENSOR,
     CONF_COMFORT_DURING,
@@ -452,6 +454,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._ev_pause_since: dict[str, datetime] = {}        # 2.23.0: 0 A sent, pause being checked
         self._ev_car_pause_since: dict[str, datetime] = {}    # 2.23.3: car paused itself (SuspendedEV) while finishing
         self._ev_warm_ts: dict[str, datetime] = {}            # 2.24.0: last time the battery was warm (plug-in / charging)
+        self.uncontrolled_kw = 0.0        # 2.26.0: the rest of the house (not committed), averaged
         self._ev_house_hist: dict[str, list] = {}             # 2.24.0: (time, house load without the EV) for the average
         self._ev_events: dict[str, list] = {}                 # 2.24.0: last starts / pauses / resumes with the reason
         self._ev_pause_failed: dict[str, tuple[datetime, str]] = {}   # Charge Control switched off as last resort
@@ -1492,6 +1495,23 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def booking_active(self) -> bool:
         """A booking calendar is configured, has been read, and Mode is not overridden by hand."""
         return bool(self.booking_entity()) and self.booking_blocks is not None and not self.booking_override
+
+    @property
+    def residence_type(self) -> str:
+        """2.26.0: primary residence or cabin / part-time house (hub setting)."""
+        return residence_type(self._hub_cfg())
+
+    def ev_leaves_at(self) -> datetime | None:
+        """2.26.0: at a cabin / part-time house the car leaves at the departure: the plan finishes the
+        charge by then when the EV has no *Ready by* time. A primary residence: None (as before)."""
+        if self.residence_type != RESIDENCE_PART_TIME:
+            return None
+        now = dt_util.now()
+        stays = self.plan_stays()
+        if stays is not None:
+            return next((b for a, b in stays if a <= now < b), None)
+        dep = self.departure_time
+        return dep if self.mode == GridMode.HOME and dep is not None and dep > now else None
 
     def plan_stays(self) -> list[tuple[datetime, datetime]] | None:
         """Stays for the planner's Away mask; None = Mode / Arrival / Departure as before."""
@@ -2728,6 +2748,8 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 mask = room_comfort_mask(states, during, self.room_type(eid))
         else:
             mask = [True] * PLANNING_HORIZON_HOURS
+        # 2.26.0: the plan made at 23:59 starts with the next day – nothing is done of that day's need yet
+        new_day = bool(self.occ_start and self.occ_start.date() > dt_util.now().date())
         spec: dict[str, Any] = {
             "entry_id": eid,
             "device_type": dtype,
@@ -2796,13 +2818,13 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 oot_temp=self._read_float(d.get(CONF_OOT_TEMP_ENTITY)) or 15.0,
                 tank_volume_l=float(d.get(CONF_TANK_VOLUME_L, 200.0)),
                 daily_quota_hours=float(d.get(CONF_DAILY_QUOTA_HOURS, 3.0)),
-                energy_done_today_kwh=self._day_energy_kwh.get(eid, 0.0),
+                energy_done_today_kwh=0.0 if new_day else self._day_energy_kwh.get(eid, 0.0),
                 last_legionella_ts=dt_util.parse_datetime(leg_iso) if leg_iso else None,
             )
             tank = self.tanks.get(eid)
             if tank is not None and (tank.samples > 0 or tank.manual):
                 spec.update(tank_loss_fraction=tank.loss_fraction_per_h,
-                            draw_kw_72h=tank.draw_kw_series(dt_util.now(), PLANNING_HORIZON_HOURS, self.is_workday))
+                            draw_kw_72h=tank.draw_kw_series(self.occ_start or dt_util.now(), PLANNING_HORIZON_HOURS, self.is_workday))
         elif dtype == DeviceType.EV_CHARGER:
             avail = self._state_on(d.get(CONF_EV_AVAILABILITY_SWITCH))
             connected = self.ev_plugged_in(d) and avail is not False
@@ -2820,7 +2842,8 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 charging=connected and self.ev_is_charging(eid, d),
                 min_power_kw=float((d.get(CONF_EV_MIN_CURRENT_A) or 6)) * 230.0 / 1000.0,
                 # "no deadline": charge as cheaply as possible within the horizon, sooner is better
-                finish_by=self.finish_by.get(eid) if self.ev_deadline_enabled.get(eid, True) else None,
+                # 2.26.0: at a cabin the car leaves with the guests -> ready by the departure
+                finish_by=self.finish_by.get(eid) if self.ev_deadline_enabled.get(eid, True) else self.ev_leaves_at(),
                 min_energy_kwh=min_need if min_dl else 0.0,
                 min_deadline=min_dl,
                 # 2.24.0: charging losses and the optimal current range
@@ -2840,7 +2863,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         elif dtype == DeviceType.SWITCH:
             spec.update(
                 runtime_hours=self.runtime_hours.get(eid, 2.0),
-                runtime_done_today_h=self._day_runtime_h.get(eid, 0.0),
+                runtime_done_today_h=0.0 if new_day else self._day_runtime_h.get(eid, 0.0),
                 schedule_mask_72h=mask,
             )
         elif dtype == DeviceType.PIPE_HEATING:
@@ -3217,7 +3240,16 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 # 2.24.0: a charging EV is topped up towards its optimal current from free room
                 "opt_min_kw": self.ev_opt_range_kw(d)[0] if d.get(CONF_DEVICE_TYPE) == DeviceType.EV_CHARGER else 0.0,
             })
-        self.allocations = self.distributor.distribute(dist_inputs, budget_kw, phase_limits, self.phase_currents)
+        # 2.26.0: what the rest of the house draws comes out of the budget before the committed devices.
+        # Averaged over some minutes (like the EV's house load), so a short peak does not switch heaters;
+        # a short known run (kettle) is left out as in the hour projection.
+        self.uncontrolled_kw = 0.0
+        if grid_valid:
+            live = sum(x["live_power_kw"] for x in dist_inputs if x["committed"])
+            self.uncontrolled_kw = round(self.ev_house_avg_kw(
+                "_uncontrolled", now, self.grid_power_kw - self.short_run_kw - live), 3)
+        self.allocations = self.distributor.distribute(dist_inputs, budget_kw, phase_limits, self.phase_currents,
+                                                       uncontrolled_kw=self.uncontrolled_kw)
         if self.startup_wait:
             # waiting for the first grid reading after start-up: send nothing
             return self._build_state_snapshot()
@@ -3779,13 +3811,14 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "source": ("manual" if stats and stats.manual else "learned" if stats and stats.runs else "default")}
 
     def appliance_expected_15m(self, eid: str) -> list[float]:
-        """Expected load (kW per 15 min, 288 values from the start of the current hour)."""
+        """Expected load (kW per 15 min, 288 values from the start of the plan). 2.26.0: the plan made at
+        hh:59 starts with the next hour – counted from the ending hour, a running program came one hour late."""
         model = self.appliances.get(eid)
         if model is None:
             return []
         now = dt_util.now()
         s_ = self.appliance_status(eid, now)
-        start = now.replace(minute=0, second=0, microsecond=0)
+        start = self.occ_start or now.replace(minute=0, second=0, microsecond=0)
         return model.expected_load(now, start, PLANNING_HORIZON_HOURS * 4, 0.25, s_["state_class"], s_["program"],
                                    s_["start_at"], s_["remaining_h"], s_["progress"])
 
@@ -4262,7 +4295,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self.decision_log.sample(now, {
                 "price": self._log_price_now(now), "allow": self.hour_allowance_kwh,
                 "e_hour": self.energy_this_hour_kwh, "proj": self.energy_projected_kwh,
-                "grid_kw": self.grid_power_kw, "budget_kw": budget_kw,
+                "grid_kw": self.grid_power_kw, "budget_kw": budget_kw, "unc_kw": self.uncontrolled_kw,
                 "out_c": self._read_float(self._hub_cfg().get(CONF_OUTDOOR_TEMP_SENSOR)),
                 "mode": str(self.mode.value if hasattr(self.mode, "value") else self.mode),
                 "safe": bool(self.safe_mode_active), "warn": bool(self.warning_active),
@@ -5139,7 +5172,9 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             ("Norgespris vs. spot comparison", [("select", "shadow_model"), ("number", "shadow_extra_fee")]),
             ("Capacity step", [("select", "tariff"), ("number", "capacity_buffer")]),
             ("House", [("select", "mode"), ("select", "occupancy_select"), ("select", "priority_profile"),
-                       ("datetime", "departure_time"), ("datetime", "arrival_time"),
+                       *((("datetime", "arrival_time"), ("datetime", "departure_time"))
+                         if self.residence_type == RESIDENCE_PART_TIME
+                         else (("datetime", "departure_time"), ("datetime", "arrival_time"))),
                        ("number", "baseload_24h"), ("number", "baseload_daytime")]),
             ("Heating comfort", [("number", "comfort_tolerance")]),
             ("Heater mode & fan", [("number", "climate_shortfall"), ("number", "climate_reset_hour"),
@@ -5220,6 +5255,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "mode": self.mode.value, "modes": [m.value for m in GridMode],
             "occupancy": self.occupancy_state_now(), "occupancy_selected": self.occupancy_selected,
             "occupancy_scheduled": self.occupancy_scheduled_now(), "occupancy_labels": OCCUPANCY_LABELS,
+            "residence": self.residence_type,
             "arrival_time": self.arrival_time.isoformat() if self.arrival_time else None,
             "departure_time": self.departure_time.isoformat() if self.departure_time else None,
             "entities": {
@@ -5484,6 +5520,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                      **self.limiters.oa.snapshot().get(ph, {})}
                 for ph in ("L1", "L2", "L3")
             },
+            "residence": self.residence_type,
             "grid_system": self._hub_cfg().get(CONF_GRID_SYSTEM) or "it_3ph",
             "phases_used": self.phases_used(),
             "devices": devices,

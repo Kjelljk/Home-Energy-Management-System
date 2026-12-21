@@ -16,7 +16,7 @@
  *   show_plan: true         # the plan for the next 24 h
  * A visual editor is included (2.25.3).
  */
-const PCH_VERSION = "2.25.7";
+const PCH_VERSION = "2.26.0";
 const PCH_MODE = {
   Home: ["mdi:home", "Home", "Normal comfort by the house schedule."],
   Away: ["mdi:home-lock", "Away", "Out of town: heating at the out-of-town temperature, no hot water for comfort."],
@@ -144,7 +144,9 @@ class PowerControllerHouseCard extends HTMLElement {
         <input type="datetime-local" data-time="${key}" value="${v ? pchLocal(v) : ""}">
         ${v ? `<button type="button" class="lnk" data-clear="${key === "arrival_time" ? "arrival" : "departure"}">Clear</button>` : ""}</label>`;
     };
-    return `<div class="times">${tf("arrival_time", "Arrival", d.arrival_time)}${tf("departure_time", "Departure", d.departure_time)}</div>`;
+    // 2.26.0: a primary residence: Departure first; a cabin / part-time house: Arrival first
+    const arr = tf("arrival_time", "Arrival", d.arrival_time), dep = tf("departure_time", "Departure", d.departure_time);
+    return `<div class="times">${d.residence === "part_time" ? arr + dep : dep + arr}</div>`;
   }
 
   _staysHtml(d, now) {
@@ -165,14 +167,16 @@ class PowerControllerHouseCard extends HTMLElement {
       });
     } else if (c.show_bookings && !c.show_times) {      // no calendar and no fields: the times as rows
       const arr = d.arrival_time ? new Date(d.arrival_time) : null, dep = d.departure_time ? new Date(d.departure_time) : null;
-      if (arr && arr > now) rows.push({ h: `<span class="tag info">Arrival</span><div class="rw"><b>${pchWhen(arr)}</b><small>${pchIn(arr, now)} – warm by then</small></div>` });
-      if (dep && dep > now) rows.push({ h: `<span class="tag info">Departure</span><div class="rw"><b>${pchWhen(dep)}</b><small>${pchIn(dep, now)}</small></div>` });
+      const two = [];
+      if (arr && arr > now) two.push({ h: `<span class="tag info">Arrival</span><div class="rw"><b>${pchWhen(arr)}</b><small>${pchIn(arr, now)} – warm by then</small></div>` });
+      if (dep && dep > now) two.push({ h: `<span class="tag info">Departure</span><div class="rw"><b>${pchWhen(dep)}</b><small>${pchIn(dep, now)}</small></div>` });
+      rows.push(...(d.residence === "part_time" ? two : two.reverse()));
     }
     const cal = c.show_bookings && b && b.entity;
     if (!rows.length && !cal && !c.show_times) return "";
     const list = rows.length ? `<div class="list">${rows.map((x) => `<div class="row">${x.h}</div>`).join("")}</div>`
       : cal ? `<div class="hint">No stays in the next 30 days.</div>` : "";
-    return `<div class="sec"><div class="lbl">${cal ? "Bookings" : "Arrival & departure"}${cal && b.error ? ` <small class="bad">${pchEsc(b.error)}</small>` : ""}</div>
+    return `<div class="sec"><div class="lbl">${cal ? "Bookings" : d.residence === "part_time" ? "Arrival & departure" : "Departure & arrival"}${cal && b.error ? ` <small class="bad">${pchEsc(b.error)}</small>` : ""}</div>
       ${list}${c.show_times ? this._timesHtml(d, now) : ""}</div>`;
   }
 

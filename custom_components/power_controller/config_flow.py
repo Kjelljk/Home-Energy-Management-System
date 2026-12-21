@@ -16,6 +16,9 @@ from .const import (
     CONF_COMFORT_TEMP_ENTITY,
     CONF_CURRENT_L1_SENSOR,
     CONF_GRID_SYSTEM,
+    CONF_RESIDENCE_TYPE,
+    RESIDENCE_LABELS,
+    residence_type,
     GRID_IT_1PH,
     GRID_IT_3PH,
     GRID_SYSTEM_LABELS,
@@ -210,6 +213,10 @@ def _hub_schema(defaults: dict[str, Any] | None = None,
                 selector.EntitySelectorConfig(domain="sensor")
             ),
             _opt(CONF_HOUR_ENERGY_SENSOR, d): selector.EntitySelector(selector.EntitySelectorConfig(domain="sensor")),
+            # 2.26.0: primary residence or cabin / part-time house (order of Departure / Arrival, planning)
+            vol.Required(CONF_RESIDENCE_TYPE, default=residence_type(d)): selector.SelectSelector(
+                selector.SelectSelectorConfig(options=[{"value": k, "label": v} for k, v in RESIDENCE_LABELS.items()],
+                                              mode="dropdown")),
             # 2.25.0: grid system – three-phase (as before) or single-phase 230 V IT (L2 / L3 optional)
             vol.Required(CONF_GRID_SYSTEM, default=d.get(CONF_GRID_SYSTEM) or GRID_IT_3PH): selector.SelectSelector(
                 selector.SelectSelectorConfig(options=[{"value": k, "label": v} for k, v in GRID_SYSTEM_LABELS.items()],

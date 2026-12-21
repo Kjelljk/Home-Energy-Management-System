@@ -12,7 +12,7 @@ except ImportError:
 
 DOMAIN = "power_controller"
 
-VERSION = "2.25.7"  # keep in sync with manifest.json (used for frontend cache busting)
+VERSION = "2.26.0"  # keep in sync with manifest.json (used for frontend cache busting)
 
 
 PLATFORMS: list[str] = [
@@ -162,6 +162,13 @@ GRID_IT_3PH = "it_3ph"
 GRID_IT_1PH = "it_1ph"
 GRID_SYSTEM_LABELS = {GRID_IT_3PH: "230 V IT, three-phase (L1, L2, L3)",
                       GRID_IT_1PH: "230 V IT, single-phase (L1-L2)"}
+# 2.26.0: how the house is used – a primary residence (lived in, away now and then) or a cabin / part-time
+# house (empty, stayed in now and then). Not set: part-time with a booking calendar, else primary.
+CONF_RESIDENCE_TYPE = "residence_type"
+RESIDENCE_PRIMARY = "primary"
+RESIDENCE_PART_TIME = "part_time"
+RESIDENCE_LABELS = {RESIDENCE_PRIMARY: "Primary residence (lived in; Departure before Arrival)",
+                    RESIDENCE_PART_TIME: "Cabin / part-time house (stays; Arrival before Departure)"}
 CONF_CURRENT_L1_SENSOR = "current_l1_sensor"
 CONF_CURRENT_L2_SENSOR = "current_l2_sensor"
 CONF_CURRENT_L3_SENSOR = "current_l3_sensor"
@@ -345,6 +352,15 @@ TEMP_OFFSET_MAX = 2.5      # ± correction of a heating device's temperatures (2
 PANEL_UI_DEFAULTS: dict[str, bool] = {
     "head_mode": True, "head_occupancy": True, "ov_mode": False, "ov_occupancy": False,
 }
+
+
+def residence_type(cfg: dict) -> str:
+    """2.26.0: the chosen residence type; not set = part-time when a booking calendar is used, else primary."""
+    value = cfg.get(CONF_RESIDENCE_TYPE)
+    if value in RESIDENCE_LABELS:
+        return value
+    return RESIDENCE_PART_TIME if cfg.get(CONF_BOOKING_CALENDAR) else RESIDENCE_PRIMARY
+
 
 OCCUPANCY_LABELS: dict[str, str] = {
     "home_awake": "Home and awake",

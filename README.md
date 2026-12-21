@@ -88,6 +88,8 @@ records **plan vs. actual** and runs the **Norgespris vs. spot** shadow evaluati
 - **Pipe heating** (2.25.0): a frost-protection cable – a thermostat with a pipe sensor, otherwise
   hours per day from outdoor temperature and wind as 15-minute blocks spread over the day, with
   switching limits per hour and day.
+- **Primary residence or cabin** (2.26.0): the order of Departure / Arrival follows how the house is used, and
+  the plan knows both ends of a trip or a stay.
 - **Booking calendar** (2.25.0, optional): for a house used now and then, the stays in a calendar set
   Away / Home, with pre-heating for each arrival and eco between stays that are close together.
 - **Household appliances** (dishwasher, washer, oven) are read only: a learned energy register per

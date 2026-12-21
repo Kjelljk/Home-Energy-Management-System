@@ -40,7 +40,8 @@
           "booking_eco_gap_h": "Booking: a gap between two stays shorter than this keeps the house at eco instead of Away [h]",
           "booking_allday_arrival": "Booking: arrival time for an all-day event (HH:MM)",
           "booking_allday_departure": "Booking: departure time on the last day of an all-day event (HH:MM)",
-          "grid_system": "Grid system (230 V IT three-phase, or single-phase L1-L2)"
+          "grid_system": "Grid system (230 V IT three-phase, or single-phase L1-L2)",
+          "residence_type": "How the house is used: primary residence, or a cabin / part-time house"
         }
       },
       "thermal_zone": {
@@ -249,7 +250,8 @@
           "booking_eco_gap_h": "Booking: a gap between two stays shorter than this keeps the house at eco instead of Away [h]",
           "booking_allday_arrival": "Booking: arrival time for an all-day event (HH:MM)",
           "booking_allday_departure": "Booking: departure time on the last day of an all-day event (HH:MM)",
-          "grid_system": "Grid system (230 V IT three-phase, or single-phase L1-L2)"
+          "grid_system": "Grid system (230 V IT three-phase, or single-phase L1-L2)",
+          "residence_type": "How the house is used: primary residence, or a cabin / part-time house"
         },
         "description": "{current}\n\nFields marked optional can be left empty."
       },

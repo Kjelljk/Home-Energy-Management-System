@@ -106,6 +106,7 @@ the panel and cards load the new version. The panel footer shows the version.
 |---|---|
 | Grid Active Power Sensor | your live grid power (kW or W – both work) |
 | Grid Energy Import Meter, total | the meter's total import counter (kWh). Used to rebuild the month after a restart and to fill earlier days in the report. |
+| How the house is used (2.26.0) | **Primary residence** – you live there and are away now and then: Departure is shown before Arrival. **Cabin / part-time house** – empty, with stays now and then: Arrival before Departure, and an EV without a *Ready by* time is charged by the departure. |
 | Grid system (2.25.0) | **230 V IT, three-phase** (L1, L2, L3 – the default, as before) or **230 V IT, single-phase** (one conductor pair L1-L2) |
 | Current Phase L1 / L2 / L3 | phase currents (A). Three-phase needs all three. Single-phase needs only L1 (both conductors carry the same current); L2 is optional and L3 is not used. |
 | Nordpool Spot Price Sensor | the Nord Pool sensor (NOK/kWh or øre/kWh, 15-minute prices are used when available) |
@@ -222,6 +223,7 @@ EV charging* keep a charge in few, long blocks:
 
 | Setting | Default | Effect |
 |---|---|---|
+| EV Delay Penalty | 2 øre/kWh/h | For an EV without a deadline: what waiting costs. The first 24 hours are free, from 24 to 48 hours a fifth of it counts (2.26.0), after that all of it. A charge that needs two cheap nights waits for the second one. Higher = ready sooner at a higher price. |
 | EV Pause Penalty | 3 NOK | A charge is only split when the split saves more than this per extra pause. 0 = cheapest hours only. |
 | EV Minimum Charging Block | 1 h | Blocks shorter than this are merged into another block whatever the price. A charge smaller than one block stays one short block. 0 = off. |
 
@@ -349,6 +351,12 @@ Two priority lists decide who comes first:
 - **Distribution priority** – when the power right now must be reduced, which devices are reduced
   last.
 
+**Loads that are not controlled (2.26.0).** What the rest of the house draws right now – washing machine,
+dishwasher, oven, lights – comes out of the hour's budget first. The controlled devices share what is left,
+in distribution priority order; a heater that no longer fits waits (eco setpoint) until there is room
+again. The load is averaged over up to 5 minutes, so a kettle does not switch your heaters. The
+*Distribution* page shows it as *other loads*.
+
 Edit them on *Settings → Priorities* (drag and drop). **Priority profile** (Normal, Comfort, EV Boost,
 Economy) shifts the planning weights for groups of devices without changing the lists.
 
@@ -457,7 +465,8 @@ window. The hold only lowers the setpoint to eco; it never switches a heater off
   below), and while a heater in the room is in another mode or fan speed than normal. A room learns only when its heaters'
   power is known: a power sensor, or *heating / idle* from the climate entity. The room temperature
   sensor must measure the **air** – not a floor sensor that the floor thermostat holds constant.
-  Changing a zone's room sensor starts its model again. If a learned value gets stuck at its limit,
+  Changing a zone's room sensor starts its model again. If a learned value gets stuck at its limit, or the
+  learned response to heat is more than 8 times away from the start value (2.26.0),
   the zone shows **Unreliable** and the plan uses the start values until you fix the cause and reset.
 - **Warm-up margin:** if a living room was not warm in time, it starts earlier next time.
 - **Hot water:** standby loss and when you use hot water.
@@ -784,6 +793,10 @@ helper also works (device setting).
   the house warm. Mode *Away* ignores it.
 - **Departure / Arrival Time** – set them for a trip; clear them with the *Clear* link on *Settings →
   General* (or `power_controller.clear_time`).
+- **Both times together (2.26.0):** with Mode *Home*, a Departure and a later Arrival are a trip – the plan
+  is Away between them and the house is warm again at the arrival. With Mode *Away*, an Arrival and a later
+  Departure are a stay – the plan is Away again after it. Mode itself still turns Home at the arrival only.
+  The order of the two fields follows *How the house is used* on the hub (section 4.1).
 - Mode, Occupancy and the two times can also be changed from the **header** of the panel (2.25.0).
 - With a **booking calendar** (10.5), Mode and the two times follow its stays; a change by hand lasts
   until the next arrival or departure.
