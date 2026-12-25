@@ -4,8 +4,8 @@
 without the earlier conversation. Read this first, then `README.md` (features) and
 `CHANGELOG.md` (per version).
 
-**Current version:** 2.26.0. **Repository:** https://github.com/Kjelljk/Home-Energy-Management-System (public). **Status:**
-- Pure-Python engines: unit-tested (297 tests pass, ~4 s).
+**Current version:** 2.27.0. **Repository:** https://github.com/Kjelljk/Home-Energy-Management-System (public). **Status:**
+- Pure-Python engines: unit-tested (310 tests pass, ~4 s).
 - HA layer: options flow and the card contract/panel feed are exercised with HA stubs. Running in
   the owner's Home Assistant since 2.13.1; 2.14.0 reviewed in HA, 2.14.2 run there (EV start still failed → 2.14.3).
 - Frontend JS: exercised in Chromium with a mock `hass` (all buttons/steppers/selects, panel tabs,
@@ -59,7 +59,8 @@ real-time loop); `plans_72h` / `plan_result` are the hourly view for UI, history
 | `occupancy.py` | occupancy states, home-office days, comfort masks |
 | `card_model.py` | card status mapping, next action, 24-h windows, plan index |
 | `energy_meter.py` | HourEnergyTracker (energy this hour, close-on-detect, rolling 60 min), rebuild_month from statistics |
-| `notifier.py` | notification rules: dedupe, quiet hours, snooze, actions, notify service call |
+| `meter_watch.py` | which hours a meter outage touched (2.27.0) |
+| `notifier.py` | notification rules: dedupe, quiet hours, snooze, acknowledge, actions, notify service call |
 | `hotwater_model.py` | learning tank model: standby loss, heat-up, hourly use profile (workday/day off) |
 | `appliance_model.py` | household appliances: state/time parsing, Home Connect role detection, program energy register, expected load |
 | `actuation.py` | command patience (`should_send_command`), control settings, EV minimum-SoC deadline |
@@ -148,6 +149,11 @@ real-time loop); `plans_72h` / `plan_result` are the hourly view for UI, history
     the seed) → the plan uses the seeds. Device specs count from `occ_start` (= the plan's start), not from now.
 21. **(2.26.0) Residence type** (`const.residence_type`, hub option `residence_type`): order of Departure /
     Arrival in the UI, and for part-time houses the departure as the EV's deadline (`ev_leaves_at`).
+22. **(2.27.0) High hour after a meter outage** (above step − buffer) is kept out of the daily peaks until the
+    user confirms it: `MeterWatch` marks hours, `clean_hours` / `check_hour` decide, answers in
+    `coordinator.hour_decisions` (hour → decision + the value shown). Operator values are never questioned.
+23. **(2.27.0) Acknowledge** (`Notifier.acked`) lasts until the condition clears; kept for `ACK_RESTART_HOLD`
+    after a restart, because dead sensors take up to 3 h to be detected again.
 
 ---
 

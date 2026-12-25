@@ -36,6 +36,7 @@ from .const import (
     HOTWATER_AMBIENT_C,
     HOTWATER_LEGIONELLA_C,
     HOTWATER_LEGIONELLA_HOURS,
+    HOTWATER_LEGIONELLA_INTERVAL_DAYS,
     MAX_PREHEAT_C,
     FLOOR_MAX_PREHEAT_C,
     NOMINAL_VOLTAGE_IT,
@@ -532,7 +533,7 @@ class EnergyPlanner:
         if DeviceType(dev["device_type"]) != DeviceType.CLIMATE_HOTWATER or away_now:
             return False
         last = dev.get("last_legionella_ts")
-        return last is None or (now - last) >= timedelta(days=7)
+        return last is None or (now - last) >= timedelta(days=HOTWATER_LEGIONELLA_INTERVAL_DAYS)
 
     @staticmethod
     def _ref_series(devs: list[dict], t_out: list[float], H: int) -> list[float]:

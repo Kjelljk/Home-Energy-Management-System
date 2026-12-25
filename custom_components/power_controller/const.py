@@ -12,7 +12,7 @@ except ImportError:
 
 DOMAIN = "power_controller"
 
-VERSION = "2.26.0"  # keep in sync with manifest.json (used for frontend cache busting)
+VERSION = "2.27.0"  # keep in sync with manifest.json (used for frontend cache busting)
 
 
 PLATFORMS: list[str] = [
@@ -84,6 +84,7 @@ COMFORT_FIRM_BEDROOM_NOK = 500.0
 HOTWATER_AMBIENT_C = 20.0
 HOTWATER_LEGIONELLA_C = 70.0
 HOTWATER_LEGIONELLA_HOURS = 2
+HOTWATER_LEGIONELLA_INTERVAL_DAYS = 7      # normal time between two legionella cycles
 
 
 class GridMode(StrEnum):

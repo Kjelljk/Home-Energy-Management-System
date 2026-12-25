@@ -2508,3 +2508,76 @@ def test_v2260_residence_type_order_and_ev_ready_by_departure(coordinator):
         assert c._device_spec("EV", {})["finish_by"] is None
     finally:
         cmod.dt_util.now = real
+
+
+def test_v2270_high_hour_after_an_outage_asks_first(coordinator):
+    import asyncio
+    from custom_components.power_controller.energy_meter import ClosedHour
+    from custom_components.power_controller.notifier import ACTION_HOUR_OK
+    c = coordinator                                                    # NOW = 2026-11-26 11:20
+    tasks = []
+    c.hass.async_create_task = tasks.append
+    c.schedule_save = lambda: None
+
+    async def _nop(*a, **k):
+        return None
+    c.async_run_price_update = c.async_run_planner = c._async_persist_state = c._safe_call = _nop
+    pe = c.price_engine
+    pe.set_selected_tariff_kw(5.0)
+    pe.daily_peaks = {"2026-11-24": 4.9, "2026-11-25": 4.9, "2026-11-23": 4.9}
+    hour = NOW.replace(minute=0) - timedelta(hours=1)
+    w = c.meter_watch["power"]
+    w.update(hour - timedelta(minutes=30), 2.0)
+    w.update(hour + timedelta(minutes=30), 2.0)                        # out 09:30–10:30
+    asyncio.run(c._async_process_hourly_rollover(NOW, ClosedHour(hour, 9.0, "integrated")))
+    assert "2026-11-26" not in pe.daily_peaks and pe.pending_tariff_kw == 0.0
+    p = c.overview_payload()["daily_peaks"]
+    assert [(x["hour"], x["kwh"], x["decision"]) for x in p["hour_checks"]] == [(hour.isoformat(), 9.0, None)]
+    key = f"hour_check:{hour.isoformat()}"
+    cond = c._notification_conditions(NOW)
+    assert "9.00 kWh" in cond[key]["message"]
+    assert not any(k.startswith("step_pending") for k in cond)
+    # stored and restored
+    saved = json.loads(json.dumps(c._collect_store_data()))
+    assert saved["hour_checks"][0]["kwh"] == 9.0 and saved["own_uncertain"]
+    # confirmed from the phone: only now the higher step is proposed
+    c._handle_notify_action(types.SimpleNamespace(data={"action": f"{ACTION_HOUR_OK}|{hour.isoformat()}"}))
+
+    async def _stats(start, end):
+        return [(NOW.replace(day=d, hour=h, minute=0), v) for d in (23, 24, 25) for h, v in ((7, 1.0), (8, 4.9))] + [(hour, 9.0)]
+    c._async_meter_hour_stats = _stats
+    asyncio.run(tasks[-1])
+    assert pe.daily_peaks["2026-11-26"] == 9.0 and pe.pending_tariff_kw == 10.0
+    cond = c._notification_conditions(NOW)
+    assert key not in cond and any(k.startswith("step_pending") for k in cond)
+    # changed to wrong on the panel
+    p = asyncio.run(c.async_hour_check("hour_wrong", [hour.isoformat()]))
+    assert p["hour_checks"][0]["decision"] == "rejected" and pe.pending_tariff_kw == 0.0
+    with pytest.raises(ValueError):
+        asyncio.run(c.async_hour_check("hour_ok", ["2026-11-01T00:00:00+00:00"]))
+    for t in tasks:
+        if hasattr(t, "close"):
+            t.close()
+
+
+def test_v2270_acknowledge_from_phone_and_panel(coordinator):
+    import asyncio
+    c = coordinator
+    c.schedule_save = lambda: None
+    c.notifier.evaluate({"safe_mode": {"message": "x"}}, NOW)
+    c._handle_notify_action(types.SimpleNamespace(data={"action": "PC_ACK|safe_mode"}))
+    assert c.notifications_payload()["open"][0]["acked_at"] == NOW.isoformat()
+    assert c._collect_store_data()["notifier"]["acked"] == {"safe_mode": NOW.isoformat()}
+    p = asyncio.run(c.async_notify_action("unack", {"key": "safe_mode"}))
+    assert p["open"][0]["acked_at"] is None and p["open"][0]["can_ack"]
+    with pytest.raises(ValueError):
+        asyncio.run(c.async_notify_action("ack", {"key": "device_dead:gone"}))
+
+
+def test_v2270_legionella_symbol(coordinator):
+    c = coordinator
+    c.store.data["legionella_last_ok"] = {"T": (NOW - timedelta(days=6)).isoformat()}
+    assert c.legionella_status("T") == {"legionella_interval_days": 7, "legionella_ok": True}
+    c.store.data["legionella_last_ok"]["T"] = (NOW - timedelta(days=7)).isoformat()
+    assert c.legionella_status("T")["legionella_ok"] is False
+    assert c.legionella_status("never")["legionella_ok"] is False

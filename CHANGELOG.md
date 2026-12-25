@@ -1,5 +1,30 @@
 # Changelog
 
+## 2.27.0
+
+### Unlikely hourly value after a meter outage
+- When the kWh meter has been unavailable and comes back with an hour above the capacity step minus buffer,
+  the hour is marked *unlikely – please check*. You are asked to check it: a notification with *Value is
+  correct* / *Value is wrong*, a banner on the Overview, and the *Daily peaks this month* card.
+- Until you answer, the hour stays out of the daily peaks, so it cannot lead to a proposal for a higher
+  capacity step. Its energy and cost count as before. Confirmed: the hour counts, and a higher step is
+  proposed only if the top-3 average is then above the step in use. Wrong: it never counts. The answer can be
+  changed for the rest of the month.
+- An outage is 5 minutes or more without a value, also within an hour and while Home Assistant was off. The
+  grid operator's own hourly values are never questioned.
+
+### Acknowledge messages
+- Faults and warnings have an **Acknowledge** button, on the phone and under *Settings → Notifications →
+  Active now*. An acknowledged message is not sent again until the fault has been gone and comes back; it also
+  survives a restart. Decisions keep their own buttons (*Accept*, *Keep*, *Value is correct* …).
+- When a dead tank sensor led to hot-water safe mode, a *Water heater sensor back* message was sent although
+  the sensor was still dead. Fixed.
+
+### Legionella symbol
+- The water heater's card shows a green shield when the tank has been at 70 °C for two hours within the last
+  7 days (the normal time between two cycles), by a planned cycle or by normal operation. The tooltip has the
+  time.
+
 ## 2.26.0
 
 ### Uncontrolled loads count in the live distribution

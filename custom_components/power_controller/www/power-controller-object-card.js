@@ -12,7 +12,7 @@
  * Styling: only Home Assistant theme variables – follows the active (custom) theme.
  * No external dependencies.
  */
-const PC_CARD_VERSION = "2.26.0";
+const PC_CARD_VERSION = "2.27.0";
 
 const PC_STATUS = {
   running: { label: "Running", color: "var(--success-color, #43a047)", pulse: true },
@@ -420,6 +420,15 @@ class PowerControllerObjectCard extends HTMLElement {
     return `<div class="gv evi">${rows.map(([k, val]) => `<span>${pcEsc(k)}</span><b>${pcEsc(val)}</b>`).join("")}</div>${evh}`;
   }
 
+  /* 2.27.0: the tank has been hot enough within the normal interval between two legionella cycles –
+     by a planned cycle or by normal operation */
+  _legionellaHtml(a) {
+    if (a.device_type !== "climate_hotwater" || !a.legionella_ok || !a.legionella_last_ok) return "";
+    const d = new Date(a.legionella_last_ok);
+    const txt = `Legionella protection done ${d.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" })} ${pcHHMM(d)} (within the last ${a.legionella_interval_days} days)`;
+    return `<span class="leg" role="img" aria-label="${pcEsc(txt)}" title="${pcEsc(txt)}"><ha-icon icon="mdi:shield-check"></ha-icon></span>`;
+  }
+
   /* sensor problems of other device types (e.g. water heater sensor dead / hot-water safe mode) */
   _devWarnHtml(a) {
     const w = Array.isArray(a.device_warnings) ? a.device_warnings : [];
@@ -692,6 +701,7 @@ class PowerControllerObjectCard extends HTMLElement {
         <div class="hdr">
           <button type="button" class="ico${active ? " act" : ""}" data-act="more" aria-label="Details for ${pcEsc(name)}"><ha-icon icon="${pcEsc(icon)}"></ha-icon></button>
           <div class="nm" data-act="more"><b>${pcEsc(name)}</b><span>${pcEsc(this._stateLine(a, ctrl))}</span></div>
+          ${this._legionellaHtml(a)}
           ${["appliance", "simple_appliance"].includes(a.device_type) ? `<span class="badge ro">Read only</span>` : `<button type="button" class="badge" data-act="commit" aria-pressed="${committed}" aria-label="${committed ? "Committed" : "Uncommitted"}"
             title="${committed ? "Controlled by Power Controller – tap to release" : "Not controlled – tap to let Power Controller manage it"}" ${this._ents().committed ? "" : "disabled"}>
             <ha-icon icon="mdi:chart-timeline-variant-shimmer"></ha-icon><span class="bt">${committed ? "Committed" : "Uncommitted"}</span></button>`}
@@ -812,6 +822,7 @@ class PowerControllerObjectCard extends HTMLElement {
       .hdr{display:flex;align-items:center;gap:12px;min-width:0}
       .ico{width:40px;height:40px;border-radius:50%;display:grid;place-items:center;flex:none;background:var(--soft);color:var(--mut);border:0;cursor:pointer;padding:0}
       .ico.act{background:color-mix(in srgb, var(--c) 20%, transparent);color:var(--c)}
+      .leg{flex:none;display:grid;place-items:center;color:var(--success-color,#43a047);--mdc-icon-size:22px}
       .nm{min-width:0;flex:1;cursor:pointer}
       .nm b{display:block;font-size:14px;font-weight:600;line-height:1.25;overflow-wrap:anywhere;color:var(--ink)}
       .nm span{display:block;font-size:12.5px;color:var(--mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}

@@ -184,6 +184,10 @@ and lets the use draw it down towards the minimum through the dear hours. It onl
 when the stored heat cannot last until the next cheap hours. So the tank is often well below nominal in
 the afternoon – that is intended. A legionella cycle goes above nominal once a week.
 
+A green **shield** on the water heater's card (2.27.0) means the tank has been at 70 °C for two hours within the
+last 7 days – by a planned cycle or by normal operation. Point at it to see when. Without a temperature
+sensor only the planned cycle counts, judged by the element's power.
+
 If the tank sensor has been silent for 30 minutes you get a warning. After 2 hours without a
 temperature the heater goes into **hot-water safe mode** and heats, so you are never without hot water.
 
@@ -744,6 +748,19 @@ measured value stays shown next to it; **Measured** goes back to it. Only finish
 month can be corrected; the corrections end with the month. The top-3 average, the capacity step, a
 pending higher step and the hour allowance use the corrected values at once (the plan is made again).
 
+**Unlikely hour after a meter outage (2.27.0).** When the meter has been unavailable for 5 minutes or more
+and the hour after it is above the capacity step minus buffer, the value may be the energy of several
+hours. The hour is marked *unlikely – please check* – here, in a banner on the Overview and in a
+notification. Look it up in the grid operator's app and choose:
+- **Value is correct** – the hour counts in the daily peaks. If the top-3 average is then above the step in
+  use, the usual question about a higher step follows.
+- **Value is wrong** – the hour never counts. The day keeps its highest other hour; when the day is over
+  you can type the right value as described above.
+
+Until you answer, the hour does not count towards the capacity step (its energy and cost do). **Change
+answer** asks again. If the hour later gets another value from the meter, you are asked again. With the grid
+operator's hourly values set up, those are used and nothing is asked once they arrive.
+
 ### 9.6 Spot price forecast
 Nord Pool publishes tomorrow's prices around 13:00. Hours further ahead are **forecast** locally:
 the usual daily shape of recent workdays or days off, a level that starts at the latest known prices
@@ -856,6 +873,12 @@ receiver *Errors only* if it should not get warnings and decisions. *Send test* 
 During the **quiet hours** (hub settings) only errors are sent. The same message is sent at most once
 per hour (once a day for decisions), and each message has an *Ignore today* button.
 
+**Acknowledge (2.27.0)** on a fault or warning means *I know*: the message is not sent again until the fault
+has been gone and comes back. Press it on the phone, or under **Active now** on the same page, which lists
+what is wrong right now and where you can undo it. It applies to that one fault on that device. If a dead
+tank sensor goes on to hot-water safe mode, that is a new message. Decisions cannot be acknowledged; they
+have their own buttons.
+
 | Message | What to do |
 |---|---|
 | **Grid sensor stale – safe mode** | Check the HAN reader / grid power sensor. |
@@ -871,6 +894,7 @@ per hour (once a day for decisions), and each message has an *Ignore today* butt
 | **Device not reporting** | A heater, charger, switch or sensor has been unavailable for 30 min (a room thermometer: no reading for 3 h). Check the device, its integration and the network. If the control entity is dead, Power Controller cannot control the device. |
 | **This hour will exceed the capacity step** | Something not controlled uses a lot of power; turn something off if you can. |
 | **Higher capacity step – your approval is needed** | Check the grid operator's app; **Accept** or keep the step. |
+| **Unlikely hourly value after a meter outage – please check** | Compare with the grid operator's app: *Value is correct* or *Value is wrong* (section 9.5.1). |
 | **A higher capacity step would pay off** | **Accept** for this month, or ignore. |
 | **EV will not reach its target in time** | Raise the priority, move the deadline or accept less. |
 | **Phase overload – power is being limited** | Too much on one phase; Power Controller is reducing. |

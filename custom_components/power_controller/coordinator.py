@@ -141,6 +141,7 @@ from .const import (
     ENTRY_TYPE_ZONE,
     GridMode,
     HOTWATER_LEGIONELLA_C,
+    HOTWATER_LEGIONELLA_INTERVAL_DAYS,
     InsulationClass,
     MIN_EV_PAUSE_SECONDS,
     EV_PAUSE_VERIFY_S,
@@ -203,13 +204,25 @@ from .climate_modes import (
     normal_modes,
 )
 from .card_model import EV_CHECK_DELAY_S, ev_checks, next_action, plan_index, plan_window, ui_status, value_at
-from .energy_meter import ClosedHour, HourEnergyTracker, max_hour_kwh_for_fuse, rebuild_month
+from .energy_meter import ClosedHour, HourEnergyTracker, check_hour, max_hour_kwh_for_fuse, rebuild_month
+from .meter_watch import MeterWatch, hour_key
 from .spot_forecast import external_prices
 from .report import BENCHMARK_SOURCES, CATEGORY_BY_TYPE, ConsumptionLedger
 from .step_advice import evaluate as evaluate_step, plan_cost
 from .price_lists import PRICE_LIST_FIELDS, PriceListSchedule
 from .presence import PRESENCE_SELECTORS, SOURCE_SCHEDULE, PresenceSettings, schedule_select_state
-from .notifier import ACTION_ACCEPT_ADVICE, ACTION_ACCEPT_STEP, ACTION_IGNORE, ACTION_PRIORITY_NOW, NotifySettings, Notifier, parse_hhmm
+from .notifier import (
+    ACTION_ACCEPT_ADVICE,
+    ACTION_ACCEPT_STEP,
+    ACTION_ACK,
+    ACTION_HOUR_OK,
+    ACTION_HOUR_WRONG,
+    ACTION_IGNORE,
+    ACTION_PRIORITY_NOW,
+    NotifySettings,
+    Notifier,
+    parse_hhmm,
+)
 from .occupancy import (
     OCC_SELECT_OPTIONS,
     ROOM_AWAKE,
@@ -437,6 +450,11 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.operator_diffs: list[dict] = []        # 2.23.0: hours where the meter differed from the grid operator
         # hours measured by Power Controller itself this month (trusted for the capacity charge)
         self.own_hours: dict[str, float] = {}
+        # 2.27.0: hours touched by a meter outage – the total meter, the hourly sensor, the grid power
+        self.meter_watch = {"total": MeterWatch(cumulative=True), "hour": MeterWatch(), "power": MeterWatch()}
+        self.own_uncertain: set[str] = set()        # own hours measured during an outage (hour_key)
+        self.hour_checks: list[dict] = []           # high hours after an outage: waiting / answered
+        self.hour_decisions: dict[str, dict] = {}   # hour -> {"decision", "kwh", "ts"}
         self.notifier = Notifier()
         self._setpoint_mismatch_since: dict[str, datetime] = {}
         self.last_call_error: str | None = None
@@ -573,6 +591,12 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.notifier.restore(saved.get("notifier"))
         self.own_hours = {k: float(v) for k, v in (saved.get("own_hours") or {}).items()
                           if k[:7] == now.strftime("%Y-%m")}
+        for k, w in self.meter_watch.items():
+            w.restore((saved.get("meter_watch") or {}).get(k))
+        self.own_uncertain = {str(h) for h in saved.get("own_uncertain") or []}
+        self.hour_decisions = {k: dict(v) for k, v in (saved.get("hour_decisions") or {}).items()}
+        self.hour_checks = [dict(x) for x in saved.get("hour_checks") or []]
+        self._prune_hour_checks(now)
         counters = saved.get("day_counters", {})
         if counters.get("day") == now.strftime("%Y-%m-%d"):
             self._day_key = counters["day"]
@@ -1001,6 +1025,10 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                      "tracker": self.hour_meter.to_dict()}
         d["notifier"] = self.notifier.to_dict()
         d["own_hours"] = dict(self.own_hours)
+        d["meter_watch"] = {k: w.to_dict() for k, w in self.meter_watch.items()}
+        d["own_uncertain"] = sorted(self.own_uncertain)
+        d["hour_decisions"] = {k: dict(v) for k, v in self.hour_decisions.items()}
+        d["hour_checks"] = [dict(x) for x in self.hour_checks]
         d["shadow"] = self.shadow.to_dict()
         d["reference"] = self.reference.to_dict()
         d["consumption"] = self.consumption.to_dict()
@@ -2042,7 +2070,72 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self.schedule_save()
             self.hass.async_create_task(self.async_run_planner())      # the hour allowance may change
             self.async_set_updated_data(self._build_state_snapshot())
-        return pe.peaks_table()
+        return self.daily_peaks_payload()
+
+    # ------------------------------------------------------------------ high hour after a meter outage (2.27.0)
+    def _update_meter_watch(self, now: datetime, power_kw: float | None, hour_kwh: float | None) -> None:
+        cfg = self._hub_cfg()
+        for key, conf, value in (
+                ("total", CONF_MONTHLY_ENERGY_SENSOR, self._read_float(cfg.get(CONF_MONTHLY_ENERGY_SENSOR))),
+                ("hour", CONF_HOUR_ENERGY_SENSOR, hour_kwh), ("power", CONF_ACTIVE_POWER_SENSOR, power_kw)):
+            if cfg.get(conf):
+                self.meter_watch[key].update(now, value)
+            elif self.meter_watch[key].last_ok is not None:      # the sensor was removed from the settings
+                self.meter_watch[key] = MeterWatch(cumulative=self.meter_watch[key].cumulative)
+
+    def _own_hour_uncertain(self, closed: ClosedHour, now: datetime) -> bool:
+        """Was the sensor behind Power Controller's own hour value out during that hour? A utility-meter
+        helper stays available when its source is gone and then gets all of it at once."""
+        keys = ("hour", "total") if closed.source == "hour_sensor" else ("power",)
+        return any(self.meter_watch[k].affects(closed.hour_start, now) for k in keys)
+
+    def _hour_check_limit(self) -> float:
+        return max(0.2, self.price_engine.active_tariff_kw - self.price_engine.buffer_kwh)
+
+    def _prune_hour_checks(self, now: datetime) -> None:
+        """The top-3 starts again every month, and so do the questions and answers."""
+        month = now.strftime("%Y-%m")
+        start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+        self.hour_checks = [x for x in self.hour_checks if x["hour"][:7] == month]
+        self.hour_decisions = {k: v for k, v in self.hour_decisions.items() if k[:7] == month}
+        self.own_uncertain = {h for h in self.own_uncertain if h >= hour_key(start)}
+        for w in self.meter_watch.values():
+            w.prune(start)
+
+    def pending_hour_checks(self) -> list[dict]:
+        """Hours that wait for the user. A day whose peak was corrected by hand is already settled."""
+        done = self.price_engine.peak_overrides
+        return [x for x in self.hour_checks if x.get("decision") is None and x["hour"][:10] not in done]
+
+    def daily_peaks_payload(self) -> dict[str, Any]:
+        return {**self.price_engine.peaks_table(), "hour_check_limit_kwh": round(self._hour_check_limit(), 2),
+                "hour_checks": [dict(x) for x in self.pending_hour_checks()]
+                + [dict(x) for x in self.hour_checks if x.get("decision")]}
+
+    async def async_hour_check(self, action: str, hours: list[str]) -> dict[str, Any]:
+        """The user's answer: ``hour_ok`` (the value is right), ``hour_wrong`` or ``hour_reset`` (ask again).
+        The month is rebuilt, so a higher step is only proposed when the confirmed peaks point to it."""
+        rows = {x["hour"]: x for x in self.hour_checks}
+        known = [h for h in hours if h in rows]
+        if not known:
+            raise ValueError("That hour is not waiting for an answer")
+        now = dt_util.now()
+        for h in known:
+            if action == "hour_reset":
+                self.hour_decisions.pop(h, None)
+                rows[h]["decision"] = None
+            elif action in ("hour_ok", "hour_wrong"):
+                dec = "confirmed" if action == "hour_ok" else "rejected"
+                self.hour_decisions[h] = {"decision": dec, "kwh": rows[h]["kwh"], "ts": now.isoformat()}
+                rows[h]["decision"] = dec
+            else:
+                raise ValueError(f"Unknown action {action}")
+            _LOGGER.info("Hour %s (%.2f kWh, after a meter outage): %s", h, rows[h]["kwh"], action)
+        await self.async_rebuild_month_from_statistics()
+        self.schedule_save()
+        self.hass.async_create_task(self.async_run_planner())          # the hour allowance may change
+        self.async_set_updated_data(self._build_state_snapshot())
+        return self.daily_peaks_payload()
 
     async def async_rebuild_month_from_statistics(self) -> None:
         """Month to date, daily peaks, top-3 and Norgespris from the meter's recorder statistics.
@@ -2055,13 +2148,20 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             ts = dt_util.parse_datetime(k)
             if ts is not None:
                 trusted[dt_util.as_local(ts)] = float(v)
+        if not hours:                    # without statistics a confirmed hour is only known from the answer
+            for k, v in self.hour_decisions.items():
+                if v.get("decision") == "confirmed":
+                    trusted.setdefault(datetime.fromisoformat(k), float(v["kwh"]))
         operator = await self._async_operator_hour_stats(month_start, now)
         if not hours and not trusted and not operator:
             self.month_source = {"source": "live", "reason": "no recorder statistics for the meter"}
             return
         summary = rebuild_month(self.price_engine, hours or [], self._hour_price, now,
                                 max_hour_kwh=max_hour_kwh_for_fuse(self.limiters.internal_limit_a),
-                                trusted=trusted, operator=operator)
+                                trusted=trusted, operator=operator,
+                                suspect_above=self._hour_check_limit(), outage=self.meter_watch["total"].hours,
+                                own_uncertain=self.own_uncertain, decisions=self.hour_decisions)
+        self.hour_checks = summary.pop("hour_checks")
         if summary.get("operator_diffs"):
             self.operator_diffs = summary["operator_diffs"]
             _LOGGER.info("Grid operator's values differ from the meter in %d hour(s) this month – the operator's "
@@ -2144,6 +2244,23 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 + "; ".join(fmt(r) for r in rows[:4]) + ("; …" if len(rows) > 4 else "")
                 + ". Power Controller uses the operator's values (they are what you are billed for). "
                   "Check the meter / HAN reader if this repeats.")}
+        # 2.27.0: a high hour after a meter outage waits for the user. One message per day; it comes when the
+        # hour has its value from the statistics (minute 6), not the first estimate.
+        checks: dict[str, list[dict]] = {}
+        for x in self.pending_hour_checks():
+            if now >= datetime.fromisoformat(x["hour"]) + timedelta(minutes=70):
+                checks.setdefault(x["hour"][:10], []).append(x)
+        for day, rows in checks.items():
+            last = max(rows, key=lambda r: datetime.fromisoformat(r["hour"]))["hour"]
+            c[f"hour_check:{last}"] = {
+                "message": (f"After the meter was unavailable, {day} has "
+                            + "; ".join(f"{r['hour'][11:16]} with {r['kwh']:.2f} kWh" for r in rows[:4])
+                            + ("; …" if len(rows) > 4 else "")
+                            + f". That is above the capacity step minus buffer ({self._hour_check_limit():.2f} kWh) and "
+                              "unlikely – it may be the energy of several hours. Check it in the grid operator's app. "
+                              "Until you answer it does not count towards the capacity step."),
+                "actions": [{"action": f"{ACTION_HOUR_OK}|{last}", "title": "Value is correct"},
+                            {"action": f"{ACTION_HOUR_WRONG}|{last}", "title": "Value is wrong"}]}
         for eid, ts in list(self._ev_start_failed.items()):
             if (now - ts).total_seconds() < 1800:
                 c[f"ev_start_failed:{eid}"] = {"message": f"{name(eid)}: Charge Control was switched on {EV_START_MAX_TRIES} times, "
@@ -2268,6 +2385,16 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if kind == ACTION_IGNORE and arg:
             self.notifier.snooze_today(arg, now)
             self.schedule_save()
+        elif kind == ACTION_ACK and arg:
+            if self.notifier.acknowledge(arg, now):
+                self.schedule_save()
+        elif kind in (ACTION_HOUR_OK, ACTION_HOUR_WRONG) and arg:
+            # the message named the day's hours up to this one – a later hour was not in it
+            hours = [x["hour"] for x in self.pending_hour_checks() if x["hour"][:10] == arg[:10]
+                     and datetime.fromisoformat(x["hour"]) <= datetime.fromisoformat(arg)]
+            if hours:
+                self.hass.async_create_task(
+                    self.async_hour_check("hour_ok" if kind == ACTION_HOUR_OK else "hour_wrong", hours))
         elif kind == ACTION_ACCEPT_ADVICE and arg:
             self.hass.async_create_task(self.async_step_advice_action("accept", float(arg)))
         elif kind == ACTION_ACCEPT_STEP:
@@ -2321,10 +2448,19 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def notifications_payload(self) -> dict[str, Any]:
         return {"receivers": [dict(r) for r in self.notifier.receivers()],
                 "available": self.notify_services_available(),
-                "log": self.notifier.log[-10:], "active": sorted(self.notifier.active)}
+                "log": self.notifier.log[-10:], "active": sorted(self.notifier.active),
+                "open": self.notifier.open_list()}
 
     async def async_notify_action(self, action: str, data: dict[str, Any]) -> dict[str, Any]:
-        """Receivers from the panel (2.15.0): add / remove / errors_only."""
+        """Receivers from the panel (2.15.0): add / remove / errors_only. 2.27.0: ack / unack a message."""
+        if action in ("ack", "unack"):
+            key = str(data.get("key") or "")
+            if action == "unack":
+                self.notifier.unacknowledge(key)
+            elif not self.notifier.acknowledge(key, dt_util.now()):
+                raise ValueError("This fault is already over")
+            self.schedule_save()
+            return self.notifications_payload()
         svc = str(data.get("service") or "").strip()
         if svc and "." not in svc:
             svc = f"notify.{svc}"
@@ -2358,13 +2494,21 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         price_prev = self._hour_price(prev_hour, self.price_engine.monthly_energy_kwh)
         if prev_hour.month != now.month:
             self.price_engine.reset_monthly_counters()
+            self._prune_hour_checks(now)
             stepped_up = False
         else:
+            uncertain = self._own_hour_uncertain(closed, now)
+            if uncertain:
+                self.own_uncertain.add(hour_key(prev_hour))
             # only full hours measured by Power Controller are trusted (not the start-up estimate)
             if closed.full:
                 self.own_hours[prev_hour.isoformat()] = round(closed.kwh, 4)
                 self.own_hours = {k: v for k, v in self.own_hours.items() if k[:7] == prev_hour.isoformat()[:7]}
             plausible = closed.kwh <= max_hour_kwh_for_fuse(self.limiters.internal_limit_a)
+            chk = check_hour(prev_hour, closed.kwh, uncertain, self._hour_check_limit(), self.hour_decisions)
+            if plausible and chk is not None:
+                self.hour_checks = [x for x in self.hour_checks if x["hour"] != chk["hour"]] + [chk]
+                plausible = chk["decision"] == "confirmed"
             stepped_up = self.price_engine.record_hourly_consumption(prev_hour, closed.kwh, price_prev,
                                                                      count_peak=plausible)
         if now.strftime("%Y-%m-%d") != self._day_key:
@@ -3121,6 +3265,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         hs_id = cfg.get(CONF_HOUR_ENERGY_SENSOR)
         hs_state = self.hass.states.get(hs_id) if hs_id else None
         hs_val = self._read_float(hs_id) if hs_id else None
+        self._update_meter_watch(now, active_kw, hs_val)
         closed = self.hour_meter.update(now, active_kw if grid_valid else None, hs_val,
                                         dt_util.as_local(self._last_seen(hs_state)) if hs_state is not None else None)
         if closed is not None:
@@ -4959,6 +5104,15 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._entity_cache[key] = er.async_get(self.hass).async_get_entity_id(domain, DOMAIN, unique_id)
         return self._entity_cache[key]
 
+    def legionella_status(self, eid: str, now: datetime | None = None) -> dict[str, Any]:
+        """2.27.0: has the tank been hot enough within the normal interval between two cycles – by a
+        planned cycle or by normal operation (the slow loop counts both the same way)?"""
+        iso = self.store.data.get("legionella_last_ok", {}).get(eid)
+        last = dt_util.parse_datetime(iso) if iso else None
+        return {"legionella_interval_days": HOTWATER_LEGIONELLA_INTERVAL_DAYS,
+                "legionella_ok": last is not None
+                and (now or dt_util.now()) - last < timedelta(days=HOTWATER_LEGIONELLA_INTERVAL_DAYS)}
+
     def device_attributes(self, eid: str) -> dict[str, Any]:
         """Single attribute contract used by sensor.pc_<slug>_plan and the Lovelace cards.
 
@@ -5021,6 +5175,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             extra = {"current_temp": cfg_value(CONF_WATER_TEMP_SENSOR), "nominal_temp": cfg_value(CONF_NOMINAL_TEMP_ENTITY),
                      "min_temp": cfg_value(CONF_MIN_TEMP_ENTITY),
                      "legionella_last_ok": self.store.data.get("legionella_last_ok", {}).get(eid),
+                     **self.legionella_status(eid),
                      "sensor_health": self.hotwater_health(eid),
                      "device_warnings": self.hotwater_warnings(eid)}
         elif dtype == DeviceType.EV_CHARGER:
@@ -5512,7 +5667,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "booking": self.booking_payload(),
             "panel_ui": dict(self.panel_ui),
             "step_advice": self.step_advice,
-            "daily_peaks": self.price_engine.peaks_table(),
+            "daily_peaks": self.daily_peaks_payload(),
             "price_lists": self.price_lists_payload(),
             "supplier_lists": self.price_lists_payload("supplier"),
             "phases": {

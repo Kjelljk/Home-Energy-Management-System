@@ -23,6 +23,8 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Callable
 
+from .meter_watch import hour_key
+
 
 @dataclass
 class ClosedHour:
@@ -160,12 +162,16 @@ MAX_CATCHUP_GAP_H = 12  # a plausible hour after a gap up to this long is a catc
 
 OPERATOR_DIFF_KWH = 0.2      # meter vs. grid operator: a difference above this (and 10 %) is reported
 OPERATOR_DIFF_REL = 0.10
+DECISION_TOL_KWH = 0.2       # 2.27.0: the user's answer holds while the hour's value stays about the same
 
 
 def clean_hours(hours: list[tuple[datetime, float]], month_start: datetime, current_hour: datetime,
                 max_hour_kwh: float | None = None,
                 trusted: dict[datetime, float] | None = None,
-                operator: dict[datetime, float] | None = None) -> tuple[list[tuple[datetime, float, bool]], dict]:
+                operator: dict[datetime, float] | None = None,
+                suspect_above: float | None = None, outage: set[str] | None = None,
+                own_uncertain: set[str] | None = None,
+                decisions: dict[str, dict] | None = None) -> tuple[list[tuple[datetime, float, bool]], dict]:
     """Plausibility check of hourly statistics before they are used for the capacity charge.
 
     Returns ([(hour_start, kWh, count_peak)], report).
@@ -185,6 +191,12 @@ def clean_hours(hours: list[tuple[datetime, float]], month_start: datetime, curr
       statistics) are what the bill is made from. Every hour up to the last one the operator has
       published uses the operator's value as it is; the meter (cleaned as above) only fills the
       hours after that. Hours where the meter differed are listed in ``operator_diffs``.
+    * **High value after an outage** (2.27.0): an hour above ``suspect_above`` (capacity step minus
+      buffer) that follows a meter outage is unlikely. Its energy counts, but it stays out of the
+      daily peaks until the user has confirmed it (``decisions``, see :func:`check_hour`). An outage is
+      a missing / empty hour just before it, a spread catch-up, or an hour marked by the meter watch:
+      ``outage`` for the meter's own values, ``own_uncertain`` for Power Controller's measured hours
+      (both as :func:`meter_watch.hour_key`). The grid operator's values are never questioned.
     """
     trusted = dict(trusted or {})
     op = {ts: max(0.0, float(k)) for ts, k in (operator or {}).items() if month_start <= ts < current_hour}
@@ -204,6 +216,12 @@ def clean_hours(hours: list[tuple[datetime, float]], month_start: datetime, curr
             report["operator_diffs"].append({"hour": ts.isoformat(), "meter_kwh": None if m is None else round(m, 3),
                                              "operator_kwh": round(k, 3)})
     limit = max_hour_kwh if max_hour_kwh else float("inf")
+    raw_utc = {hour_key(ts): k for ts, k in meter_raw.items()}
+    after_outage = {hour_key(ts) for ts in meter_raw
+                    if hour_key(ts) in (outage or ())
+                    or (ts - month_start >= timedelta(hours=1)
+                        and raw_utc.get(hour_key(ts - timedelta(hours=1)), 0.0) < ZERO_HOUR_KWH)}
+    from_own: set[str] = {hour_key(ts) for ts in stats if ts not in meter_raw}
     prev = op_until if op_until is not None else month_start - timedelta(hours=1)   # last hour with energy
     zeros: list[datetime] = []                              # hours without change since then
     for ts in sorted(stats):
@@ -214,6 +232,7 @@ def clean_hours(hours: list[tuple[datetime, float]], month_start: datetime, curr
         if kwh > limit and ts in trusted and trusted[ts] <= limit:
             report["replaced_by_measured"].append(ts.isoformat())
             kwh = trusted[ts]
+            from_own.add(hour_key(ts))
         span = int(round((ts - prev).total_seconds() / 3600.0)) - 1
         gap = [prev + timedelta(hours=g) for g in range(1, span + 1)
                if (prev + timedelta(hours=g)) not in stats or (prev + timedelta(hours=g)) in zeros]
@@ -224,6 +243,7 @@ def clean_hours(hours: list[tuple[datetime, float]], month_start: datetime, curr
                 out.append((g, share, share <= limit))
             report["spread_hours"] += len(gap)
             report["spread_from"].append(ts.isoformat())
+            after_outage |= {hour_key(x) for x in (*gap, ts)}
             kwh = share
         else:
             out.extend((z, 0.0, True) for z in zeros)
@@ -236,24 +256,60 @@ def clean_hours(hours: list[tuple[datetime, float]], month_start: datetime, curr
         prev = ts
     out.extend((z, 0.0, True) for z in zeros)               # the meter is silent right now
     out.sort(key=lambda r: r[0])
+    report["hour_checks"] = []
+    if suspect_above is not None:
+        for i, (ts, kwh, count_peak) in enumerate(out):
+            if not count_peak or (op_until is not None and ts <= op_until):
+                continue
+            hk = hour_key(ts)
+            after = hk in (own_uncertain or ()) if hk in from_own else hk in after_outage
+            chk = check_hour(ts, kwh, after, suspect_above, decisions)
+            if chk is None:
+                continue
+            own = trusted.get(ts)
+            if own is not None and hk not in from_own and hk not in (own_uncertain or ()):
+                chk["own_kwh"] = round(own, 3)               # what Power Controller measured itself
+            report["hour_checks"].append(chk)
+            out[i] = (ts, kwh, chk["decision"] == "confirmed")
     report["corrected_hours"] = (len(report["replaced_by_measured"]) + len(report["spread_from"])
                                  + len(report["excluded_from_peaks"]))
     return out, report
 
 
+def check_hour(ts: datetime, kwh: float, after_outage: bool, suspect_above: float,
+               decisions: dict[str, dict] | None = None) -> dict | None:
+    """2.27.0: does this hour need the user's confirmation, or has it been answered?
+
+    Returns None for an ordinary hour, else {hour, kwh, decision} with ``decision`` None (waiting),
+    ``confirmed`` (counts in the daily peaks) or ``rejected`` (does not). An answer is for the value the
+    user saw: when the hour later gets another value, it is asked again. A rejected hour stays out
+    also when a higher step is in use later."""
+    key = ts.isoformat()
+    ans = (decisions or {}).get(key)
+    if ans:
+        seen = float(ans.get("kwh") or 0.0)
+        if (ans.get("decision") == "confirmed" and kwh <= seen + DECISION_TOL_KWH) or (
+                ans.get("decision") == "rejected" and abs(kwh - seen) <= DECISION_TOL_KWH):
+            return {"hour": key, "kwh": round(kwh, 3), "decision": ans["decision"]}
+    if after_outage and kwh > suspect_above + 1e-6:
+        return {"hour": key, "kwh": round(kwh, 3), "decision": None}
+    return None
+
+
 def rebuild_month(engine, hours: list[tuple[datetime, float]], price_for_hour: Callable[[datetime, float], float],
                   now: datetime, max_hour_kwh: float | None = None,
                   trusted: dict[datetime, float] | None = None,
-                  operator: dict[datetime, float] | None = None) -> dict:
+                  operator: dict[datetime, float] | None = None, **checks) -> dict:
     """Re-create the month on ``engine`` from finished hours [(hour_start, kWh)] of this month.
 
     ``price_for_hour(ts, month_kwh_before)`` returns the all-in price incl. VAT for that hour.
     The selected capacity step and a step the user accepted this month are kept; a higher step
     the plausible peaks point to (see :func:`clean_hours`) is only *pending*. Returns a summary.
+    ``checks``: suspect_above / outage / own_uncertain / decisions for :func:`clean_hours`.
     """
     month_start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
     current_hour = now.replace(minute=0, second=0, microsecond=0)
-    rows, report = clean_hours(hours, month_start, current_hour, max_hour_kwh, trusted, operator)
+    rows, report = clean_hours(hours, month_start, current_hour, max_hour_kwh, trusted, operator, **checks)
     approved = float(getattr(engine, "approved_tariff_kw", 0.0))
     engine.reset_monthly_counters()
     for ts, kwh, count_peak in rows:

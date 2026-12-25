@@ -10,6 +10,8 @@ Rules
   period ends if the condition still holds
 * "Ignore today" snoozes the key until midnight
 * when a condition clears, the key is re-armed (the next occurrence is sent at once)
+* 2.27.0: "Acknowledge" stops the message until the condition has cleared once and comes back.
+  Decisions (accept / keep, correct / wrong) have their own buttons instead
 * 2.23.0: when a condition in RECOVERY_TEXT clears after its message was sent, a "back to normal"
   message follows – to the same receivers, with the same tag (it replaces the alarm on the phone)
 """
@@ -26,6 +28,9 @@ ACTION_IGNORE = "PC_IGNORE_TODAY"
 ACTION_PRIORITY_NOW = "PC_PRIORITY_NOW"
 ACTION_OPEN = "PC_OPEN_PANEL"
 ACTION_ACCEPT_STEP = "PC_ACCEPT_STEP"
+ACTION_ACK = "PC_ACK"                          # 2.27.0: quiet until the fault has been gone once
+ACTION_HOUR_OK = "PC_HOUR_OK"                  # 2.27.0: a high hour after a meter outage is correct …
+ACTION_HOUR_WRONG = "PC_HOUR_WRONG"            # … or wrong
 ACTION_ACCEPT_ADVICE = "PC_ACCEPT_ADVICE"      # 2.19.0: accept an advised higher step
 
 # event kinds (key prefix) -> (level, title)
@@ -49,6 +54,7 @@ EVENTS: dict[str, tuple[str, str]] = {
     "norgespris_volume": (LEVEL_WARNING, "Norgespris volume runs out this month"),
     "ev_pause_failed": (LEVEL_ERROR, "EV charger did not pause – Charge Control switched off"),
     "operator_diff": (LEVEL_WARNING, "Meter corrected from the grid operator's values"),
+    "hour_check": (LEVEL_WARNING, "Unlikely hourly value after a meter outage – please check"),
     "pipe_frost": (LEVEL_ERROR, "Water pipe near freezing – heating cable held off"),
 }
 
@@ -103,6 +109,7 @@ EVENT_STYLE: dict[str, tuple[str, str]] = {      # kind -> (category, icon overr
     "norgespris_volume": (CAT_PREWARNING, "mdi:cash-clock"),
     "step_pending": (CAT_DECISION, "mdi:stairs-up"),
     "step_advice": (CAT_DECISION, "mdi:stairs-up"),
+    "hour_check": (CAT_DECISION, "mdi:meter-electric-outline"),
     "ev_pause_failed": (CAT_ALARM, "mdi:ev-station"),
     "operator_diff": (CAT_IRREGULAR, "mdi:meter-electric-outline"),
     "pipe_frost": (CAT_ALARM, "mdi:snowflake-alert"),
@@ -121,8 +128,20 @@ def event_style(kind: str, level: str = LEVEL_WARNING) -> dict[str, str]:
     return {"category": cat, "icon": icon or base_icon, "color": color}
 
 
+# After a restart a dead sensor needs time to be seen as dead again (a silent thermometer: 3 h). An
+# acknowledgement from before the restart is kept that long although the condition is not true yet.
+ACK_RESTART_HOLD = timedelta(hours=4)
+# kind -> the more serious kind that takes over from it (then it has not recovered)
+SUPERSEDED_BY: dict[str, str] = {"hw_sensor_dead": "hw_safe_mode"}
+
+
+def can_ack(key: str) -> bool:
+    """Everything but decisions (which have their own buttons) can be acknowledged."""
+    return event_style(key.split(":", 1)[0])["category"] != CAT_DECISION
+
+
 # minimum minutes between two messages for the same key (default: settings.repeat_minutes)
-EVENT_REPEAT_MIN: dict[str, float] = {"operator_diff": 7 * 24 * 60, "norgespris_volume": 24 * 60, "step_pending": 24 * 60, "step_advice": 24 * 60, "prices_missing": 180}
+EVENT_REPEAT_MIN: dict[str, float] = {"operator_diff": 7 * 24 * 60, "norgespris_volume": 24 * 60, "step_pending": 24 * 60, "step_advice": 24 * 60, "hour_check": 24 * 60, "prices_missing": 180}
 
 
 def parse_hhmm(value: str | None, default: time) -> time:
@@ -156,11 +175,16 @@ class Notifier:
     last_sent: dict[str, datetime] = field(default_factory=dict)
     snoozed_until: dict[str, datetime] = field(default_factory=dict)
     active: set[str] = field(default_factory=set)
+    acked: dict[str, datetime] = field(default_factory=dict)          # 2.27.0: key -> acknowledged at
+    current: dict[str, dict] = field(default_factory=dict)            # what is wrong right now (for the panel)
+    _ack_absent: dict[str, datetime] = field(default_factory=dict)    # restored ack, condition not seen yet
     log: list[dict] = field(default_factory=list)          # last messages (for the panel)
 
     def should_send(self, key: str, now: datetime) -> bool:
         kind = key.split(":", 1)[0]
         level = EVENTS.get(kind, (LEVEL_WARNING, ""))[0]
+        if key in self.acked:
+            return False
         until = self.snoozed_until.get(key)
         if until and now < until:
             return False
@@ -177,18 +201,33 @@ class Notifier:
         for key in list(self.active):
             if key not in conditions:              # cleared -> re-arm
                 self.active.discard(key)
+                self.acked.pop(key, None)
                 sent = self.last_sent.pop(key, None)
-                rec = self._recovery(key, sent, now)
+                kind, _, rest = key.partition(":")
+                worse = SUPERSEDED_BY.get(kind)
+                rec = None if worse and f"{worse}:{rest}" in conditions else self._recovery(key, sent, now)
                 if rec:
                     self.log = (self.log + [rec])[-30:]
                     out.append(rec)
+        for key in list(self.acked):               # acknowledged before a restart
+            if key in conditions:
+                self._ack_absent.pop(key, None)
+            elif now - self._ack_absent.setdefault(key, now) >= ACK_RESTART_HOLD:
+                self.acked.pop(key)
+                self._ack_absent.pop(key)
+                self.last_sent.pop(key, None)
+        self.current = {}
         for key, cond in conditions.items():
             self.active.add(key)
+            level, title = EVENTS.get(key.split(":", 1)[0], (LEVEL_WARNING, "Power Controller"))
+            self.current[key] = {"level": level, "title": title, "message": cond.get("message", "")}
             if not self.should_send(key, now):
                 continue
             kind = key.split(":", 1)[0]
             level, title = EVENTS.get(kind, (LEVEL_WARNING, "Power Controller"))
             actions = list(cond.get("actions", []))
+            if can_ack(key):
+                actions.append({"action": f"{ACTION_ACK}|{key}", "title": "Acknowledge"})
             if not any(str(a.get("action", "")).startswith(ACTION_IGNORE) for a in actions):
                 actions.append({"action": f"{ACTION_IGNORE}|{key}", "title": "Ignore today"})
             msg = {"key": key, "level": level, "title": f"Power Controller: {title}",
@@ -222,6 +261,24 @@ class Notifier:
         self.snoozed_until[key] = midnight
         # prune old snoozes
         self.snoozed_until = {k: v for k, v in self.snoozed_until.items() if v > now}
+
+    def acknowledge(self, key: str, now: datetime) -> bool:
+        """No more messages for this fault until it has been gone once. False when the fault is over
+        (e.g. an old message on the phone) – the next one must be sent – or is a decision."""
+        if not can_ack(key) or (key not in self.active and key not in self.last_sent):
+            return False
+        self.acked[key] = now
+        return True
+
+    def unacknowledge(self, key: str) -> None:
+        self.acked.pop(key, None)
+        self._ack_absent.pop(key, None)
+
+    def open_list(self) -> list[dict]:
+        """What is wrong right now, with the acknowledgement (for the panel)."""
+        return [{"key": k, **m, **event_style(k.split(":", 1)[0], m["level"]), "can_ack": can_ack(k),
+                 "acked_at": self.acked[k].isoformat() if k in self.acked else None}
+                for k, m in self.current.items()]
 
     def receivers(self) -> list[dict]:
         recs = [r for r in (self.settings.receivers or []) if str(r.get("service") or "").strip()]
@@ -267,12 +324,13 @@ class Notifier:
     def to_dict(self) -> dict:
         return {"last_sent": {k: v.isoformat() for k, v in self.last_sent.items()},
                 "snoozed_until": {k: v.isoformat() for k, v in self.snoozed_until.items()},
+                "acked": {k: v.isoformat() for k, v in self.acked.items()},
                 "log": self.log[-30:]}
 
     def restore(self, data: dict | None) -> None:
         if not data:
             return
-        for attr in ("last_sent", "snoozed_until"):
+        for attr in ("last_sent", "snoozed_until", "acked"):
             vals = {}
             for k, v in (data.get(attr) or {}).items():
                 try:

@@ -16,7 +16,7 @@
  *          variables the page uses), bundled Inter font (www/fonts, SIL OFL). Left menu on wide screens,
  *          bottom menu on phones. No external dependencies.
  */
-const PCP_VERSION = "2.26.0";
+const PCP_VERSION = "2.27.0";
 const PCP_IMG = "/power_controller_frontend/img";
 const PCP_FONT = "/power_controller_frontend/fonts/InterVariable.woff2";
 // 2.25.0: series colours are theme tokens (--pc-c0 … --pc-c9, light and dark values in _css)
@@ -485,7 +485,7 @@ class PowerControllerPanel extends HTMLElement {
 
         <section id="v-ov">
           <h3 class="sec"><span>Now &amp; history</span><small>measured · updates every 10 s · charts: scroll/pinch to zoom, drag to pan, scroll on the left axis to stretch it, double-click to reset</small></h3>
-          <div id="safe"></div><div id="steppend"></div>
+          <div id="safe"></div><div id="hourchk"></div><div id="steppend"></div>
           <div class="kpis" id="kpis"></div>
           <div class="card mb ovctl" id="ovctl" hidden></div>
           <div class="card mb" id="stays" hidden></div>
@@ -611,6 +611,8 @@ class PowerControllerPanel extends HTMLElement {
           <div class="hd" style="margin:0 0 10px"><div><h2>Notifications</h2><div class="hint">Errors and early warnings to the receivers below. Quiet hours (Configure → Sensors and general settings): only errors. The same message at most once per hour.</div></div>
             <button type="button" class="btn" id="ntest">Send test</button></div>
           <div class="card mb" id="nrec"></div>
+          <div class="card mb"><h2>Active now</h2><div class="hint">What is wrong right now. <b>Acknowledge</b> stops new messages about it until the fault has been gone and comes back.</div>
+            <div id="nopen"></div></div>
           <div class="card" id="nlog"></div>
           </div>
         </section>
@@ -1176,6 +1178,7 @@ class PowerControllerPanel extends HTMLElement {
       ? `<div class="safe"><b>SAFE MODE</b> · budget limited to the safe value${k.safe_mode_latched ? ` until ${pHH(new Date(new Date(d.now).setMinutes(60, 0, 0)))}` : " while the grid reading is missing"}.
          ${k.safe_mode_sensor_ok ? "The grid sensor is back – safe mode is held to the end of the hour." : "The grid power sensor is not updating – check the meter / HAN reader."}
          ${k.safe_mode_since ? `Since ${pHH(new Date(k.safe_mode_since))}.` : ""}</div>` : "";
+    this._renderHourChecks(d);
     this._renderStepPending(k);
     r.getElementById("kpis").innerHTML = this._kpiHtml([
       ["Grid power", `<span data-live="grid">${pF(k.grid_power_kw)}</span>`, "kW", `whole house · limit now ${pF(k.limit_now_kw)} kW`, this._pct(k.grid_power_kw, k.limit_now_kw), k.grid_power_kw > k.limit_now_kw ? "var(--error-color)" : "var(--primary-color)", "", he.grid_power, `<span class="sdot" id="griddot" role="img"></span>`],
@@ -1582,8 +1585,8 @@ class PowerControllerPanel extends HTMLElement {
     const nr = this.shadowRoot.getElementById("nrec");
     if (nr && !(typing && nr.contains(active))) this._renderReceivers(nt, nr);
     if (nl) {
-      nl.innerHTML = `<div class="kv"><span>Active conditions</span><b>${pE((nt.active || []).join(", ") || "none")}</b></div>`
-        + ((nt.log || []).slice().reverse().map((m) => `<div class="nrow"><span class="chip c-${m.resolved ? "ok" : m.level === "error" ? "bad" : m.category === "decision" ? "info" : "warn"}">${m.icon ? `<ha-icon icon="${pE(m.icon)}" style="--mdc-icon-size:16px"></ha-icon> ` : ""}${pE(PCP_CAT[m.category] || m.level)}</span><b>${pE(m.title.replace("Power Controller: ", ""))}</b><span class="hint">${pE(m.message)}</span><small class="hint">${pDay(new Date(m.ts))} ${pHH(new Date(m.ts))}</small></div>`).join("")
+      this._renderOpenFaults(nt);
+      nl.innerHTML = `<h2>Last messages</h2>` + ((nt.log || []).slice().reverse().map((m) => `<div class="nrow"><span class="chip c-${m.resolved ? "ok" : m.level === "error" ? "bad" : m.category === "decision" ? "info" : "warn"}">${m.icon ? `<ha-icon icon="${pE(m.icon)}" style="--mdc-icon-size:16px"></ha-icon> ` : ""}${pE(PCP_CAT[m.category] || m.level)}</span><b>${pE(m.title.replace("Power Controller: ", ""))}</b><span class="hint">${pE(m.message)}</span><small class="hint">${pDay(new Date(m.ts))} ${pHH(new Date(m.ts))}</small></div>`).join("")
           || `<div class="hint">No messages sent yet.</div>`);
       const nb = this.shadowRoot.getElementById("ntest");
       if (nb && !nb._b) { nb._b = true; nb.addEventListener("click", () => { this._call("power_controller", "test_notification", {}); this._say("Test notification sent"); }); }
@@ -1602,6 +1605,27 @@ class PowerControllerPanel extends HTMLElement {
     if (tz && !(typing && tz.contains(active))) this._renderThermal(d, tz);
     const dr = this.shadowRoot.getElementById("doors");
     if (dr && !(typing && dr.contains(active))) this._renderDoors(d, dr);
+  }
+
+  /* 2.27.0: what is wrong right now. Acknowledge = no more messages for it until it has been gone once. */
+  _renderOpenFaults(nt) {
+    const box = this.shadowRoot.getElementById("nopen");
+    if (!box) return;
+    const open = nt.open || [], sig = JSON.stringify(open);
+    if (sig === this._noSig) return;
+    this._noSig = sig;
+    box.innerHTML = open.map((m) => `<div class="nrow"><span class="chip c-${m.level === "error" ? "bad" : m.category === "decision" ? "info" : "warn"}">${m.icon ? `<ha-icon icon="${pE(m.icon)}" style="--mdc-icon-size:16px"></ha-icon> ` : ""}${pE(PCP_CAT[m.category] || m.level)}</span><b>${pE(m.title)}</b><span class="hint">${pE(m.message)}</span>
+      <span class="nack">${m.acked_at ? `<span class="chip c-mut">Acknowledged ${pDay(new Date(m.acked_at))} ${pHH(new Date(m.acked_at))}</span><button type="button" class="btn" data-ack="unack" data-key="${pE(m.key)}">Undo</button>`
+        : m.can_ack ? `<button type="button" class="btn" data-ack="ack" data-key="${pE(m.key)}">Acknowledge</button>` : ""}</span></div>`).join("")
+      || `<div class="hint">Nothing is wrong right now.</div>`;
+    box.querySelectorAll("[data-ack]").forEach((b) => b.addEventListener("click", async () => {
+      try {
+        const res = await this._hass.callWS({ type: "power_controller/notify", action: b.dataset.ack, key: b.dataset.key });
+        this._data.notifications = { ...this._data.notifications, ...res };
+        this._renderOpenFaults(res);
+        this._say(b.dataset.ack === "ack" ? "Acknowledged. No new messages until the fault has been gone and comes back." : "Acknowledgement removed.");
+      } catch (err) { this._say(`Not saved: ${err?.message || err}`); this._fetch(); }
+    }));
   }
 
   // 2.15.0: notification receivers – any number of notify services, chosen here (none hard-coded)
@@ -1829,8 +1853,12 @@ class PowerControllerPanel extends HTMLElement {
         average of the three highest days. If the meter missed hours, enter the grid operator's value for that day – it is kept
         (the hourly rebuild from the meter does not change it) until the month ends.</div></div>
         <span class="chip c-info">top-3 ${pF(p.top3_mean_kw, 2)} kWh/h</span></div>
+      ${(p.hour_checks || []).length ? `<div class="hint">High hours after a meter outage. They count only when you have confirmed them.</div>
+      <div class="pks" id="pkhc">${p.hour_checks.map((x) => this._hourCheckRow(x)).join("")}</div>` : ""}
       <div class="pks">${rows || `<div class="hint">No hours recorded this month yet.</div>`}</div>
       <div class="hint" role="status" id="pkmsg"></div>`;
+    const hc = box.querySelector("#pkhc");
+    if (hc) this._bindHourChecks(hc, box.querySelector("#pkmsg"));
     const ws = async (payload, done) => {
       try {
         const res = await this._hass.callWS({ type: "power_controller/peaks", ...payload });
@@ -2065,6 +2093,53 @@ class PowerControllerPanel extends HTMLElement {
       q.addEventListener("click", toggle);
       q.addEventListener("keydown", (ev) => { if (ev.key === "Enter" || ev.key === " ") toggle(ev); if (ev.key === "Escape") q.classList.remove("open"); });
     });
+  }
+
+  // ------------------------------------------------------------------ HIGH HOUR AFTER A METER OUTAGE (2.27.0)
+  _hourSpan(iso) {
+    const t = new Date(iso);
+    return `${pDay(t)} ${pHH(t)}–${pHH(new Date(t.getTime() + 3600e3))}`;
+  }
+
+  async _answerHour(action, hour, msg) {
+    if (msg) msg.textContent = "Saving…";
+    try {
+      const res = await this._hass.callWS({ type: "power_controller/peaks", action, hour });
+      this._data.daily_peaks = res;
+      this._say(action === "hour_ok" ? "Value confirmed. It counts towards the capacity step." : action === "hour_wrong" ? "Value marked as wrong. It does not count." : "The hour waits for an answer again.");
+      this._pkSig = null; this._renderHourChecks(this._data);
+      const pk = this.shadowRoot.getElementById("peaks");
+      if (pk) this._renderPeaks(this._data, pk);
+      setTimeout(() => this._fetch(), 1200);
+    } catch (err) { if (msg) msg.textContent = `Not saved: ${err?.message || err}`; }
+  }
+
+  _hourCheckRow(x) {
+    const st = x.decision === "confirmed" ? `<span class="chip c-ok">confirmed</span>` : x.decision === "rejected" ? `<span class="chip c-mut">wrong – not counted</span>` : `<span class="chip c-warn">unlikely – please check</span>`;
+    return `<div class="pkr"><span>${pE(this._hourSpan(x.hour))}</span><b class="num">${pF(x.kwh, 2)} kWh</b>${st}
+      ${x.own_kwh !== undefined ? `<span class="hint">Power Controller measured ${pF(x.own_kwh, 2)} kWh</span>` : ""}
+      ${x.decision ? `<button type="button" class="btn" data-hc="hour_reset" data-hour="${pE(x.hour)}">Change answer</button>`
+        : `<button type="button" class="btn pri" data-hc="hour_ok" data-hour="${pE(x.hour)}">Value is correct</button>
+           <button type="button" class="btn" data-hc="hour_wrong" data-hour="${pE(x.hour)}">Value is wrong</button>`}</div>`;
+  }
+
+  _bindHourChecks(box, msg) {
+    box.querySelectorAll("[data-hc]").forEach((b) => b.addEventListener("click", () => this._answerHour(b.dataset.hc, b.dataset.hour, msg)));
+  }
+
+  _renderHourChecks(d) {
+    const box = this.shadowRoot.getElementById("hourchk");
+    if (!box) return;
+    const p = d.daily_peaks || {}, rows = (p.hour_checks || []).filter((x) => !x.decision);
+    const sig = rows.length ? JSON.stringify([rows, p.hour_check_limit_kwh]) : "";
+    if (sig === this._hcSig) return;
+    this._hcSig = sig;
+    if (!rows.length) { box.innerHTML = ""; return; }
+    box.innerHTML = `<div class="safe" style="border-color:var(--warning-color);background:color-mix(in srgb, var(--warning-color) 10%, transparent)">
+      <b style="color:var(--warning-color)">UNLIKELY HOURLY VALUE</b> · The meter was unavailable, and the value after it is above the capacity step minus buffer
+      (${pF(p.hour_check_limit_kwh, 2)} kWh). It may be the energy of several hours. Check it in the grid operator's app. Until you answer it does not count towards the capacity step.
+      <div class="pks" style="margin-top:8px">${rows.map((x) => this._hourCheckRow(x)).join("")}</div><span class="hint" role="status" id="hcmsg"></span></div>`;
+    this._bindHourChecks(box, box.querySelector("#hcmsg"));
   }
 
   // ------------------------------------------------------------------ CAPACITY STEP APPROVAL (2.14.0)
@@ -3405,8 +3480,9 @@ class PowerControllerPanel extends HTMLElement {
     .tf{background:color-mix(in srgb, var(--primary-text-color) 5%, transparent);border-radius:10px;padding:8px 10px;font-size:13px;color:var(--secondary-text-color)}
     .tf b{display:block;font-size:16px;color:var(--primary-text-color);margin-top:2px;font-variant-numeric:tabular-nums}.tf small{display:block;font-size:12px}
     .tzm{margin-top:8px}.tzm summary{cursor:pointer;font-size:13px;font-weight:600}.tzb{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+    .nack{display:flex;gap:6px;align-items:center;flex-wrap:wrap;justify-content:flex-end}
     .nrow{display:grid;grid-template-columns:auto auto 1fr auto;gap:8px;align-items:center;padding:7px 0;border-top:1px solid var(--divider-color);font-size:12.5px}
-    @media (max-width:640px){.nrow{grid-template-columns:auto 1fr}.nrow .hint{grid-column:1/-1}}
+    @media (max-width:640px){.nrow{grid-template-columns:auto 1fr}.nrow .hint,.nrow .nack{grid-column:1/-1}.nrow .nack{justify-content:flex-start}}
     .lg.bad{border-color:var(--warning-color);color:var(--warning-color)}.warnt{color:var(--warning-color);align-self:center}
     .dt .lentv{color:var(--info-color, var(--primary-color));font-weight:600}
     .dt{display:grid;grid-template-columns:minmax(0,1fr) auto 52px 52px 52px;gap:8px;align-items:center;padding:8px 4px;border-top:1px solid var(--divider-color);font-size:13px}
@@ -3444,6 +3520,7 @@ class PowerControllerPanel extends HTMLElement {
     .tzr.dr{align-items:flex-end;margin-bottom:6px}.tzr.dr input{min-width:220px}
     .pks{display:flex;flex-direction:column;gap:4px;margin-top:6px;max-height:420px;overflow:auto}
     .pkr{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:4px 6px;border-radius:8px}
+    .safe .pkr b{color:inherit}
     .pkr.top{background:color-mix(in srgb, var(--warning-color) 8%, transparent)}
     .pkr>span:first-child{min-width:120px}.pkr input{width:84px}
     a.btn{text-decoration:none;display:inline-block}
