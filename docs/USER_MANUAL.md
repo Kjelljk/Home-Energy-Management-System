@@ -213,6 +213,37 @@ something else*). Only one controller should switch a relay.
 | Car's target SoC (optional) | the car's own charge limit, used as the target |
 | Connector status / offered current / session energy / measured current / car's current limiter (optional) | shown on the card and used for checks |
 
+**What the car itself tells (2.28.0, all optional, read only)**
+
+| Field | What to enter |
+|---|---|
+| Car's location | the car's device tracker. Charging and preheating only while it is `home` |
+| Outdoor temperature measured by the car | used for the charging loss and the preheating power |
+| Car's charge timer on/off, start time, stop time | the car's own timer. All three are needed |
+| Preheating calendar | a calendar where each event **starts when the car must be warm** |
+| Car's climate is running | the climate switch |
+| Car's climate request type | tells preheating (`timer`, `now_from_remote`) from normal driving |
+| Car's climate: time remaining | minutes |
+
+- **Location:** while the car is away nothing is charged automatically, not with *Priority now* either. To charge
+  another car, set the charger to *Uncommitted* and start it on the card. If the location is unavailable, the plug
+  decides.
+- **Charge timer:** when it is on, the car only takes charging between start and stop, so the plan only uses
+  those hours. Power Controller never changes the timer. If the target cannot be reached within it you get
+  the notification *EV will not reach its target in time*.
+- **Preheating** takes 30 minutes and draws power for the cabin, on top of the charge. Planned ones come from the
+  calendar; the rest of the house is planned around them. While it runs, the charger offers power – also when the
+  car is full or outside the charge timer – before heaters and hot water, but never above the hour allowance,
+  the main fuse or the phases. If there is no room for the minimum current the car heats from its battery.
+  Power is offered from the planned start; if the car has not confirmed it within 10 minutes the offer ends.
+  All-day events are ignored.
+- A full car keeps its session paused while a preheating is planned in the next 72 hours. If you start the climate
+  from the app without one planned, a new session is started. Some chargers do not start a new session until the
+  car has been unplugged; a calendar event avoids that.
+- **Preheating power:** *Settings → General → EV charging*: *EV Preheat Power Mild* (2.5 kW at +15 °C) and *Cold*
+  (4 kW at −10 °C). With a power sensor on the charger the real power is learned when the car preheats
+  without charging; the card's **Details** show the expected value.
+
 Power Controller sends the current as a charging profile (OCPP *TxDefaultProfile*, in amps), switches
 *Charge Control* on to start a session, sends 0 A when the plan pauses, and switches *Charge Control*
 off when the charging for this plug-in is done. Since 2.23.2, with a state-of-charge sensor, "done"

@@ -16,7 +16,7 @@
  *          variables the page uses), bundled Inter font (www/fonts, SIL OFL). Left menu on wide screens,
  *          bottom menu on phones. No external dependencies.
  */
-const PCP_VERSION = "2.27.0";
+const PCP_VERSION = "2.28.0";
 const PCP_IMG = "/power_controller_frontend/img";
 const PCP_FONT = "/power_controller_frontend/fonts/InterVariable.woff2";
 // 2.25.0: series colours are theme tokens (--pc-c0 … --pc-c9, light and dark values in _css)
@@ -79,6 +79,8 @@ const PCP_HELP = {
   ev_opt_min: "The plan charges at this current or more where the hour allowance has room: a car spends a roughly fixed power on battery heating and electronics while it charges, so a low current loses a large share of the energy (in the cold up to a quarter). Lower currents are only used to keep a charge going instead of pausing it. While charging, unused room in the hour also tops the car up to this current.",
   ev_opt_max: "Above this current the losses grow again (heat in cables and battery). The plan stays at or below it unless the hours are too few for the charge.",
   ev_loss_warm: "Share of the energy from the grid that does not end up in the battery when charging at the optimal current at +15 °C outdoors. The plan buys this much extra energy. 0 = no loss counted.",
+  ev_preheat_mild: "Power the car takes for cabin preheating at +15 °C outdoors. A start value: with a power sensor on the charger the real power is learned when the car preheats without charging.",
+  ev_preheat_cold: "The same at −10 °C. In between it follows the outdoor temperature (the car's own reading when it has one).",
   ev_loss_cold: "The same at −10 °C (in between it is interpolated from the outdoor forecast). Right after plug-in the battery is still warm from driving: the warm value is used, moving to the cold one over 3 hours without charging.",
   comfort_tolerance: "How far below the comfort temperature a room may be when a comfort period starts (and during it). Below that the plan pays a very high price, so the warm-up starts early enough even when the morning hours are dear. Within the tolerance the room's priority decides. Smaller = warmer mornings, more energy.",
   ev_min_block: "EV charging blocks shorter than this are always merged into the next block, whatever the price (a short block spends much of its energy warming the battery). A charge smaller than one block stays one short block, and a running charge with little left goes on to the target. 0 = off.",

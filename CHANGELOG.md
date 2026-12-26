@@ -1,5 +1,35 @@
 # Changelog
 
+## 2.28.0
+
+New optional fields on the EV charger for what the car itself tells. Power Controller only reads them. Left
+empty, everything works as before.
+
+### Location
+- Charging and preheating are only planned and given power while the car is home. When the location is
+  unavailable, the plug decides as before. *Priority now* does not charge while the car is away; a charger set to
+  *Uncommitted* can still be started by hand (a guest's car).
+
+### The car's own charge timer
+- With the timer on, the plan and the live control only charge between its start and stop time (also across
+  midnight). When the target cannot be reached within it, the *EV will not reach its target in time*
+  notification says so. Preheating is not limited by the timer.
+
+### Preheating
+- **Calendar:** an event starts when the car must be warm. The 30 minutes before it are planned as a fixed load,
+  on top of the charge, and the rest of the house is planned around it.
+- **Running now:** climate on together with the request type `timer` or `now_from_remote`, car home and plugged
+  in. The charger then offers power, also when the car is full or the charge plan has a pause. It goes before
+  heaters and hot water, but never above the hour allowance, main fuse or phases.
+- A full car keeps its charging session paused (0 A) while a preheating is planned in the next 72 hours.
+  Without one, a new session is started when the preheating starts.
+- The expected power follows the outdoor temperature (settings *EV Preheat Power Mild* and *Cold*) and is
+  corrected by what the charger's power sensor measures.
+
+### Outdoor temperature from the car
+- Used for the charging loss and the preheating power: the car's reading now, fading into the forecast over
+  6 hours. Readings older than 3 hours are not used.
+
 ## 2.27.0
 
 ### Unlikely hourly value after a meter outage

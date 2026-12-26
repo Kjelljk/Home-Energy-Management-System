@@ -2581,3 +2581,134 @@ def test_v2270_legionella_symbol(coordinator):
     c.store.data["legionella_last_ok"]["T"] = (NOW - timedelta(days=7)).isoformat()
     assert c.legionella_status("T")["legionella_ok"] is False
     assert c.legionella_status("never")["legionella_ok"] is False
+
+
+def _car_rig(c, **data):
+    st = {"switch.charge": _EvSt("on"), "sensor.tx": _EvSt("812"), "sensor.status": _EvSt("SuspendedEVSE"),
+          "sensor.evp": _EvSt(0.0, "kW"), "device_tracker.car": _EvSt("home"), "switch.timer": _EvSt("off"),
+          "time.start": _EvSt("22:00:00"), "time.stop": _EvSt("06:00:00"), "switch.climate": _EvSt("off"),
+          "sensor.req": _EvSt("no_request"), "sensor.left": _EvSt(0, "min"), "sensor.car_out": _EvSt(-4.0, "°C")}
+    calls = _ev_rig(c, st)
+    c.device_entries["EV"].data.update(
+        ev_charge_switch="switch.charge", ev_transaction_sensor="sensor.tx", ev_status_sensor="sensor.status",
+        power_sensor="sensor.evp", ev_min_current_a=6, nominal_current_a=32, ev_location_entity="device_tracker.car",
+        ev_timer_switch="switch.timer", ev_timer_start="time.start", ev_timer_stop="time.stop",
+        ev_climate_entity="switch.climate", ev_climate_request_sensor="sensor.req",
+        ev_climate_time_left_sensor="sensor.left", ev_outdoor_sensor="sensor.car_out", **data)
+    return st, calls
+
+
+def test_v2280_away_and_timer_block_charging(coordinator):
+    c = coordinator
+    st, _ = _car_rig(c)
+    d = c.device_cfg("EV")
+    assert c.ev_charge_block("EV", d, NOW) is None and c.ev_planned_kw_now("EV", d, 6.0) == 6.0
+    spec = c._device_spec("EV", {})
+    assert spec["connected"] and spec["charge_mask_15m"] is None and spec["outdoor_temps_72h"][0] == -4.0
+    st["switch.timer"] = _EvSt("on")                                   # 11:20 is outside 22–06
+    assert "22:00–06:00" in c.ev_charge_block("EV", d, NOW) and c.ev_planned_kw_now("EV", d, 6.0) == 0.0
+    assert sum(c._device_spec("EV", {})["charge_mask_15m"]) == 3 * 32
+    st["switch.timer"] = _EvSt("unavailable")                          # the last known window counts
+    assert c.ev_timer_window("EV", d) == (1320, 360)
+    st["switch.timer"] = _EvSt("off")
+    assert c.ev_timer_window("EV", d) is None
+    st["device_tracker.car"] = _EvSt("not_home")
+    assert c._device_spec("EV", {})["connected"] is False and c.ev_planned_kw_now("EV", d, 6.0) == 0.0
+    st["device_tracker.car"] = _EvSt("unavailable")                    # unknown: the plug decides, as before
+    assert c._device_spec("EV", {})["connected"] is True
+    st["sensor.car_out"].last_updated = NOW - timedelta(hours=5)
+    assert c.ev_car_temp(d) is None
+    json.dumps(c.device_attributes("EV"))
+
+
+def test_v2280_preheating_gets_power_when_the_car_is_full(coordinator):
+    import asyncio
+    from custom_components.power_controller.const import DeviceAllocation, DistStatus
+    c = coordinator
+    st, calls = _car_rig(c)
+    d = c.device_cfg("EV")
+    c.target_soc["EV"] = 40.0                                          # 46 %: target reached
+    c._device_spec("EV", {})
+    c._update_ev_cars(NOW, 10.0)
+    assert not c.ev_preheating("EV")
+    st["switch.climate"] = _EvSt("on")                                 # on, but asked for from inside the car
+    c._update_ev_cars(NOW, 10.0)
+    assert not c.ev_preheating("EV")
+    st["sensor.req"], st["sensor.left"], st["switch.timer"] = _EvSt("now_from_remote"), _EvSt(25, "min"), _EvSt("on")
+    planned = []
+    c.hass.async_create_task = lambda co: (planned.append(co.__name__), co.close())
+    c._update_ev_cars(NOW, 10.0)
+    assert c.ev_preheating("EV") and "async_run_planner" in planned
+    assert c.ev_preheat_until("EV", d, NOW) == NOW + timedelta(minutes=25)
+    kw = c.ev_planned_kw_now("EV", d, 0.0)                             # also outside the car's charge timer
+    assert 3.5 < kw < 4.5
+    spec = c._device_spec("EV", {})
+    assert sum(spec["preheat_15m"]) / 4 == pytest.approx(c.ev_preheat_kw("EV", d) * 25 / 60, abs=0.05)
+    # a paused session is resumed at once, not after the restart pause
+    c._last_ev_target_a["EV"] = 0
+    c._last_ev_cmd_kind["EV"] = "tx_default"
+    c._last_switch_ts["EV"] = NOW - timedelta(minutes=1)
+    c.allocations["EV"] = DeviceAllocation("EV", kw, kw / 0.23, DistStatus.PRIORITIZED)
+    run = lambda t: asyncio.run(c._actuate_ev_charger(t, "EV", d, {"L1": 32.0, "L2": 32.0, "L3": 32.0}, 10.0))  # noqa: E731
+    run(NOW)
+    assert [_limit(x) for x in calls] == [("TxDefaultProfile", int(kw / 0.23))]
+    # an old "running" value from the car is dropped after an hour, until it changes
+    c._update_ev_cars(NOW + timedelta(minutes=61), 10.0)
+    assert not c.ev_preheating("EV")
+    c._update_ev_cars(NOW + timedelta(minutes=62), 10.0)
+    assert not c.ev_preheating("EV")
+
+
+def test_v2280_full_car_keeps_the_session_for_a_planned_preheating(coordinator):
+    import asyncio
+    from custom_components.power_controller.const import DeviceAllocation, DistStatus
+    c = coordinator
+    st, calls = _car_rig(c)
+    d = c.device_cfg("EV")
+    c.target_soc["EV"] = 40.0
+    c.plans_15m = {**c.plans_15m, "EV": [0.0] * 72}
+    c.allocations["EV"] = DeviceAllocation("EV", 0.0, 0.0, DistStatus.HOLD)
+    run = lambda t: asyncio.run(c._actuate_ev_charger(t, "EV", d, {"L1": 32.0, "L2": 32.0, "L3": 32.0}, 10.0))  # noqa: E731
+    c.ev_ready_times["EV"] = [NOW + timedelta(hours=20)]
+    c._last_ev_target_a["EV"] = 16
+    run(NOW)
+    assert [_limit(x) for x in calls] == [("TxDefaultProfile", 0)]      # paused, Charge Control stays on
+    calls.clear()
+    c.ev_ready_times["EV"] = []
+    c._last_switch_ts.pop("EV", None)
+    run(NOW + timedelta(hours=1))
+    assert ("switch", "turn_off", {"entity_id": "switch.charge"}) in calls
+
+
+def test_v2280_calendar_replans_confirms_and_learns(coordinator):
+    import asyncio
+    c = coordinator
+    st, _ = _car_rig(c, ev_preheat_calendar="calendar.heat")
+    d = c.device_cfg("EV")
+    c.target_soc["EV"] = 40.0
+    ready = NOW + timedelta(minutes=20)
+
+    async def _resp(dom, svc, data):
+        return {"calendar.heat": {"events": [{"start": ready.isoformat(), "end": (ready + timedelta(hours=1)).isoformat()}]}}
+    c._call_with_response = _resp
+    c._device_spec("EV", {})
+    asyncio.run(c._async_read_preheat_calendar("EV", "calendar.heat", NOW))
+    assert c.ev_ready_times["EV"] == [ready]
+    tasks = []
+    c.hass.async_create_task = lambda co: (tasks.append(co.__name__), co.close())
+    c._update_ev_cars(NOW, 10.0)                                       # should have started 10 min ago, not confirmed
+    assert not c.ev_preheating("EV") and "async_run_planner" in tasks
+    c._update_ev_cars(NOW - timedelta(minutes=5), 10.0)                 # within 10 min: offered in advance
+    assert c.ev_preheating("EV")
+    # measured: 3.9 kW with room to spare
+    st["switch.climate"], st["sensor.req"], st["sensor.evp"] = _EvSt("on"), _EvSt("timer"), _EvSt(3.9, "kW")
+    c._last_ev_target_a["EV"] = 20
+    for i in range(120):
+        c._update_ev_cars(NOW + timedelta(seconds=10 * i), 10.0)
+    st["switch.climate"] = _EvSt("off")
+    c._update_ev_cars(NOW + timedelta(minutes=21), 10.0)
+    assert c.ev_preheat_learned["EV"] == [[-4.0, 3.9]]
+    assert c._collect_store_data()["ev_preheat_learned"] == {"EV": [[-4.0, 3.9]]}
+    tasks.clear()                                                      # ready time passed: no new plan for that
+    c._update_ev_cars(NOW + timedelta(minutes=22), 10.0)
+    assert "async_run_planner" not in tasks

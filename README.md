@@ -90,6 +90,8 @@ records **plan vs. actual** and runs the **Norgespris vs. spot** shadow evaluati
   switching limits per hour and day.
 - **Primary residence or cabin** (2.26.0): the order of Departure / Arrival follows how the house is used, and
   the plan knows both ends of a trip or a stay.
+- **The car's own data** (2.28.0, optional): charging only while the car is home and within its own charge timer,
+  and power for cabin preheating from a calendar or when it is started from the app.
 - **Meter outage** (2.27.0): an unlikely high hour after an outage does not count towards the capacity step
   until you have confirmed it.
 - **Booking calendar** (2.25.0, optional): for a house used now and then, the stays in a calendar set
