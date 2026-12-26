@@ -94,7 +94,7 @@ def test_notifier_dedupe_quiet_hours_snooze_and_rearm():
     cond = {"ev_unmet:EV": {"message": "short", "actions": [{"action": f"{ACTION_PRIORITY_NOW}|EV", "title": "Priority now"}]}}
     out = n.evaluate(cond, day)
     assert len(out) == 1 and out[0]["level"] == "warning"
-    assert [a["title"] for a in out[0]["actions"]] == ["Priority now", "Ignore today"]
+    assert [a["title"] for a in out[0]["actions"]] == ["Priority now", "Acknowledge", "Ignore today"]
     assert n.evaluate(cond, day + timedelta(minutes=30)) == []          # max once per hour
     assert len(n.evaluate(cond, day + timedelta(minutes=61))) == 1
     n.evaluate({}, day + timedelta(minutes=62))                         # cleared -> re-armed

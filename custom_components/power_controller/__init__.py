@@ -234,8 +234,9 @@ def _register_websocket(hass: HomeAssistant) -> None:
     @websocket_api.require_admin
     @websocket_api.websocket_command({
         vol.Required("type"): "power_controller/notify",
-        vol.Required("action"): vol.In(["add", "remove", "errors_only"]),
-        vol.Required("service"): str,
+        vol.Required("action"): vol.In(["add", "remove", "errors_only", "ack", "unack"]),
+        vol.Optional("service"): str,
+        vol.Optional("key"): str,
         vol.Optional("value"): bool,
         vol.Optional("errors_only"): bool,
     })
@@ -376,7 +377,8 @@ def _register_websocket(hass: HomeAssistant) -> None:
 
     @websocket_api.websocket_command({
         vol.Required("type"): "power_controller/peaks",
-        vol.Required("action"): vol.In(["list", "set", "clear"]),
+        vol.Required("action"): vol.In(["list", "set", "clear", "hour_ok", "hour_wrong", "hour_reset"]),
+        vol.Optional("hour"): str,
         vol.Optional("day"): str,
         vol.Optional("kwh"): vol.Coerce(float),
     })
@@ -388,7 +390,10 @@ def _register_websocket(hass: HomeAssistant) -> None:
             connection.send_error(msg["id"], "not_loaded", "Power Controller hub is not loaded")
             return
         try:
-            result = await coordinator.async_peak_override(msg["action"], msg.get("day"), msg.get("kwh"))
+            if msg["action"].startswith("hour_"):              # 2.27.0: a high hour after a meter outage
+                result = await coordinator.async_hour_check(msg["action"], [msg.get("hour") or ""])
+            else:
+                result = await coordinator.async_peak_override(msg["action"], msg.get("day"), msg.get("kwh"))
         except ValueError as err:
             connection.send_error(msg["id"], "invalid", str(err))
             return

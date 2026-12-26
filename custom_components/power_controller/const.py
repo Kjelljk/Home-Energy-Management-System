@@ -12,7 +12,7 @@ except ImportError:
 
 DOMAIN = "power_controller"
 
-VERSION = "2.26.0"  # keep in sync with manifest.json (used for frontend cache busting)
+VERSION = "2.28.0"  # keep in sync with manifest.json (used for frontend cache busting)
 
 
 PLATFORMS: list[str] = [
@@ -84,6 +84,7 @@ COMFORT_FIRM_BEDROOM_NOK = 500.0
 HOTWATER_AMBIENT_C = 20.0
 HOTWATER_LEGIONELLA_C = 70.0
 HOTWATER_LEGIONELLA_HOURS = 2
+HOTWATER_LEGIONELLA_INTERVAL_DAYS = 7      # normal time between two legionella cycles
 
 
 class GridMode(StrEnum):
@@ -292,6 +293,16 @@ CONF_EV_SOC_SENSOR = "ev_soc_sensor"
 CONF_EV_BATTERY_KWH = "ev_battery_kwh"
 CONF_EV_MIN_CURRENT_A = "ev_min_current_a"
 CONF_EV_CONN_ID = "ev_conn_id"
+# 2.28.0: what the car itself tells (read only)
+CONF_EV_OUTDOOR_SENSOR = "ev_outdoor_sensor"           # outdoor temperature measured by the car
+CONF_EV_LOCATION = "ev_location_entity"                # device tracker: charging only while the car is home
+CONF_EV_PREHEAT_CALENDAR = "ev_preheat_calendar"       # an event's start = the car must be warm
+CONF_EV_TIMER_SWITCH = "ev_timer_switch"               # the car's own charge timer
+CONF_EV_TIMER_START = "ev_timer_start"
+CONF_EV_TIMER_STOP = "ev_timer_stop"
+CONF_EV_CLIMATE_ENTITY = "ev_climate_entity"           # the car's climate is running
+CONF_EV_CLIMATE_REQUEST = "ev_climate_request_sensor"  # who asked for it (timer, now_from_remote, …)
+CONF_EV_CLIMATE_LEFT = "ev_climate_time_left_sensor"   # minutes left
 
 # Config keys - Climate Heating & Hotwater
 CONF_ROOM_TEMP_SENSOR = "room_temp_sensor"

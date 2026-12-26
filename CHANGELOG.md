@@ -1,5 +1,60 @@
 # Changelog
 
+## 2.28.0
+
+New optional fields on the EV charger for what the car itself tells. Power Controller only reads them. Left
+empty, everything works as before.
+
+### Location
+- Charging and preheating are only planned and given power while the car is home. When the location is
+  unavailable, the plug decides as before. *Priority now* does not charge while the car is away; a charger set to
+  *Uncommitted* can still be started by hand (a guest's car).
+
+### The car's own charge timer
+- With the timer on, the plan and the live control only charge between its start and stop time (also across
+  midnight). When the target cannot be reached within it, the *EV will not reach its target in time*
+  notification says so. Preheating is not limited by the timer.
+
+### Preheating
+- **Calendar:** an event starts when the car must be warm. The 30 minutes before it are planned as a fixed load,
+  on top of the charge, and the rest of the house is planned around it.
+- **Running now:** climate on together with the request type `timer` or `now_from_remote`, car home and plugged
+  in. The charger then offers power, also when the car is full or the charge plan has a pause. It goes before
+  heaters and hot water, but never above the hour allowance, main fuse or phases.
+- A full car keeps its charging session paused (0 A) while a preheating is planned in the next 72 hours.
+  Without one, a new session is started when the preheating starts.
+- The expected power follows the outdoor temperature (settings *EV Preheat Power Mild* and *Cold*) and is
+  corrected by what the charger's power sensor measures.
+
+### Outdoor temperature from the car
+- Used for the charging loss and the preheating power: the car's reading now, fading into the forecast over
+  6 hours. Readings older than 3 hours are not used.
+
+## 2.27.0
+
+### Unlikely hourly value after a meter outage
+- When the kWh meter has been unavailable and comes back with an hour above the capacity step minus buffer,
+  the hour is marked *unlikely – please check*. You are asked to check it: a notification with *Value is
+  correct* / *Value is wrong*, a banner on the Overview, and the *Daily peaks this month* card.
+- Until you answer, the hour stays out of the daily peaks, so it cannot lead to a proposal for a higher
+  capacity step. Its energy and cost count as before. Confirmed: the hour counts, and a higher step is
+  proposed only if the top-3 average is then above the step in use. Wrong: it never counts. The answer can be
+  changed for the rest of the month.
+- An outage is 5 minutes or more without a value, also within an hour and while Home Assistant was off. The
+  grid operator's own hourly values are never questioned.
+
+### Acknowledge messages
+- Faults and warnings have an **Acknowledge** button, on the phone and under *Settings → Notifications →
+  Active now*. An acknowledged message is not sent again until the fault has been gone and comes back; it also
+  survives a restart. Decisions keep their own buttons (*Accept*, *Keep*, *Value is correct* …).
+- When a dead tank sensor led to hot-water safe mode, a *Water heater sensor back* message was sent although
+  the sensor was still dead. Fixed.
+
+### Legionella symbol
+- The water heater's card shows a green shield when the tank has been at 70 °C for two hours within the last
+  7 days (the normal time between two cycles), by a planned cycle or by normal operation. The tooltip has the
+  time.
+
 ## 2.26.0
 
 ### Uncontrolled loads count in the live distribution

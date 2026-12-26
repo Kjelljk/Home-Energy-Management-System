@@ -92,10 +92,10 @@ class PowerDistributor:
             else:
                 committed.append(dev)
 
-        # Sort by priority_now first, then distribution priority ascending
+        # Sort by priority_now (and a car preheating now, 2.28.0) first, then distribution priority ascending
         ordered = sorted(
             committed,
-            key=lambda d: (0 if d.get("priority_now") else 1, int(d.get("dist_priority", 5))),
+            key=lambda d: (0 if d.get("priority_now") or d.get("preheat") else 1, int(d.get("dist_priority", 5))),
         )
 
         # Estimate uncontrolled non-committed house load on each phase
@@ -198,7 +198,7 @@ class PowerDistributor:
         total_kw = avail_tariff_kw + lent_pool_kw
         total_a = {ph: avail_phase_a[ph] + lent_pool_a[ph] for ph in ("L1", "L2", "L3")}
         waiting.sort(key=lambda d: (0 if d.get("_was_planned") else 1,
-                                    0 if d.get("priority_now") else 1, int(d.get("dist_priority", 5))))
+                                    0 if d.get("priority_now") or d.get("preheat") else 1, int(d.get("dist_priority", 5))))
         for dev in waiting:
             eid = dev["entry_id"]
             dtype = DeviceType(dev["device_type"])

@@ -36,6 +36,7 @@ from .const import (
     HOTWATER_AMBIENT_C,
     HOTWATER_LEGIONELLA_C,
     HOTWATER_LEGIONELLA_HOURS,
+    HOTWATER_LEGIONELLA_INTERVAL_DAYS,
     MAX_PREHEAT_C,
     FLOOR_MAX_PREHEAT_C,
     NOMINAL_VOLTAGE_IT,
@@ -89,6 +90,9 @@ def ev_loss_shares(dev: dict, t_out: list[float], H: int, dt: float) -> list[flo
     if warm <= 0.0 and cold <= 0.0:
         return [0.0] * H
     ph = dev.get("plugged_h")
+    own = dev.get("outdoor_temps_72h")          # 2.28.0: hourly, with the car's own reading
+    if own:
+        t_out = [float(own[min(len(own) - 1, int(t * dt))]) for t in range(H)]
     out = []
     for t in range(H):
         temp = float(t_out[t]) if t < len(t_out) else 5.0
@@ -98,6 +102,25 @@ def ev_loss_shares(dev: dict, t_out: list[float], H: int, dt: float) -> list[flo
             share = warm + (share - warm) * min(1.0, max(0.0, (float(ph) + t * dt) / EV_BATTERY_COOL_H))
         out.append(min(EV_LOSS_MAX, share))
     return out
+
+
+def ev_allowed(dev: dict, H: int, spp: int) -> list[bool]:
+    """2.28.0: slots in which the car accepts charging (``charge_mask_15m``, its own charge timer)."""
+    mask = dev.get("charge_mask_15m")
+    if not mask:
+        return [True] * H
+    k = max(1, 4 // spp)
+    return [all(mask[t * k:(t + 1) * k]) if t * k < len(mask) else True for t in range(H)]
+
+
+def ev_preheat_series(dev: dict, H: int, spp: int) -> list[float]:
+    """2.28.0: cabin preheating (kW per slot, ``preheat_15m``) – a fixed load while the car is connected."""
+    q = dev.get("preheat_15m")
+    if not q or not dev.get("connected"):
+        return [0.0] * H
+    k = max(1, 4 // spp)
+    p_nom = max(0.0, float(dev.get("nominal_power_kw", 1.0)))
+    return [min(p_nom, sum(q[t * k:(t + 1) * k]) / k) for t in range(H)]
 
 
 def slots_per_hour_for(n_prices: int) -> int:
@@ -143,6 +166,7 @@ class PlanResult:
     # devices that are NOT committed: their expected consumption is forecast (flat profile,
     # never shifted) and counted against the hourly/phase capacity of the committed devices
     forecast_only: list[str] = field(default_factory=list)
+    ev_preheat: dict[str, list[float]] = field(default_factory=dict)    # 2.28.0: part of the EV's plan (kW)
     uncontrolled_72h: list[float] = field(default_factory=list)   # per slot (kW)
     slots_per_hour: int = 1
     ev_min_unmet: dict[str, float] = field(default_factory=dict)
@@ -260,8 +284,17 @@ class EnergyPlanner:
                 continue
             if dev.get("committed", False) and DeviceType(dev["device_type"]) not in READ_ONLY_TYPES:
                 committed.append(dev)
+                pre = ev_preheat_series(dev, H, spp)
+                if any(pre):
+                    # 2.28.0: preheating happens at its time whatever the price – the rest plans around it
+                    result.ev_preheat[dev["entry_id"]] = pre
+                    uncontrolled = [u + p for u, p in zip(uncontrolled, pre)]
             else:
                 prof = self.uncontrolled_profile(dev, now, H, t_out, away, dt)
+                pre = ev_preheat_series(dev, H, spp)
+                if any(pre):
+                    result.ev_preheat[dev["entry_id"]] = pre
+                    prof = [min(float(dev.get("nominal_power_kw", 1.0)), a + b) for a, b in zip(prof, pre)]
                 result.plans[dev["entry_id"]] = prof
                 result.forecast_only.append(dev["entry_id"])
                 uncontrolled = [u + p for u, p in zip(uncontrolled, prof)]
@@ -304,10 +337,13 @@ class EnergyPlanner:
             keep = {k: v for k, v in result.plans.items() if k in result.forecast_only or k in result.pipe_quarters}
             result = PlanResult(plans=keep, forecast_only=list(result.forecast_only),
                                 uncontrolled_72h=list(result.uncontrolled_72h), slots_per_hour=spp,
-                                pipe_quarters=dict(result.pipe_quarters))
+                                pipe_quarters=dict(result.pipe_quarters), ev_preheat=dict(result.ev_preheat))
             self._solve_greedy_fallback(result, **ctx)
             result.solver = "fallback"
         result.solve_ms = round((time.perf_counter() - t0) * 1000.0, 1)
+        for eid, pre in result.ev_preheat.items():
+            if eid not in result.forecast_only:
+                result.plans[eid] = [round(a + b, 3) for a, b in zip(result.plans.get(eid) or [0.0] * H, pre)]
         for eid, slots in result.legionella_slots.items():
             result.legionella_hours[eid] = sorted({s // spp for s in slots})
         self.last_result = result
@@ -391,7 +427,10 @@ class EnergyPlanner:
             if dev.get("connected") and dev.get("charging"):
                 need = max(0.0, float(dev.get("energy_needed_kwh", 0.0)))
                 rate = max(0.0, float(dev.get("live_power_kw") or p_nom))
+                ok = ev_allowed(dev, H, spp)
                 for t in range(H):
+                    if not ok[t]:
+                        continue
                     if need <= 1e-3:
                         break
                     out[t] = min(rate, need / dt)
@@ -532,7 +571,7 @@ class EnergyPlanner:
         if DeviceType(dev["device_type"]) != DeviceType.CLIMATE_HOTWATER or away_now:
             return False
         last = dev.get("last_legionella_ts")
-        return last is None or (now - last) >= timedelta(days=7)
+        return last is None or (now - last) >= timedelta(days=HOTWATER_LEGIONELLA_INTERVAL_DAYS)
 
     @staticmethod
     def _ref_series(devs: list[dict], t_out: list[float], H: int) -> list[float]:
@@ -693,11 +732,16 @@ class EnergyPlanner:
                     ub_zero(eid, t)
                 for t in range(min(past, H)):
                     ub_zero(eid, t)
+                # 2.28.0: the car's own charge timer, and the charger's power left next to the preheating
+                ok = ev_allowed(dev, H, spp)
+                pre = result.ev_preheat.get(eid) or [0.0] * H
+                for t in range(H):
+                    V.ub[base_i + t] = min(V.ub[base_i + t], max(0.0, p_nom - pre[t])) if ok[t] else 0.0
                 # 2.24.0: the need is battery energy; the grid delivers it with the charging loss
                 loss = ev_loss_shares(dev, t_out, H, dt)
                 s = V.add(1, cost=w)
                 R.add({**{base_i + t: -dt * (1.0 - loss[t]) for t in range(dl)}, s: -1.0}, -need)
-                info = dict(deadline=dl, need=need, slack=s, loss=loss)
+                info = dict(deadline=dl, need=need, slack=s, loss=loss, ok=ok, pre=pre)
                 # 2.24.0: above the optimal current the losses grow again (soft limit)
                 p_hi = float(dev.get("opt_max_kw") or 0.0)
                 if 0.0 < p_hi < p_nom - 0.05:
@@ -779,17 +823,18 @@ class EnergyPlanner:
                 pref_kw = min(p_nom, max(min_kw, float(dev.get("opt_min_kw") or min_kw)))
                 hi_kw = min(p_nom, max(pref_kw, float(dev.get("opt_max_kw") or p_nom)))
                 raw[eid] = self._postprocess_ev(raw[eid], min_kw, p_nom, prices,
-                                                info["deadline"], room_h, spp, first=past)
+                                                info["deadline"], room_h, spp, first=past, ok=info["ok"])
                 # 2.24.0: one even current through each hour (no on/off inside the hour), then the
                 # optimal current range at the ends of a block, then fewer blocks
                 for _ in range(2):
-                    raw[eid] = self._ev_shape_hours(raw[eid], prices, spp, min_kw, ev_blocks[0], first=past)
+                    raw[eid] = self._ev_shape_hours(raw[eid], prices, spp, min_kw, ev_blocks[0], first=past, ok=info["ok"])
                     raw[eid] = self._merge_ev_blocks(raw[eid], prices, info["deadline"], room_h, spp, p_nom, min_kw,
                                                      ev_blocks[0], ev_blocks[1], first=past,
-                                                     running=bool(dev.get("charging")))
-                raw[eid] = self._ev_shape_hours(raw[eid], prices, spp, min_kw, ev_blocks[0], first=past)
+                                                     running=bool(dev.get("charging")), ok=info["ok"])
+                raw[eid] = self._ev_shape_hours(raw[eid], prices, spp, min_kw, ev_blocks[0], first=past, ok=info["ok"])
                 raw[eid] = self._ev_prefer_power(raw[eid], prices, room_h, spp, p_nom, pref_kw, hi_kw, first=past,
                                                  running=bool(dev.get("charging")))
+                raw[eid] = [min(v, max(0.0, p_nom - p)) for v, p in zip(raw[eid], info["pre"])]
                 loss = info.get("loss") or [0.0] * H
                 delivered = sum(raw[eid][t] * (1.0 - loss[t]) for t in range(H)) * dt
                 result.unmet[eid] = round(max(0.0, info["need"] - delivered), 3)
@@ -907,9 +952,10 @@ class EnergyPlanner:
     # Post processing
     # ------------------------------------------------------------------
     @staticmethod
-    def _postprocess_ev(plan, min_kw, p_nom, prices, deadline, room_h=None, spp: int = 1, first: int = 0) -> list[float]:
+    def _postprocess_ev(plan, min_kw, p_nom, prices, deadline, room_h=None, spp: int = 1, first: int = 0,
+                        ok: list[bool] | None = None) -> list[float]:
         """Remove sub-minimum slots (OCPP cannot charge below ~6 A) without breaking the
-        hourly capacity room: top up slots that already charge, else open the cheapest slots
+        hourly capacity room (and only where the car accepts charging, ``ok``): top up slots that already charge, else open the cheapest slots
         at minimum power. ``room_h`` is the energy [kWh] left per clock hour for the EV."""
         plan = list(plan)
         H = len(plan)
@@ -952,7 +998,8 @@ class EnergyPlanner:
             energy -= add * dt
             if energy <= 1e-6:
                 return plan
-        for t in sorted((t for t in range(first, min(deadline, H)) if plan[t] == 0.0), key=lambda t: prices[t]):
+        for t in sorted((t for t in range(first, min(deadline, H)) if plan[t] == 0.0 and (ok is None or ok[t])),
+                        key=lambda t: prices[t]):
             if energy <= 1e-6:
                 break
             if free_kw(t) < min_kw:
@@ -977,7 +1024,7 @@ class EnergyPlanner:
 
     @staticmethod
     def _merge_ev_blocks(plan, prices, deadline, room_h, spp, p_nom, min_kw, penalty_nok, min_block_h,
-                         first: int = 0, running: bool = False) -> list[float]:
+                         first: int = 0, running: bool = False, ok: list[bool] | None = None) -> list[float]:
         """2.23.3: fewer charging blocks. Each start of a (cold) battery costs energy and wear.
 
         Repeatedly takes the block whose energy is cheapest to move into the other blocks (first
@@ -1037,7 +1084,7 @@ class EnergyPlanner:
                         edges.add(a - 1)
                     if b < last:
                         edges.add(b)
-                edges = [t for t in edges if new[t] <= 1e-3 and free_kw(t) >= min_kw]
+                edges = [t for t in edges if new[t] <= 1e-3 and free_kw(t) >= min_kw and (ok is None or ok[t])]
                 if not edges:
                     return None
                 t = min(edges, key=lambda t: (prices[t], t))
@@ -1046,7 +1093,7 @@ class EnergyPlanner:
 
         plan = list(plan)
         ANCHOR = 2e-3
-        if running and first < last and plan[first] <= 1e-3 and any(v > 1e-3 for v in plan[first:last]):
+        if running and first < last and (ok is None or ok[first]) and plan[first] <= 1e-3 and any(v > 1e-3 for v in plan[first:last]):
             anchored = list(plan)
             anchored[first] = ANCHOR
             blocks = EnergyPlanner.ev_blocks(anchored, first)
@@ -1076,7 +1123,8 @@ class EnergyPlanner:
                 return plan
 
     @staticmethod
-    def _ev_shape_hours(plan, prices, spp, min_kw, penalty_nok: float = 0.0, first: int = 0) -> list[float]:
+    def _ev_shape_hours(plan, prices, spp, min_kw, penalty_nok: float = 0.0, first: int = 0,
+                        ok: list[bool] | None = None) -> list[float]:
         """2.24.0: the EV's energy of each clock hour as ONE even current through the hour.
 
         The LP only sees the hour's energy (the allowance is per clock hour) and put it into one or
@@ -1092,7 +1140,8 @@ class EnergyPlanner:
         dt = 1.0 / spp
         NH = (H + spp - 1) // spp
         plan = list(plan)
-        slots = [[t for t in range(h * spp, min(H, (h + 1) * spp)) if t >= first] for h in range(NH)]
+        slots = [[t for t in range(h * spp, min(H, (h + 1) * spp)) if t >= first and (ok is None or ok[t])]
+                 for h in range(NH)]
         energy = [sum(plan[t] for t in sl) * dt for sl in slots]
         for h in range(NH):
             sl, e = slots[h], energy[h]
@@ -1293,7 +1342,8 @@ class EnergyPlanner:
                 dl = self._deadline_index(now, dev.get("finish_by"), H, dt)
                 loss = ev_loss_shares(dev, t_out, H, dt)
                 f = 1.0 - (sum(loss[:dl]) / max(1, dl))
-                left = place(dev, plan, [t for t in order if past <= t < dl], float(dev.get("energy_needed_kwh", 0.0)) / max(0.4, f),
+                ok = ev_allowed(dev, H, spp)
+                left = place(dev, plan, [t for t in order if past <= t < dl and ok[t] and not (result.ev_preheat.get(eid) or [0.0] * H)[t]], float(dev.get("energy_needed_kwh", 0.0)) / max(0.4, f),
                              float(dev.get("min_power_kw", 1.38)))
                 result.unmet[eid] = round(left * f, 3)
             elif dtype == DeviceType.SWITCH:

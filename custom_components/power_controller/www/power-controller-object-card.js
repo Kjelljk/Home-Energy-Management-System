@@ -12,7 +12,7 @@
  * Styling: only Home Assistant theme variables – follows the active (custom) theme.
  * No external dependencies.
  */
-const PC_CARD_VERSION = "2.26.0";
+const PC_CARD_VERSION = "2.28.0";
 
 const PC_STATUS = {
   running: { label: "Running", color: "var(--success-color, #43a047)", pulse: true },
@@ -318,8 +318,13 @@ class PowerControllerObjectCard extends HTMLElement {
       const fin = a.deadline_enabled !== false && a.finish_by ? ` · ready <b>${pcWhen(new Date(a.finish_by))}</b>` : " · no deadline (cheapest, as soon as sensible)";
       const pf = a.planned_finish ? new Date(a.planned_finish) : null;
       const done = pf ? ` · done ≈ <b>${pf.toDateString() === new Date().toDateString() ? "" : `${pf.toLocaleDateString(undefined, { weekday: "short" })} `}${pcHHMM(pf)}</b>${a.planned_target_reached === false ? " (target not reached)" : ""}` : "";
-      if (!n) return `No charging planned${fin}`;
-      return `${n.running_now ? "Charging now until" : "Charging"} ${n.running_now ? `<b>${pcHHMM(new Date(n.end))}</b>` : span}${done}${fin}`;
+      // 2.28.0: cabin preheating, the car's own charge timer, and a car that is not home
+      const pre = a.preheating ? `<b>Preheating now</b>${a.preheat_until ? ` until <b>${pcHHMM(new Date(a.preheat_until))}</b>` : ""} · ` : "";
+      const warm = !a.preheating && a.preheat_ready ? ` · warm at <b>${pcWhen(new Date(a.preheat_ready))}</b>` : "";
+      const tmr = a.car_timer ? ` · car's timer <b>${pcEsc(a.car_timer)}</b>` : "";
+      if (a.car_home === false) return `The car is not at home – no charging or preheating`;
+      if (!n) return `${pre}No charging planned${fin}${tmr}${warm}`;
+      return `${pre}${n.running_now ? "Charging now until" : "Charging"} ${n.running_now ? `<b>${pcHHMM(new Date(n.end))}</b>` : span}${done}${fin}${tmr}${warm}`;
     }
     let leg = "";
     if (t === "climate_hotwater" && Array.isArray(a.legionella_hours) && a.legionella_hours.length && a.plan_start) {
@@ -411,6 +416,10 @@ class PowerControllerObjectCard extends HTMLElement {
     if (pcNum(a.commanded_current_a) !== null) rows.push(["Current set by Power Controller", `${pcNum(a.commanded_current_a).toFixed(0)} A`]);
     if (v.limit !== null) rows.push(["Car current limit", `${v.limit.toFixed(0)} A`]);
     rows.push([`Power (${this._srcText(L.src)})`, `${L.kw.toFixed(2)} kW`]);
+    if (a.car_home === true || a.car_home === false) rows.push(["Car", a.car_home ? "at home" : "not at home"]);
+    if (a.car_timer) rows.push(["Car's own charge timer", a.car_timer]);
+    if (pcNum(a.car_outdoor_c) !== null) rows.push(["Outdoor temperature (car)", `${pcNum(a.car_outdoor_c).toFixed(1)} °C`]);
+    if (pcNum(a.preheat_kw) !== null) rows.push(["Preheating power (expected)", `${pcNum(a.preheat_kw).toFixed(1)} kW${a.preheat_learned ? ` · learned from ${a.preheat_learned}` : ""}`]);
     if (v.session !== null) rows.push(["Energy this session", `${v.session.toFixed(2)} kWh`]);
     if (Array.isArray(a.opt_current_a) && a.opt_current_a.length === 2) rows.push(["Optimal current", `${a.opt_current_a[0]}–${a.opt_current_a[1]} A`]);
     // 2.24.0: the last starts / pauses / resumes with the reason Power Controller had
@@ -418,6 +427,15 @@ class PowerControllerObjectCard extends HTMLElement {
     const evh = ev.length ? `<div class="gv evi evlog">${ev.map((x) => { const t = new Date(x.ts);
       return `<span>${pcEsc(`${t.toDateString() === new Date().toDateString() ? "" : `${t.toLocaleDateString(undefined, { weekday: "short" })} `}${pcHHMM(t)} ${x.kind}`)}</span><b>${pcEsc(x.reason || "")}</b>`; }).join("")}</div>` : "";
     return `<div class="gv evi">${rows.map(([k, val]) => `<span>${pcEsc(k)}</span><b>${pcEsc(val)}</b>`).join("")}</div>${evh}`;
+  }
+
+  /* 2.27.0: the tank has been hot enough within the normal interval between two legionella cycles –
+     by a planned cycle or by normal operation */
+  _legionellaHtml(a) {
+    if (a.device_type !== "climate_hotwater" || !a.legionella_ok || !a.legionella_last_ok) return "";
+    const d = new Date(a.legionella_last_ok);
+    const txt = `Legionella protection done ${d.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" })} ${pcHHMM(d)} (within the last ${a.legionella_interval_days} days)`;
+    return `<span class="leg" role="img" aria-label="${pcEsc(txt)}" title="${pcEsc(txt)}"><ha-icon icon="mdi:shield-check"></ha-icon></span>`;
   }
 
   /* sensor problems of other device types (e.g. water heater sensor dead / hot-water safe mode) */
@@ -441,7 +459,9 @@ class PowerControllerObjectCard extends HTMLElement {
       ["Current offered to car", e.offered_current], ["Energy this session", e.session_energy], ["Battery SoC", e.soc],
       ["Car's target SoC", a.target_soc_source === "car" ? e.target_soc : null], ["Car current limit", e.car_current_limit],
       ["Plugged in", e.connected], ["Charge switch", e.charge_switch], ["Transaction ID", e.transaction],
-      ["Availability switch", e.availability_switch]].filter(([, id]) => id);
+      ["Availability switch", e.availability_switch], ["Car's location", e.car_location], ["Car's outdoor temperature", e.car_outdoor],
+      ["Car's charge timer", e.car_timer], ["Timer start", e.car_timer_start], ["Timer stop", e.car_timer_stop],
+      ["Car's climate", e.car_climate], ["Climate request", e.car_climate_request], ["Climate time remaining", e.car_climate_left]].filter(([, id]) => id);
     if (!list.length) return "";
     const fmt = (st) => {
       if (!st) return ["not found", true];
@@ -692,6 +712,7 @@ class PowerControllerObjectCard extends HTMLElement {
         <div class="hdr">
           <button type="button" class="ico${active ? " act" : ""}" data-act="more" aria-label="Details for ${pcEsc(name)}"><ha-icon icon="${pcEsc(icon)}"></ha-icon></button>
           <div class="nm" data-act="more"><b>${pcEsc(name)}</b><span>${pcEsc(this._stateLine(a, ctrl))}</span></div>
+          ${this._legionellaHtml(a)}
           ${["appliance", "simple_appliance"].includes(a.device_type) ? `<span class="badge ro">Read only</span>` : `<button type="button" class="badge" data-act="commit" aria-pressed="${committed}" aria-label="${committed ? "Committed" : "Uncommitted"}"
             title="${committed ? "Controlled by Power Controller – tap to release" : "Not controlled – tap to let Power Controller manage it"}" ${this._ents().committed ? "" : "disabled"}>
             <ha-icon icon="mdi:chart-timeline-variant-shimmer"></ha-icon><span class="bt">${committed ? "Committed" : "Uncommitted"}</span></button>`}
@@ -812,6 +833,7 @@ class PowerControllerObjectCard extends HTMLElement {
       .hdr{display:flex;align-items:center;gap:12px;min-width:0}
       .ico{width:40px;height:40px;border-radius:50%;display:grid;place-items:center;flex:none;background:var(--soft);color:var(--mut);border:0;cursor:pointer;padding:0}
       .ico.act{background:color-mix(in srgb, var(--c) 20%, transparent);color:var(--c)}
+      .leg{flex:none;display:grid;place-items:center;color:var(--success-color,#43a047);--mdc-icon-size:22px}
       .nm{min-width:0;flex:1;cursor:pointer}
       .nm b{display:block;font-size:14px;font-weight:600;line-height:1.25;overflow-wrap:anywhere;color:var(--ink)}
       .nm span{display:block;font-size:12.5px;color:var(--mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}

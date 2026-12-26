@@ -51,6 +51,15 @@ from .const import (
     CONF_APPL_DELAYED_STATES,
     APPLIANCE_ROLE_CONF,
     CONF_EV_TRANSACTION_SENSOR,
+    CONF_EV_OUTDOOR_SENSOR,
+    CONF_EV_LOCATION,
+    CONF_EV_PREHEAT_CALENDAR,
+    CONF_EV_TIMER_SWITCH,
+    CONF_EV_TIMER_START,
+    CONF_EV_TIMER_STOP,
+    CONF_EV_CLIMATE_ENTITY,
+    CONF_EV_CLIMATE_REQUEST,
+    CONF_EV_CLIMATE_LEFT,
     CONF_EXTERNAL_LIMIT_SENSOR,
     CONF_HOUR_ENERGY_SENSOR,
     CONF_NOTIFY_QUIET_END,
@@ -383,6 +392,16 @@ def _device_schema(
                 _opt(CONF_EV_CAR_LIMIT_ENTITY, d): selector.EntitySelector(
                     selector.EntitySelectorConfig(domain=["number", "input_number"])
                 ),
+                # 2.28.0: the car's own data (read only)
+                _opt(CONF_EV_LOCATION, d): selector.EntitySelector(selector.EntitySelectorConfig(domain=["device_tracker", "person"])),
+                _opt(CONF_EV_OUTDOOR_SENSOR, d): selector.EntitySelector(selector.EntitySelectorConfig(domain="sensor")),
+                _opt(CONF_EV_TIMER_SWITCH, d): selector.EntitySelector(selector.EntitySelectorConfig(domain=["switch", "input_boolean", "binary_sensor"])),
+                _opt(CONF_EV_TIMER_START, d): selector.EntitySelector(selector.EntitySelectorConfig(domain=["time", "input_datetime", "sensor"])),
+                _opt(CONF_EV_TIMER_STOP, d): selector.EntitySelector(selector.EntitySelectorConfig(domain=["time", "input_datetime", "sensor"])),
+                _opt(CONF_EV_PREHEAT_CALENDAR, d): selector.EntitySelector(selector.EntitySelectorConfig(domain="calendar")),
+                _opt(CONF_EV_CLIMATE_ENTITY, d): selector.EntitySelector(selector.EntitySelectorConfig(domain=["switch", "binary_sensor"])),
+                _opt(CONF_EV_CLIMATE_REQUEST, d): selector.EntitySelector(selector.EntitySelectorConfig(domain="sensor")),
+                _opt(CONF_EV_CLIMATE_LEFT, d): selector.EntitySelector(selector.EntitySelectorConfig(domain="sensor")),
                 vol.Optional(CONF_EV_CONN_ID, default=_dv(d, CONF_EV_CONN_ID, 1, int)): vol.Coerce(int),
             }
         )
