@@ -67,6 +67,19 @@ def _install_stubs() -> None:
         setattr(sel, name, lambda *a, **k: ("selector", a, k))
     for name in ("EntitySelectorConfig", "NumberSelectorConfig", "SelectSelectorConfig", "TextSelectorConfig", "DeviceSelectorConfig"):
         setattr(sel, name, lambda *a, **k: k)
+
+    def _number_config(**k):
+        """Same rules as Home Assistant's NumberSelector.CONFIG_SCHEMA."""
+        assert isinstance(k.get("unit_of_measurement", ""), str), "unit_of_measurement must be str or left out"
+        step = k.get("step", 1)
+        assert step == "any" or float(step) >= 1e-3, "step must be 'any' or >= 0.001"
+        return k
+
+    def _number_selector(config):
+        return ("selector", (_number_config(**config),), {})
+
+    sel.NumberSelectorConfig = _number_config
+    sel.NumberSelector = _number_selector
     sel.SelectOptionDict = dict
     helpers.selector = sel
     sys.modules.update({
@@ -216,3 +229,11 @@ def test_v2250_grid_system_single_phase_needs_only_l1(flow):
     r = run(flow.async_step_hub_settings({**base, "grid_system": "it_3ph", "current_l2_sensor": "sensor.l2",
                                           "current_l3_sensor": "sensor.l3"}))
     assert r["type"] == "create_entry"
+
+
+def test_every_device_form_builds(flow):
+    """Pipe heating passed unit_of_measurement=None, so its form failed with "Unknown error"."""
+    cf = sys.modules["custom_components.power_controller.config_flow"]
+    zones = [{"value": "default_zone", "label": "Main"}]
+    for dtype in cf.DeviceType:
+        assert "name" in cf._device_schema(dtype, zones, None, False), dtype
