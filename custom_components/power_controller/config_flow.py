@@ -548,8 +548,6 @@ def _device_schema(
     if device_type == DeviceType.PIPE_HEATING:
         from .pipe_heating import (DEFAULT_CRITICAL_C, DEFAULT_MAX_SWITCH_DAY, DEFAULT_MAX_SWITCH_HOUR, DEFAULT_OFF_C,
                                    DEFAULT_ON_C, DEFAULT_TABLE, DEFAULT_WIND_FACTOR)
-        num = lambda lo, hi, st, unit=None: selector.NumberSelector(  # noqa: E731
-            selector.NumberSelectorConfig(min=lo, max=hi, step=st, mode="box", unit_of_measurement=unit))
         return vol.Schema(
             {
                 vol.Required("name", default=d.get("name", "Pipe heating")): str,
@@ -561,13 +559,13 @@ def _device_schema(
                 vol.Required(CONF_NOMINAL_POWER_KW, default=_dv(d, CONF_NOMINAL_POWER_KW, 0.2, float)): vol.Coerce(float),
                 _opt(CONF_PIPE_TEMP_SENSOR, d): selector.EntitySelector(selector.EntitySelectorConfig(domain="sensor")),
                 _opt(CONF_PIPE_OUTDOOR_SENSOR, d): selector.EntitySelector(selector.EntitySelectorConfig(domain="sensor")),
-                vol.Required(CONF_PIPE_ON_C, default=_dv(d, CONF_PIPE_ON_C, DEFAULT_ON_C, float)): num(-10, 20, 0.5, "°C"),
-                vol.Required(CONF_PIPE_OFF_C, default=_dv(d, CONF_PIPE_OFF_C, DEFAULT_OFF_C, float)): num(-10, 25, 0.5, "°C"),
-                vol.Required(CONF_PIPE_CRITICAL_C, default=_dv(d, CONF_PIPE_CRITICAL_C, DEFAULT_CRITICAL_C, float)): num(-10, 10, 0.5, "°C"),
+                vol.Required(CONF_PIPE_ON_C, default=_dv(d, CONF_PIPE_ON_C, DEFAULT_ON_C, float)): _num(-10, 20, 0.5, "°C"),
+                vol.Required(CONF_PIPE_OFF_C, default=_dv(d, CONF_PIPE_OFF_C, DEFAULT_OFF_C, float)): _num(-10, 25, 0.5, "°C"),
+                vol.Required(CONF_PIPE_CRITICAL_C, default=_dv(d, CONF_PIPE_CRITICAL_C, DEFAULT_CRITICAL_C, float)): _num(-10, 10, 0.5, "°C"),
                 vol.Required(CONF_PIPE_HOURS_TABLE, default=d.get(CONF_PIPE_HOURS_TABLE) or DEFAULT_TABLE): str,
-                vol.Required(CONF_PIPE_WIND_FACTOR, default=_dv(d, CONF_PIPE_WIND_FACTOR, DEFAULT_WIND_FACTOR, float)): num(0, 2, 0.05),
-                vol.Required(CONF_PIPE_MAX_SWITCH_HOUR, default=_dv(d, CONF_PIPE_MAX_SWITCH_HOUR, DEFAULT_MAX_SWITCH_HOUR, int)): num(0, 60, 1),
-                vol.Required(CONF_PIPE_MAX_SWITCH_DAY, default=_dv(d, CONF_PIPE_MAX_SWITCH_DAY, DEFAULT_MAX_SWITCH_DAY, int)): num(0, 400, 1),
+                vol.Required(CONF_PIPE_WIND_FACTOR, default=_dv(d, CONF_PIPE_WIND_FACTOR, DEFAULT_WIND_FACTOR, float)): _num(0, 2, 0.05),
+                vol.Required(CONF_PIPE_MAX_SWITCH_HOUR, default=_dv(d, CONF_PIPE_MAX_SWITCH_HOUR, DEFAULT_MAX_SWITCH_HOUR, int)): _num(0, 60, 1),
+                vol.Required(CONF_PIPE_MAX_SWITCH_DAY, default=_dv(d, CONF_PIPE_MAX_SWITCH_DAY, DEFAULT_MAX_SWITCH_DAY, int)): _num(0, 400, 1),
             }
         )
 
@@ -696,10 +694,13 @@ DAY_OPTIONS = [
 ]
 
 
-def _num(min_v: float, max_v: float, step: float, unit: str | None = None) -> selector.NumberSelector:
-    return selector.NumberSelector(
-        selector.NumberSelectorConfig(min=min_v, max=max_v, step=step, mode="box", unit_of_measurement=unit)
-    )
+def _num(min_v: float, max_v: float, step: float | str, unit: str | None = None) -> selector.NumberSelector:
+    """Number box. Home Assistant rejects ``unit_of_measurement=None`` and steps below 0.001
+    (use ``"any"`` for finer values), and the form then fails with "Unknown error"."""
+    config = selector.NumberSelectorConfig(min=min_v, max=max_v, step=step, mode="box")
+    if unit is not None:
+        config["unit_of_measurement"] = unit
+    return selector.NumberSelector(config)
 
 
 def _select(options: list, multiple: bool = False, mode: str = "dropdown") -> selector.SelectSelector:
@@ -899,8 +900,8 @@ class PowerControllerOptionsFlow(OptionsFlow):
                 vol.Required("name", default=v.name): str,
                 vol.Required("valid_from", default=v.valid_from): selector.DateSelector(),
                 vol.Required("prices_include_vat", default=v.prices_include_vat): bool,
-                vol.Required("default_price", default=v.default_price): _num(0, 10, 0.0001, "NOK/kWh"),
-                vol.Required("energy_fee", default=v.energy_fee): _num(0, 5, 0.0001, "NOK/kWh"),
+                vol.Required("default_price", default=v.default_price): _num(0, 10, "any", "NOK/kWh"),
+                vol.Required("energy_fee", default=v.energy_fee): _num(0, 5, "any", "NOK/kWh"),
                 vol.Required("holidays_as", default=v.holidays_as): _select(
                     [{"value": "sun", "label": "Same as Sunday (weekend price)"},
                      {"value": "none", "label": "Normal weekday"}]),
@@ -959,7 +960,7 @@ class PowerControllerOptionsFlow(OptionsFlow):
             step_id="tariff_period",
             data_schema=vol.Schema({
                 vol.Required("name", default=period.name): str,
-                vol.Required("price", default=period.price): _num(0, 10, 0.0001, "NOK/kWh"),
+                vol.Required("price", default=period.price): _num(0, 10, "any", "NOK/kWh"),
                 vol.Required("days", default=period.days): _select(DAY_OPTIONS, multiple=True, mode="list"),
                 vol.Required("start_hour", default=period.start_hour): _num(0, 23, 1, "h"),
                 vol.Required("end_hour", default=period.end_hour): _num(0, 24, 1, "h"),
