@@ -39,6 +39,7 @@ from .const import (
     HOTWATER_LEGIONELLA_HOLD_MIN,
     HOTWATER_LEGIONELLA_HOURS,
     HOTWATER_LEGIONELLA_INTERVAL_DAYS,
+    HOTWATER_PRIORITY_BAND_C,
     MAX_PREHEAT_C,
     FLOOR_MAX_PREHEAT_C,
     NOMINAL_VOLTAGE_IT,
@@ -494,6 +495,8 @@ class EnergyPlanner:
     def _profile_factor(profile: PriorityProfile, dtype: DeviceType) -> float:
         if profile == PriorityProfile.COMFORT and dtype in (DeviceType.CLIMATE_HEATING, DeviceType.CLIMATE_HOTWATER):
             return 10.0
+        if profile == PriorityProfile.HOT_WATER and dtype == DeviceType.CLIMATE_HOTWATER:
+            return 10.0
         if profile == PriorityProfile.EV_BOOST and dtype == DeviceType.EV_CHARGER:
             return 10.0
         if profile == PriorityProfile.ECONOMY:
@@ -813,7 +816,8 @@ class EnergyPlanner:
                     R.add({**{base_i + t: -dt for t in elig}, s: -1.0}, -need_h * p_nom)
 
             elif dtype == DeviceType.CLIMATE_HOTWATER:
-                hw_info[eid] = self._add_hotwater(dev, now, H, spp, prices, away, V, R, E, base_i, p_nom, w)
+                hw_info[eid] = self._add_hotwater(dev, now, H, spp, prices, away, V, R, E, base_i, p_nom, w,
+                                                hot=profile == PriorityProfile.HOT_WATER)
 
         # --- solve
         res = linprog(
@@ -920,7 +924,8 @@ class EnergyPlanner:
             return default
         return float(values[t] if t < len(values) else values[-1])
 
-    def _add_hotwater(self, dev, now, H, spp, prices, away, V: _Vars, R: _Rows, E: _Rows, base_i, p_nom, w) -> dict:
+    def _add_hotwater(self, dev, now, H, spp, prices, away, V: _Vars, R: _Rows, E: _Rows, base_i, p_nom, w,
+                      hot: bool = False) -> dict:
         dt = 1.0 / spp
         info: dict = {"legionella": [], "model": None}
         volume = max(30.0, float(dev.get("tank_volume_l", 200.0)))
@@ -976,6 +981,8 @@ class EnergyPlanner:
         # lets the draws use the stored heat through the dear ones. A legionella cycle may go above
         # nominal; afterwards the ceiling follows the tank cooling down from it (never infeasible).
         nominal = float(dev.get("nominal_temp", 65.0))
+        if hot:                                       # 2.29.3: plenty of hot water, also in dear hours
+            mins = [max(m, nominal - HOTWATER_PRIORITY_BAND_C) for m in mins]
         leg_slots = set(info["legionella"])
         passive = float(temp0)
         for t in range(H):

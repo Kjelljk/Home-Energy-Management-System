@@ -20,6 +20,7 @@ MODE_THERMOSTAT = "thermostat"
 MODE_HOURS = "hours"
 
 DEFAULT_TABLE = "5:0, 0:2, -5:6, -10:12, -15:24"
+UNKNOWN_OUTDOOR_C = -5.0           # 2.29.3: no outdoor temperature at all: heat as in light frost
 DEFAULT_WIND_FACTOR = 0.3          # °C colder per m/s of wind
 DEFAULT_ON_C = 2.0
 DEFAULT_OFF_C = 5.0
@@ -103,6 +104,14 @@ def plan_quarters(fraction_q: Sequence[float], prices_q: Sequence[float] | None 
             i += 1
             continue
         period = max(p_min, min(QUARTERS_PER_DAY, int(round(1.0 / f))))
+        # 2.29.3: it gets colder within the window: end it when one block is needed, so a mild hour now
+        # does not collect a whole cold day in one long block
+        got = 0.0
+        for k in range(i, min(n, i + period)):
+            got += max(0.0, min(1.0, float(fraction_q[k])))
+            if got >= 1.0 - 1e-6 and k + 1 - i >= p_min:
+                period = k + 1 - i
+                break
         win = list(range(i, min(n, i + period)))
         need = sum(max(0.0, min(1.0, float(fraction_q[q]))) for q in win) + carry
         on = max(0, min(len(win), int(math.floor(need + 0.5))))

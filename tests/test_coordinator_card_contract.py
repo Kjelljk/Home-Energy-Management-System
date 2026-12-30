@@ -2248,6 +2248,7 @@ def test_v2250_pipe_heating_cable(coordinator):
     states["switch.pipe"] = _State("off")
     # without a pipe reading: hours per day from the table (0 °C -> 2 h)
     c._plan_outdoor, c.wind_72h = [0.0] * 72, [0.0] * 72
+    c._forecast_ok = True
     spec = c._device_spec("PIPE", {})
     assert spec["pipe_mode"] == "hours" and abs(spec["pipe_fraction_72h"][0] - 2 / 24) < 1e-3
     # with a pipe reading: the thermostat decides
@@ -2389,6 +2390,96 @@ def test_v2254_panel_mode_and_occupancy_controls(coordinator):
     # 2.29.1: settings saved before Priority had its own switch: it is shown where Mode is
     old = c._parse_panel_ui({"head_mode": False, "head_occupancy": True, "ov_mode": True, "ov_occupancy": False})
     assert old["ov_priority"] is True and old["head_priority"] is False
+
+
+def test_v2293_pipe_cable_uses_the_weather_entity(coordinator):
+    """Outdoor sensor 5.6 °C, weather entity -6.8 °C: the cable must heat for -6.8 °C."""
+    import asyncio
+    c = coordinator
+    get, extra = c.hass.states.get, {}
+    c.hass.states.get = lambda e: extra.get(e) or get(e)
+    hub = dict(c._hub_cfg(), outdoor_temp_sensor="sensor.out_x", weather_entity="weather.x")
+    c._hub_cfg = lambda: hub
+    extra["sensor.out_x"] = _State(5.6, {"unit_of_measurement": "°C"})
+    extra["weather.x"] = _State("cloudy", {"temperature": -6.8, "wind_speed": 3.11, "wind_speed_unit": "m/s"})
+    d = {"device_type": "pipe_heating"}
+    start = NOW.replace(minute=0)
+
+    async def forecast(*_a):
+        return {"weather.x": {"forecast": [{"datetime": (start + timedelta(hours=h)).isoformat(), "temperature": -8.0}
+                                           for h in range(1, 72)]}}
+    c._call_with_response = forecast
+    c._plan_outdoor = asyncio.run(c._async_outdoor_forecast(start))
+    assert c.pipe_outdoor_now(d) == (-6.8, "weather")
+    assert c.pipe_outdoor_72h(d)[:3] == [-6.8, -8.0, -8.0]
+    frac, t_eff = c.pipe_fractions(d)
+    assert abs(t_eff[0] - (-6.8 - 0.3 * 3.11)) < 0.01 and frac[0] * 24 > 8
+    # a colder local sensor counts too, and the cable's own sensor before both
+    extra["sensor.out_x"] = _State(-11.0, {"unit_of_measurement": "°C"})
+    assert c.pipe_outdoor_now(d) == (-11.0, "sensor")
+    extra["sensor.own"] = _State(-2.8, {"unit_of_measurement": "°C"})
+    own = c.pipe_outdoor_72h({**d, "pipe_outdoor_sensor": "sensor.own"})
+    assert own[0] == -2.8 and abs(own[1] - (-4.0)) < 1e-6
+    # no hourly forecast: the coming hours as now, not as the warm sensor
+    extra["sensor.out_x"] = _State(5.6, {"unit_of_measurement": "°C"})
+
+    async def nothing(*_a):
+        return None
+    c._call_with_response = nothing
+    c._plan_outdoor = asyncio.run(c._async_outdoor_forecast(start))
+    assert set(c.pipe_outdoor_72h(d)) == {-6.8}
+
+
+def test_v2293_plan_made_before_the_outdoor_sensor_is_ready(coordinator):
+    """After a restart: no sensor and no weather entity yet. Never 5 degrees for a pipe, and a new plan when they are back."""
+    import asyncio
+    c = coordinator
+    get, extra = c.hass.states.get, {}
+    c.hass.states.get = lambda e: extra.get(e) or get(e)
+    hub = dict(c._hub_cfg(), outdoor_temp_sensor="sensor.out_x", weather_entity="weather.x")
+    c._hub_cfg = lambda: hub
+    d, start = {"device_type": "pipe_heating"}, NOW.replace(minute=0)
+    answer = {}
+
+    async def forecast(*_a):
+        return answer
+    c._call_with_response = forecast
+    c._outdoor_last = None
+    c._plan_outdoor = asyncio.run(c._async_outdoor_forecast(start))
+    assert set(c.pipe_outdoor_72h(d)) == {-5.0}
+    # the forecast is there but starts with the next hour
+    answer["weather.x"] = {"forecast": [{"datetime": (start + timedelta(hours=h)).isoformat(), "temperature": -8.0}
+                                        for h in range(1, 72)]}
+    c._plan_outdoor = asyncio.run(c._async_outdoor_forecast(start))
+    assert c._plan_outdoor[0] == -8.0 and c.pipe_outdoor_72h(d)[0] == -8.0
+    # nothing new: no new plan; the sensor is back: exactly one
+    plans = []
+
+    async def plan():
+        plans.append(1)
+    c.async_run_planner = plan
+    c.hass.async_create_task = lambda coro: asyncio.run(coro)
+    c._planner_running = False
+    c._replan_when_outdoor_is_back()
+    assert not plans
+    extra["sensor.out_x"] = _State(-4.0, {"unit_of_measurement": "°C"})
+    c._replan_when_outdoor_is_back()
+    c._replan_when_outdoor_is_back()
+    assert len(plans) == 1
+    # lost again: the last known temperature is used
+    c._plan_outdoor = asyncio.run(c._async_outdoor_forecast(start))
+    extra.clear()
+    answer.clear()
+    assert asyncio.run(c._async_outdoor_forecast(start))[0] == -4.0
+
+
+def test_v2293_mild_hour_before_cold_ones_gives_no_long_gap():
+    from custom_components.power_controller import pipe_heating as ph
+    table = ph.parse_table(ph.DEFAULT_TABLE)
+    frac = [ph.hours_per_day(t, table) / 24 for t in [4.7] + [-7.0] * 23 for _ in range(4)]
+    text = "".join("#" if x else "." for x in ph.plan_quarters(frac, None, 4, 10))
+    assert abs(text.count("#") - sum(frac)) <= 1.5
+    assert max(len(x) for x in text.split("#")) <= 20                 # was 31 quarters without heat
 
 
 def test_v2292_priority_profiles_can_be_turned_off(coordinator):
