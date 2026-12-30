@@ -325,7 +325,7 @@ optimiser – the rest of the house is planned around it.
 | Entity to Control | the cable's switch |
 | Nominal Power, Phase Pair, Power Sensor (optional) | as for other devices; without a power sensor the cable counts with its full power while the switch is on |
 | Pipe temperature sensor (optional) | with it, a **thermostat**: on below *switch on below* (2 °C), off above *switch off above* (5 °C) |
-| Outdoor temperature at the pipe (optional) | moves the hub's outdoor forecast by the difference (e.g. a cold crawl space); else the hub's outdoor sensor and weather forecast |
+| Outdoor temperature at the pipe (optional) | moves the hub's outdoor forecast by the difference (e.g. a cold crawl space); else the colder of the hub's weather entity and outdoor sensor now (2.29.3), and the weather forecast ahead |
 | Hours per day table | **without** a pipe sensor (or when it has not reported for 3 h): hours per day by outdoor temperature, as `°C:hours` pairs – default `5:0, 0:2, -5:6, -10:12, -15:24`, straight lines between them |
 | Wind factor | wind makes it colder by this many °C per m/s (default 0.3; from the hub's weather forecast) |
 | Most switchings per hour / per day | 0 = no limit (defaults 4 and 48) |
@@ -395,8 +395,11 @@ in distribution priority order; a heater that no longer fits waits (eco setpoint
 again. The load is averaged over up to 5 minutes, so a kettle does not switch your heaters. The
 *Distribution* page shows it as *other loads*.
 
-Edit them on *Settings → Priorities* (drag and drop). **Priority profile** (Normal, Comfort, EV Boost,
-Economy) shifts the planning weights for groups of devices without changing the lists.
+Edit them on *Settings → Priorities* (drag and drop). **Priority profile** (Normal, Comfort, Hot Water,
+EV Boost, Economy) shifts the planning weights for groups of devices without changing the lists. *Hot Water* (2.29.3)
+is for days with much hot water use: while you are home the tank is kept within 5 °C of its nominal temperature, also in
+expensive hours, and comes first when capacity is short. It costs more, so change back to *Normal* afterwards. Without a
+tank temperature sensor only the weight applies.
 
 **Priority now** (`switch.pc_<device>_priority_now`, also a button on the card) puts one device first
 right now – e.g. "charge the car now".
@@ -589,7 +592,7 @@ each (Priority since 2.29.1; it sits below the other two). These are saved in Ho
 
 ### Overview
 **Status (2.29.0).** Under the tiles: the status text (the same as `sensor.power_controller_status`). The priority
-profile (*Normal*, *Comfort*, *EV Boost*, *Economy*) is below Mode and Occupancy (2.29.1).
+profile (*Normal*, *Comfort*, *Hot Water*, *EV Boost*, *Economy*) is below Mode and Occupancy (2.29.1).
 
 KPIs (grid power, hour allowance, energy this hour, projection, capacity step, price now), live power
 per device, phases (currents and voltages), the last three days and the plan ahead. Banners show safe

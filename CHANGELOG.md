@@ -1,5 +1,22 @@
 # Changelog
 
+## 2.29.3
+
+- New priority profile **Hot Water**, e.g. for a house full of guests: while you are home the tank is kept within 5 °C of its
+  nominal temperature, also in expensive hours (normally it may cool to its minimum), and hot water weighs 10× more
+  than usual when capacity is short. It costs more than *Normal*. Without a tank temperature sensor only the weight applies.
+  Houses without a controlled water heater can turn it off under *Settings → General → Appearance → Priority choices*.
+
+### Fixed
+- **Pipe heater:** when the outdoor temperature sensor was not ready while the plan was made, typically right after a restart,
+  the plan silently used **5 °C** for the current hour, so the frost protection was off until the next plan, up to an hour
+  later. Now the weather entity is used instead, then the forecast, then the last known temperature, and a new plan is
+  made as soon as the sensor or the weather entity is back. Heating plans had the same fault.
+- Without its own sensor, the pipe heater uses the **colder** of the weather entity and the outdoor sensor, read live. The
+  card shows which one is used, and the effect of the wind. With no temperature at all it heats as in light frost (−5 °C).
+- Without an hourly forecast from the weather entity, the current temperature is used for the coming hours.
+- A mild hour followed by cold ones no longer collects a whole day's pipe heating in one long block.
+
 ## 2.29.2
 
 - **Priority on the Overview** is one low row of buttons. Mode and Occupancy use the full width again.

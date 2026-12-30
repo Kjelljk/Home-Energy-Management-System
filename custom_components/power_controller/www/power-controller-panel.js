@@ -16,7 +16,7 @@
  *          variables the page uses), bundled Inter font (www/fonts, SIL OFL). Left menu on wide screens,
  *          bottom menu on phones. No external dependencies.
  */
-const PCP_VERSION = "2.29.2";
+const PCP_VERSION = "2.29.3";
 const PCP_IMG = "/power_controller_frontend/img";
 const PCP_FONT = "/power_controller_frontend/fonts/InterVariable.woff2";
 // 2.25.0: series colours are theme tokens (--pc-c0 … --pc-c9, light and dark values in _css)
@@ -33,7 +33,7 @@ const PCP_OCC = {
 const PCP_UI_DEFAULTS = { head_mode: true, head_occupancy: true, ov_mode: false, ov_occupancy: false, head_priority: true, ov_priority: false };
 const PCP_MODE_ICON = { Home: "mdi:home", Away: "mdi:home-lock", Arriving: "mdi:home-import-outline" };
 const PCP_OCC_ICON = { home_awake: "mdi:account", sleep: "mdi:sleep", away_work: "mdi:home-export-outline" };
-const PCP_PRIO_ICON = { Normal: "mdi:format-list-numbered", Comfort: "mdi:sofa-outline", "EV Boost": "mdi:car-electric-outline", Economy: "mdi:piggy-bank-outline" };
+const PCP_PRIO_ICON = { Normal: "mdi:format-list-numbered", Comfort: "mdi:sofa-outline", "Hot Water": "mdi:water-boiler", "EV Boost": "mdi:car-electric-outline", Economy: "mdi:piggy-bank-outline" };
 const PCP_TYPE = { climate_heating: "Heating", climate_hotwater: "Hot water", ev_charger: "EV charger", switch: "Switch", appliance: "Appliance", simple_appliance: "Simple appliance", pipe_heating: "Pipe heating" };
 const PCP_TABS = [["ov", "Overview"], ["pr", "Price"], ["pl", "Plan"], ["di", "Distribution"], ["dv", "Devices"], ["rp", "Reports"], ["se", "Settings"]];
 // 2.25.0: left menu (icons) and a one-line summary under the page title
@@ -117,6 +117,7 @@ const PCP_OPT_HELP = {
   priority_profile: {
     "Normal": "The priority list as it is.",
     "Comfort": "Heating and hot water weigh 10× more: comfort wins over the EV when capacity is short.",
+    "Hot Water": "Plenty of hot water: the tank is kept within 5 °C of its nominal temperature, also in expensive hours, and weighs 10× more than heating and the EV when capacity is short.",
     "EV Boost": "The EV weighs 10× more: the car gets its energy before heating gives way.",
     "Economy": "All weights × 0.3: more willing to accept a slightly cooler room or less charging in expensive hours.",
   },
@@ -571,7 +572,7 @@ class PowerControllerPanel extends HTMLElement {
             <div class="sf"><span>Buttons on the Overview<small>Mode, Occupancy and Priority as buttons on the Overview. They replace the header menu on every page.</small></span>
               <span class="sc2">${seg("data-ui", "Buttons on the Overview", [["ov_mode", "Mode"], ["ov_occupancy", "Occupancy"], ["ov_priority", "Priority"]])}</span></div>
             <div class="sf"><span>Priority choices<small>The priority profiles that can be chosen. Turn off the ones you never use, e.g. EV Boost in a house without an EV charger. Normal is always there.</small></span>
-              <span class="sc2">${seg("data-pprof", "Priority choices", ["Normal", "Comfort", "EV Boost", "Economy"].map((x) => [x, x]))}</span></div></div></div>
+              <span class="sc2">${seg("data-pprof", "Priority choices", ["Normal", "Comfort", "Hot Water", "EV Boost", "Economy"].map((x) => [x, x]))}</span></div></div></div>
           <div class="setg" id="setg"></div>
           <div class="card mb" id="dlog"><div class="hd"><div><h2>Decision log</h2><div class="hint">What the plan intended, what the distributor granted and what each device did – one line per minute, plus every new plan and every EV start / pause. Download it and hand it over for an evaluation of how Power Controller reaches its targets. The files stay on this Home Assistant (<code>/config/power_controller_log</code>); how many days are kept is set above (<i>Decision Log Days</i>, 0 = off).</div></div></div>
             <div class="dlrow"><label>Days <select id="dldays"><option>1</option><option selected>3</option><option>7</option><option>14</option></select></label>

@@ -95,6 +95,25 @@ def test_legionella_cycle_length_and_setpoint_follow_the_tank():
 
 
 # ---------------------------------------------------------------- other heat
+def test_hot_water_profile():
+    """2.29.3: the tank stays near its nominal temperature and goes before the room when capacity is short."""
+    def run(profile, cap, mode=GridMode.HOME, **room):
+        p = EnergyPlanner()
+        p.optimize_72h(NOW, mode, [1.0, 1.0, 1.0, 1.0, 3.0, 3.0, 3.0, 3.0] * 36, [-10.0] * 72, [0.3] * 72, cap, 63.0,
+                       [_room(plan_priority=5, current_temp=20.0, **room),
+                        _tank(plan_priority=5, current_temp=55.0, last_legionella_ts=NOW)], priority_profile=profile)
+        assert p.last_result.solver == "lp"
+        t = p.last_result.predicted_temps
+        return min(t["T"][24:192]), max(t["T"][:192]), sum(t["HP"][:192]) / 192
+    normal, hot = run("Normal", 10.0), run("Hot Water", 10.0)
+    assert normal[0] < 52.0 and hot[0] >= 59.5 and hot[1] <= 65.5       # nominal 65 °C is still the ceiling
+    # nobody home: no hot water for comfort
+    assert run("Hot Water", 10.0, GridMode.AWAY)[0] < 55.0
+    # not enough for both (a weak heater needs all of it): the room pays for the hot water
+    normal, hot = run("Normal", 2.2, alpha=0.3), run("Hot Water", 2.2, alpha=0.3)
+    assert hot[0] > normal[0] + 5.0 and hot[2] < normal[2]
+
+
 def _run(watch, rows, zone):
     seen = []
     for i, (a, b, kw) in enumerate(rows):

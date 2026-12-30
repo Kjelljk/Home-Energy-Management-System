@@ -134,7 +134,7 @@ class HubTariffSelect(_HubBaseSelect):
 
 
 class HubPriorityProfileSelect(_HubBaseSelect):
-    """Priority profile selector (Normal, Comfort, EV Boost, Economy)."""
+    """Priority profile selector (Normal, Comfort, Hot Water, EV Boost, Economy)."""
 
     def __init__(self, coordinator: PowerControllerCoordinator) -> None:
         super().__init__(coordinator, "priority_profile", "Priority Profile")

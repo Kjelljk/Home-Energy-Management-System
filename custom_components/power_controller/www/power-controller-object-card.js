@@ -12,7 +12,7 @@
  * Styling: only Home Assistant theme variables – follows the active (custom) theme.
  * No external dependencies.
  */
-const PC_CARD_VERSION = "2.29.2";
+const PC_CARD_VERSION = "2.29.3";
 
 const PC_STATUS = {
   running: { label: "Running", color: "var(--success-color, #43a047)", pulse: true },
@@ -264,7 +264,7 @@ class PowerControllerObjectCard extends HTMLElement {
       const pt = pcNum(a.pipe_temp), te = pcNum(a.pipe_t_eff), w = pcNum(a.pipe_wind_ms);
       return `${ctrl ? fmt(ctrl) : "–"} · ` + (a.pipe_mode === "thermostat"
         ? `pipe ${pt === null ? "–" : pt.toFixed(1)} °C`
-        : `${(pcNum(a.pipe_hours_per_day) ?? 0).toFixed(1)} h/day at ${te === null ? "–" : te.toFixed(1)} °C${w ? ` (wind ${w.toFixed(0)} m/s)` : ""}`);
+        : this._pipeOutdoor(a, te, w));
     }
     return ctrl ? fmt(ctrl) : "–";              // 2.29.1: the temperatures have their own row (_tempsHtml)
   }
@@ -297,6 +297,14 @@ class PowerControllerObjectCard extends HTMLElement {
     const sp = pcNum(ctrl?.attributes?.temperature);
     if (sp !== null) add("set", "Setpoint", ctrl.state === "off" ? "Off" : deg(sp), [ctrl.state === "off" ? "" : "on the device"]);
     return cells.length ? `<div class="temps">${cells.join("")}</div>` : "";
+  }
+
+  /* 2.29.3: which outdoor temperature a cable without a pipe sensor uses, and what the wind makes of it */
+  _pipeOutdoor(a, te, w) {
+    const out = pcNum(a.pipe_out_c), src = { weather: "weather", sensor: "outdoor sensor", own: "own outdoor sensor" }[a.pipe_out_source];
+    const t = out === null ? "outdoor temperature unknown" : `${out.toFixed(1)} °C outside${src ? ` (${src})` : ""}`;
+    const wind = w && te !== null && out !== null && Math.abs(te - out) >= 0.05 ? `, counts as ${te.toFixed(1)} °C with ${w.toFixed(0)} m/s wind` : "";
+    return `${t}${wind}`;
   }
 
   _distDetail(a) {

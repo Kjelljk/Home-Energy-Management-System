@@ -378,6 +378,9 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._booking_fetch_ts: datetime | None = None
         # 2.25.0: pipe heating cables
         self.wind_72h: list[float] = []
+        self._forecast_ok = False                     # 2.29.3: the weather entity gave an hourly forecast
+        self._outdoor_missing: set[str] = set()       # entities without a temperature when the plan was made
+        self._outdoor_last: float | None = None       # the last outdoor temperature seen
         self._plan_outdoor: list[float] = []
         self.pipe_quarters: dict[str, list[bool]] = {}
         self._pipe_switch_ts: dict[str, list[datetime]] = {}
@@ -1513,10 +1516,38 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             mask.append(cur if (nxt_dt is None or ts < nxt_dt) else (not cur))
         return mask
 
+    def weather_temp_now(self) -> float | None:
+        """2.29.3: the current temperature of the hub's weather entity."""
+        st = self.hass.states.get(self._hub_cfg().get(CONF_WEATHER_ENTITY) or "")
+        if st is None or st.state in ("unknown", "unavailable"):
+            return None
+        try:
+            return float(st.attributes.get("temperature"))
+        except (TypeError, ValueError):
+            return None
+
+    def _replan_when_outdoor_is_back(self) -> None:
+        """2.29.3: after a restart the first plan is often made before the temperature sensor and the
+        weather entity are ready. Plan again when they are, not at the end of the hour."""
+        if not self._outdoor_missing or self._planner_running:
+            return
+        seen = {"sensor": self._read_float(self._hub_cfg().get(CONF_OUTDOOR_TEMP_SENSOR)),
+                "weather": self.weather_temp_now()}
+        back = {k for k in self._outdoor_missing if seen[k] is not None}
+        if back:
+            self._outdoor_missing -= back
+            _LOGGER.info("Outdoor temperature available again (%s): new plan", ", ".join(sorted(back)))
+            self.hass.async_create_task(self.async_run_planner())
+
     async def _async_outdoor_forecast(self, start: datetime) -> list[float]:
         cfg = self._hub_cfg()
-        now_t = self._read_float(cfg.get(CONF_OUTDOOR_TEMP_SENSOR))
-        series = [now_t if now_t is not None else 5.0] * PLANNING_HORIZON_HOURS
+        sensor_t, weather_t = self._read_float(cfg.get(CONF_OUTDOOR_TEMP_SENSOR)), self.weather_temp_now()
+        now_t = sensor_t if sensor_t is not None else weather_t
+        self._outdoor_missing = {k for k, v in (("sensor", sensor_t), ("weather", weather_t)) if v is None}
+        self._outdoor_last = now_t if now_t is not None else self._outdoor_last
+        self._forecast_ok = False
+        guess = self._outdoor_last if self._outdoor_last is not None else 5.0
+        series = [now_t if now_t is not None else guess] * PLANNING_HORIZON_HOURS
         weather = cfg.get(CONF_WEATHER_ENTITY)
         if not weather:
             return series
@@ -1540,7 +1571,11 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     winds[idx] = float(item["wind_speed"]) * to_ms
                 except (TypeError, ValueError):
                     pass
-        last = series[0]
+        self._forecast_ok = bool(points)
+        if not points:
+            _LOGGER.debug("%s gave no hourly temperature forecast", weather)
+        # no reading now: the first forecast hour, not a guess (many forecasts start with the next hour)
+        last = points[min(points)] if points and now_t is None else series[0]
         for t in range(PLANNING_HORIZON_HOURS):
             if t in points:
                 last = points[t]
@@ -1743,16 +1778,36 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def pipe_mode(self, d: dict) -> str:
         return pipe_heating.MODE_THERMOSTAT if self.pipe_temp(d) is not None else pipe_heating.MODE_HOURS
 
-    def pipe_outdoor_72h(self, d: dict) -> list[float]:
-        """Outdoor temperature per hour for a cable: the hub's forecast, moved by the difference to
-        the cable's own outdoor sensor when it has one."""
-        base = list(self._plan_outdoor or self.price_engine.outdoor_forecast_72h or [])
-        hub_now = self._read_float(self._hub_cfg().get(CONF_OUTDOOR_TEMP_SENSOR))
-        if not base:
-            base = [hub_now if hub_now is not None else 5.0] * PLANNING_HORIZON_HOURS
+    def pipe_outdoor_now(self, d: dict) -> tuple[float | None, str | None]:
+        """(outdoor temperature at the cable now, where it comes from: own / weather / sensor). 2.29.3: without
+        an own sensor the colder of the weather entity and the hub's outdoor sensor – a sensor in the sun, by a
+        wall or stuck on an old value must not switch the frost protection off."""
         own = self._read_float(d.get(CONF_PIPE_OUTDOOR_SENSOR)) if d.get(CONF_PIPE_OUTDOOR_SENSOR) else None
-        off = max(-15.0, min(15.0, own - (hub_now if hub_now is not None else base[0]))) if own is not None else 0.0
-        return [float(t) + off for t in base]
+        if own is not None:
+            return own, "own"
+        found = [(t, src) for t, src in ((self.weather_temp_now(), "weather"),
+                                         (self._read_float(self._hub_cfg().get(CONF_OUTDOOR_TEMP_SENSOR)), "sensor"))
+                 if t is not None]
+        return min(found, key=lambda x: x[0]) if found else (None, None)
+
+    def pipe_outdoor_72h(self, d: dict) -> list[float]:
+        """Outdoor temperature per hour for a cable: now (see above), then the weather forecast, moved by
+        the difference to the cable's own outdoor sensor when it has one."""
+        base = [float(t) for t in (self._plan_outdoor or self.price_engine.outdoor_forecast_72h or [])]
+        now_c, src = self.pipe_outdoor_now(d)
+        if now_c is None:
+            if base and (self._forecast_ok or self._outdoor_last is not None):
+                return base
+            return [pipe_heating.UNKNOWN_OUTDOOR_C] * PLANNING_HORIZON_HOURS       # better too warm than frozen
+        if not base or not self._forecast_ok:         # nothing known about the coming hours: as now
+            return [now_c] * (len(base) or PLANNING_HORIZON_HOURS)
+        if src == "own":
+            ref = self.weather_temp_now()
+            if ref is None:
+                ref = base[0]
+            off = max(-15.0, min(15.0, now_c - ref))
+            base = [t + off for t in base]
+        return [now_c] + base[1:]
 
     def pipe_fractions(self, d: dict) -> tuple[list[float], list[float]]:
         """(share of time on per hour, effective temperature per hour)."""
@@ -1844,6 +1899,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "pipe_want_on": bool(self._pipe_want.get(eid)),
                 "pipe_held": self._pipe_held.get(eid),
                 "pipe_t_eff": round(t_eff[0], 1) if t_eff else None,
+                "pipe_out_c": self.pipe_outdoor_now(d)[0], "pipe_out_source": self.pipe_outdoor_now(d)[1],
                 "pipe_wind_ms": (self.wind_72h or [None])[0],
                 "pipe_hours_per_day": round(frac[0] * 24.0, 2) if frac else 0.0,
                 "pipe_hours_table": pipe_heating.table_text(pc["table"]),
@@ -3541,6 +3597,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._grid_missing_since = None
         elif self._grid_missing_since is None:
             self._grid_missing_since = now
+        self._replan_when_outdoor_is_back()
         self.startup_wait = (not self._grid_seen_ok
                              and (now - self._started_at).total_seconds() < STARTUP_GRACE_S)
         missing_s = (now - self._grid_missing_since).total_seconds() if self._grid_missing_since else 0.0
