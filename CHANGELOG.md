@@ -1,5 +1,43 @@
 # Changelog
 
+## 2.29.0
+
+### Before an arrival
+- **Extra heating time:** the rooms reach their target some hours *before* the arrival, so walls and floors get
+  warm too. A straight line over the outdoor temperature: +15 °C → 0 h, −10 °C → 6 h, colder up to 12 h. Set
+  both points under *Settings → Schedules → Before an arrival*. After less than 24 hours away a part of it applies.
+- Mode changes to *Arriving* when the plan starts the warm-up. Heat stored in a cheap hour days before no longer counts.
+- An arrival while the house schedule says sleeping: living rooms are at comfort for the first 3 hours.
+- *Mode changed automatically*: a notification for every change that Power Controller makes itself. A change
+  during the quiet hours is sent when they end.
+
+### Hot water
+- Each water heater has its own **legionella temperature** and **hold time** (default 70 °C, 2 hours, as before).
+  A tank that gets there in normal use needs no separate cycle. The cycle is now long enough to heat the tank up as well.
+
+### Rooms with a fireplace
+- New setting per thermal zone, *Other heat source*: learn only when the house is empty (a cabin), or pause the
+  learning while heat is detected that the heaters did not give (a lived-in house).
+
+### Overview
+- A tile with the status text, and the priority profile next to it.
+
+### Notifications
+- A room that will not be warm in time, a room or tank that does not reach its temperature, and a heater that is
+  told to heat but draws no power.
+
+### Logbook
+- Commands are signed *Power Controller*, with what was sent and why, on the controlled entity.
+
+### EV
+- Switching the deadline on sets *Ready by* to 08:00 the next day when the time is missing or over. An old time is
+  also replaced when the car is plugged in.
+- The date and time dialog on the card is no longer closed by an update of the card (Android).
+
+### Fixed
+- Adding a **pipe heater** failed with *Unknown error occurred*. The *general* and *period* pages of the grid tariff
+  editor failed the same way.
+
 ## 2.28.0
 
 New optional fields on the EV charger for what the car itself tells. Power Controller only reads them. Left

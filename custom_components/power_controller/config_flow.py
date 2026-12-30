@@ -111,6 +111,11 @@ from .const import (
     CONF_BOOKING_ECO_GAP_H,
     CONF_BOOKING_ALLDAY_ARRIVAL,
     CONF_BOOKING_ALLDAY_DEPARTURE,
+    CONF_LEGIONELLA_HOLD_MIN,
+    CONF_LEGIONELLA_TEMP_C,
+    CONF_OTHER_HEAT,
+    HOTWATER_LEGIONELLA_C,
+    HOTWATER_LEGIONELLA_HOLD_MIN,
     CONF_PIPE_TEMP_SENSOR,
     CONF_PIPE_OUTDOOR_SENSOR,
     CONF_PIPE_ON_C,
@@ -132,6 +137,7 @@ from .const import (
     PhasePair,
     SENSOR_STALE_DEFAULT_S,
 )
+from .external_heat import OTHER_HEAT_EMPTY, OTHER_HEAT_NONE, OTHER_HEAT_PAUSE
 from .overload import OAParams
 from .occupancy import DEFAULT_COMFORT_DURING, ROOM_BEDROOM, ROOM_LIVING, WEEKDAY_KEYS
 from .grid_tariff import (
@@ -278,6 +284,7 @@ def _hub_schema(defaults: dict[str, Any] | None = None,
                     mode="dropdown",
                 )
             ),
+            **_other_heat_field(d),
             **_oa_fields(d),
         }
     )
@@ -298,6 +305,16 @@ def _single_phase(hass) -> bool:
         if d.get("entry_type") == ENTRY_TYPE_HUB:
             return d.get(CONF_GRID_SYSTEM) == GRID_IT_1PH
     return False
+
+
+def _other_heat_field(d: dict[str, Any]) -> dict:
+    """2.29.0: a fireplace or other heat that Power Controller neither controls nor measures."""
+    return {vol.Optional(CONF_OTHER_HEAT, default=d.get(CONF_OTHER_HEAT) or OTHER_HEAT_NONE): selector.SelectSelector(
+        selector.SelectSelectorConfig(options=[
+            {"value": OTHER_HEAT_NONE, "label": "No other heat source"},
+            {"value": OTHER_HEAT_EMPTY, "label": "Fireplace etc. – learn only when the house is empty (cabin)"},
+            {"value": OTHER_HEAT_PAUSE, "label": "Fireplace etc. – pause learning when other heat is detected (lived-in house)"},
+        ], mode="dropdown"))}
 
 
 def _oa_fields(d: dict[str, Any]) -> dict:
@@ -337,6 +354,7 @@ def _zone_schema(defaults: dict[str, Any] | None = None) -> vol.Schema:
                                                            else d.get(CONF_WINDOW_SENSOR))}): selector.EntitySelector(
                 selector.EntitySelectorConfig(domain="binary_sensor", multiple=True)
             ),
+            **_other_heat_field(d),
         }
     )
 
@@ -503,6 +521,8 @@ def _device_schema(
                 ),
                 vol.Optional(CONF_DAILY_QUOTA_HOURS, default=d.get(CONF_DAILY_QUOTA_HOURS, 3.0)): float,
                 vol.Optional(CONF_TANK_VOLUME_L, default=d.get(CONF_TANK_VOLUME_L, 200.0)): float,
+                vol.Optional(CONF_LEGIONELLA_TEMP_C, default=_dv(d, CONF_LEGIONELLA_TEMP_C, HOTWATER_LEGIONELLA_C, float)): _num(55, 80, 1, "°C"),
+                vol.Optional(CONF_LEGIONELLA_HOLD_MIN, default=_dv(d, CONF_LEGIONELLA_HOLD_MIN, HOTWATER_LEGIONELLA_HOLD_MIN, float)): _num(0, 600, 5, "min"),
                 _opt(CONF_SCHEDULE_ENTITY, d): selector.EntitySelector(
                     selector.EntitySelectorConfig(domain="schedule")
                 ),

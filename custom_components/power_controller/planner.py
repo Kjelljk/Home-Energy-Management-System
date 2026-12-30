@@ -29,12 +29,14 @@ import numpy as np
 from scipy.optimize import linprog
 from scipy.sparse import coo_matrix
 
+from . import arrival
 from .const import (
     DeviceType,
     READ_ONLY_TYPES,
     GridMode,
     HOTWATER_AMBIENT_C,
     HOTWATER_LEGIONELLA_C,
+    HOTWATER_LEGIONELLA_HOLD_MIN,
     HOTWATER_LEGIONELLA_HOURS,
     HOTWATER_LEGIONELLA_INTERVAL_DAYS,
     MAX_PREHEAT_C,
@@ -172,6 +174,10 @@ class PlanResult:
     ev_min_unmet: dict[str, float] = field(default_factory=dict)
     # 2.25.0: pipe heating cables – on/off per quarter hour from the plan start
     pipe_quarters: dict[str, list[bool]] = field(default_factory=dict)
+    # 2.29.0: heating devices – slot where the warm-up for the next arrival starts, and the slots at
+    # which a room must have reached a higher target: [(slot, target °C)]
+    warmup_start: dict[str, int] = field(default_factory=dict)
+    comfort_starts: dict[str, list[tuple[int, float]]] = field(default_factory=dict)
 
 
 class _Vars:
@@ -567,11 +573,48 @@ class EnergyPlanner:
         return list(range(best[1], best[1] + n)) if best else []
 
     @staticmethod
+    def legionella_hours(dev: dict, p_nom: float, volume: float) -> int:
+        """2.29.0: length of the cycle: the time to heat the tank up plus the device's hold time."""
+        hold = max(0.0, float(dev.get("legionella_hold_min", HOTWATER_LEGIONELLA_HOLD_MIN))) / 60.0
+        temp0 = dev.get("current_temp")
+        if temp0 is None:                    # no thermometer: the element must run for the whole time
+            return max(HOTWATER_LEGIONELLA_HOURS, int(math.ceil(hold)))
+        top = float(dev.get("legionella_temp", HOTWATER_LEGIONELLA_C)) + 2.0
+        heat = max(0.0, top - float(temp0)) * 0.001163 * volume / max(0.1, p_nom)
+        return max(1, min(16, int(math.ceil(heat + hold - 1e-6))))
+
+    @staticmethod
     def needs_legionella(dev: dict, now: datetime, away_now: bool) -> bool:
         if DeviceType(dev["device_type"]) != DeviceType.CLIMATE_HOTWATER or away_now:
             return False
         last = dev.get("last_legionella_ts")
         return last is None or (now - last) >= timedelta(days=HOTWATER_LEGIONELLA_INTERVAL_DAYS)
+
+    def _heating_targets(self, dev: dict, away: list[bool], t_out: list[float], H: int, spp: int
+                         ) -> tuple[list[float], list[tuple[int, float]], int | None]:
+        """2.29.0: (target per slot, [(slot, target)] where a higher target must be reached, slot of the
+        next arrival). Away = out-of-town temperature; before an arrival the target of the arrival is
+        wanted some hours earlier (arrival.py), and an arrival during sleeping hours keeps a living
+        room at comfort for a few hours."""
+        dt = 1.0 / spp
+        oot = float(dev.get("oot_temp", 10.0))
+        tgt = self._hourly_series(dev.get("target_temps_72h"), H, spp, 20.0)
+        req = [oot if away[t] else float(tgt[t]) for t in range(H)]
+        curve = dev.get("arrival_curve")
+        arr = arrival.arrivals(away, dt, dev.get("away_elapsed_h"))
+        comfort = dev.get("comfort_temp")
+        if curve is not None and comfort is not None and dev.get("room_type") != "bedroom":
+            for a, _h in arr:
+                for t in range(a, min(H, a + int(arrival.NIGHT_COMFORT_H * spp))):
+                    if not away[t]:
+                        req[t] = max(req[t], float(comfort))
+        starts = [(t, req[t]) for t in range(1, H) if req[t] > req[t - 1] + 0.5]
+        if curve is not None:
+            for a, h in arr:
+                top = req[a]
+                for t in range(max(0, a - arrival.lead_slots(curve, t_out, a, h, dt)), a):
+                    req[t] = max(req[t], top)
+        return req, starts, (arr[0][0] if arr else None)
 
     @staticmethod
     def _ref_series(devs: list[dict], t_out: list[float], H: int) -> list[float]:
@@ -644,16 +687,11 @@ class EnergyPlanner:
             beta = float(ref.get("beta", 0.05))
             decay, gain, cout = thermal_coeffs(alpha, beta, dt)
             temp0 = float(ref.get("current_temp", 20.0))
-            tgts = [self._hourly_series(d.get("target_temps_72h"), H, spp, 20.0) for d in zdevs]
-            req = []
-            for t in range(H):
-                if away[t]:
-                    req.append(max(float(d.get("oot_temp", 10.0)) for d in zdevs))
-                else:
-                    req.append(max(tg[t] for tg in tgts))
-            for d, tg in zip(zdevs, tgts):
-                oot = float(d.get("oot_temp", 10.0))
-                result.targets[d["entry_id"]] = [round(oot if away[t] else float(tg[t]), 2) for t in range(H)]
+            tgts = [self._heating_targets(d, away, t_out, H, spp) for d in zdevs]
+            req = [max(tg[0][t] for tg in tgts) for t in range(H)]
+            for d, (tg, starts, _a) in zip(zdevs, tgts):
+                result.targets[d["entry_id"]] = [round(v, 2) for v in tg]
+                result.comfort_starts[d["entry_id"]] = starts
             # requirement at the end of slot t covers the target of slot t and t+1 (pre-heating):
             # the comfort temperature is reached when the comfort period STARTS. Living rooms with
             # a young thermal model look further ahead (comfort_lead_min) as a safety margin.
@@ -709,7 +747,7 @@ class EnergyPlanner:
                 else:
                     R.add({T + t: 1.0, s_hi + t: -1.0}, max(req_end[t] + preheat, ref[t]))
             zone_meta[zid] = dict(decay=decay, gain=gain, cout=cout, temp0=temp0, req=req, s_lo=s_lo, t_ref=t_ref,
-                                  s_firm=s_firm)
+                                  s_firm=s_firm, arrival=next((a for _r, _s, a in tgts), None))
 
         # --- device specific constraints
         ev_info: dict[str, dict] = {}
@@ -852,6 +890,14 @@ class EnergyPlanner:
             for d in zdevs:
                 eid = d["entry_id"]
                 result.predicted_temps[eid] = [round(v, 2) for v in temps]
+                if meta["arrival"] is not None:
+                    ws = arrival.warmup_start(temps, meta["temp0"], meta["arrival"])
+                    # the room is warm enough already: the target rises for the arrival all the same
+                    up = next((t for t in range(meta["arrival"]) if result.targets[eid][t]
+                               > float(d.get("oot_temp", 10.0)) + 0.5), None)
+                    first = [x for x in (ws, up) if x is not None]
+                    if first:
+                        result.warmup_start[eid] = min(first)
                 result.setpoints[eid] = self._heating_setpoints(
                     result.plans[eid], meta["req"], temps, float(d.get("nominal_power_kw", 1.0)), spp)
             miss = sum(x[meta["s_lo"] + t] + (x[meta["s_firm"] + t] if meta.get("s_firm") is not None else 0.0)
@@ -882,7 +928,8 @@ class EnergyPlanner:
         daily_use = float(dev.get("daily_use_kwh", quota_h * p_nom * 0.85))
 
         if self.needs_legionella(dev, now, away[0]):
-            win = self.pick_legionella_window(prices, [not a for a in away], spp=spp)
+            win = self.pick_legionella_window(prices, [not a for a in away],
+                                              hours=self.legionella_hours(dev, p_nom, volume), spp=spp)
             info["legionella"] = win
             for t in win:  # p[t] >= p_nom - s  (rank 0 weight)
                 s = V.add(1, cost=priority_weight(0) * dt)
@@ -922,7 +969,7 @@ class EnergyPlanner:
         mins = self._hourly_series(dev.get("min_temps_72h"), H, spp, 50.0)
         T = V.add(H, lb=-np.inf)
         s_lo = V.add(H, cost=w * dt)
-        top = HOTWATER_LEGIONELLA_C + 5.0
+        top = float(dev.get("legionella_temp", HOTWATER_LEGIONELLA_C)) + 5.0
         # 2.21.0: the tank is a store. The floor is the minimum temperature (the water must never be
         # colder when it is drawn); the ceiling is the nominal temperature – the most the heater's own
         # thermostat gives when the switch is on. Between them the planner heats in cheap hours and
@@ -939,7 +986,7 @@ class EnergyPlanner:
             req = float(dev.get("oot_temp", 15.0)) if away[t] else mins[t]
             R.add({T + t: -1.0, s_lo + t: -1.0}, -req)
             if t in leg_slots:
-                passive = max(top, passive)
+                passive = max(top, nominal, passive)
                 ceiling = passive
             else:
                 passive = decay * passive - gain * draw_kw[t] + cout * HOTWATER_AMBIENT_C
@@ -1296,7 +1343,7 @@ class EnergyPlanner:
         out = []
         for t in range(H):
             if t in leg:
-                out.append(HOTWATER_LEGIONELLA_C + 2.0)
+                out.append(max(nominal, float(dev.get("legionella_temp", HOTWATER_LEGIONELLA_C)) + 2.0))
             elif plan[t] > 0.05:
                 out.append(nominal)
             else:
@@ -1361,11 +1408,9 @@ class EnergyPlanner:
             elif dtype == DeviceType.CLIMATE_HEATING:
                 alpha = float(dev.get("alpha", 1.5)) * float(dev.get("heating_coefficient", 1.0))
                 beta = float(dev.get("beta", 0.05))
-                tgt = self._hourly_series(dev.get("target_temps_72h"), H, spp, 20.0)
                 t_ref = self._ref_series([dev], t_out, H)
-                req = []
+                req, _starts, _arr = self._heating_targets(dev, away, t_out, H, spp)
                 for t in range(H):
-                    req.append(float(dev.get("oot_temp", 10.0)) if away[t] else tgt[t])
                     need = max(0.0, beta * (req[t] - t_ref[t]) / max(alpha, 1e-3))
                     plan[t] = min(p_nom, need, rem_h[t // spp] / dt)
                     rem_h[t // spp] -= plan[t] * dt

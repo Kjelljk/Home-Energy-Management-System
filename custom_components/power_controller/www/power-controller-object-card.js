@@ -12,7 +12,7 @@
  * Styling: only Home Assistant theme variables – follows the active (custom) theme.
  * No external dependencies.
  */
-const PC_CARD_VERSION = "2.28.0";
+const PC_CARD_VERSION = "2.29.0";
 
 const PC_STATUS = {
   running: { label: "Running", color: "var(--success-color, #43a047)", pulse: true },
@@ -100,7 +100,26 @@ class PowerControllerObjectCard extends HTMLElement {
   set hass(hass) {
     this._hass = hass;
     const sig = this._signature();
-    if (sig !== this._sig) { this._sig = sig; this._render(); }
+    if (sig !== this._sig && !this._picking()) { this._sig = sig; this._render(); }
+  }
+
+  /* 2.29.0: a date / time dialog or a list is open: drawing the card again would remove the field it
+     belongs to and close it (Android). The card catches up when the field is left. */
+  _picking() {
+    const el = this.shadowRoot?.activeElement;
+    return Date.now() < (this._pickUntil || 0)
+      || !!(el && (el.tagName === "SELECT" || (el.tagName === "INPUT" && el.type === "datetime-local")));
+  }
+
+  _guardPicker(el) {
+    const hold = () => { this._pickUntil = Date.now() + 120000; };
+    const done = () => { this._pickUntil = 0; el.blur(); if (this._hass) this.hass = this._hass; };
+    ["pointerdown", "click", "focus"].forEach((t) => el.addEventListener(t, hold));
+    el.addEventListener("change", done);
+    // left without a change; a dialog that takes the focus itself keeps the page without focus meanwhile
+    el.addEventListener("blur", () => setTimeout(() => {
+      if (document.hasFocus() && this.shadowRoot.activeElement !== el) { this._pickUntil = 0; if (this._hass) this.hass = this._hass; }
+    }, 1000));
   }
 
   getCardSize() { return this._attrs()?.committed ? 5 : 4; }
@@ -434,7 +453,7 @@ class PowerControllerObjectCard extends HTMLElement {
   _legionellaHtml(a) {
     if (a.device_type !== "climate_hotwater" || !a.legionella_ok || !a.legionella_last_ok) return "";
     const d = new Date(a.legionella_last_ok);
-    const txt = `Legionella protection done ${d.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" })} ${pcHHMM(d)} (within the last ${a.legionella_interval_days} days)`;
+    const txt = `Legionella protection (${pcNum(a.legionella_temp_c) ?? 70} °C, ${pcNum(a.legionella_hold_min) ?? 120} min) done ${d.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" })} ${pcHHMM(d)} (within the last ${a.legionella_interval_days} days)`;
     return `<span class="leg" role="img" aria-label="${pcEsc(txt)}" title="${pcEsc(txt)}"><ha-icon icon="mdi:shield-check"></ha-icon></span>`;
   }
 
@@ -742,10 +761,12 @@ class PowerControllerObjectCard extends HTMLElement {
       const act = el.dataset.act;
       if (el.tagName === "SELECT") {
         el.addEventListener("change", () => this._onSelect(el.dataset.key, el.value, ctrl));
+        this._guardPicker(el);
         return;
       }
       if (act === "finish") {
         el.addEventListener("change", () => this._setFinish(el.value, e.finish_by));
+        this._guardPicker(el);
         return;
       }
       if (act === "strip") {

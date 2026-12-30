@@ -146,6 +146,7 @@ class EvDeadlineSwitch(_DeviceBaseSwitch):
 
     async def async_turn_on(self, **kwargs: Any) -> None:
         self.coordinator.ev_deadline_enabled[self._eid] = True
+        self.coordinator.ev_default_finish_by(self._eid)     # 2.29.0: never a missing or old time
         await self.coordinator.async_settings_changed(reprice=False)
 
     async def async_turn_off(self, **kwargs: Any) -> None:

@@ -14,7 +14,7 @@ import logging
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import Event, HomeAssistant, callback
+from homeassistant.core import Context, Event, HomeAssistant, callback
 from homeassistant.helpers.event import (
     async_track_state_change_event,
     async_track_time_change,
@@ -149,7 +149,12 @@ from .const import (
     ENTRY_TYPE_HUB,
     ENTRY_TYPE_ZONE,
     GridMode,
+    CONF_LEGIONELLA_HOLD_MIN,
+    CONF_LEGIONELLA_TEMP_C,
+    CONF_OTHER_HEAT,
+    EVENT_COMMAND,
     HOTWATER_LEGIONELLA_C,
+    HOTWATER_LEGIONELLA_HOLD_MIN,
     HOTWATER_LEGIONELLA_INTERVAL_DAYS,
     InsulationClass,
     MIN_EV_PAUSE_SECONDS,
@@ -261,6 +266,8 @@ from .appliance_model import (
 )
 from .shadow import ShadowEvaluator
 from .status_text import build_status, nn_name
+from .arrival import NIGHT_COMFORT_H, LeadCurve
+from .external_heat import EMPTY_AFTER_H, OTHER_HEAT_EMPTY, OTHER_HEAT_NONE, OTHER_HEAT_PAUSE, ExternalHeatWatch
 from .schedules import ERRORS as SCHEDULE_ERRORS, ScheduleStore
 from .storage import PowerControllerStore
 from .thermodynamics import ThermalZoneModel, seed_floor_parameters, seed_thermal_parameters
@@ -353,6 +360,14 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # plan vs. actual per finished hour (7 days)
         self.plan_history: list[dict] = []
         self.arrival_time: datetime | None = None
+        # 2.29.0
+        self.away_since: datetime | None = None              # when Mode left Home (None = unknown / long ago)
+        self.arrived_at: datetime | None = None              # last automatic arrival (comfort during sleeping hours)
+        self._mode_seen: GridMode | None = None
+        self.auto_mode: dict[str, str] | None = None         # last automatic mode change {ts, text}
+        self.external_heat: dict[str, ExternalHeatWatch] = {}
+        self._lasting_since: dict[str, datetime] = {}        # condition -> true since
+        self._target_problems: dict[str, str] = {}           # device or zone -> 'cold' | 'dead' (status text)
         self.departure_time: datetime | None = None
         # 2.25.0: booking calendar (None = not read yet / no calendar -> Mode / Arrival / Departure as before)
         self.booking_blocks: list[booking.Block] | None = None
@@ -634,7 +649,8 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.zone_cfg.setdefault(zid, {"name": cfg.get(CONF_ZONE_NAME, "Main Living Zone"),
                                        "area": cfg.get(CONF_ZONE_AREA_M2, 40.0),
                                        "insulation": cfg.get(CONF_INSULATION_CLASS, InsulationClass.STANDARD),
-                                       "window": window_list(cfg.get(CONF_WINDOW_SENSOR))})
+                                       "window": window_list(cfg.get(CONF_WINDOW_SENSOR)),
+                                       "other_heat": cfg.get(CONF_OTHER_HEAT) or OTHER_HEAT_NONE})
         self.zone_windows.setdefault(zid, window_list(cfg.get(CONF_WINDOW_SENSOR)))
         if zid not in self.zones:  # the hub's own initial zone
             alpha, beta = seed_thermal_parameters(
@@ -932,6 +948,10 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.mode = GridMode(rt.get("mode", GridMode.HOME))
         self.arrival_time = _dt(rt.get("arrival_time"))
         self.departure_time = _dt(rt.get("departure_time"))
+        self.away_since = _dt(rt.get("away_since"))
+        self.arrived_at = _dt(rt.get("arrived_at"))
+        self._mode_seen = self.mode
+        self.auto_mode = dict(rt["auto_mode"]) if isinstance(rt.get("auto_mode"), dict) else None
         self._occ_sched_last = rt.get("occupancy_sched_last") or None
         sig = rt.get("booking_sig")
         self._booking_sig = tuple(sig) if isinstance(sig, list) else None
@@ -1014,6 +1034,9 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "mode": self.mode.value,
             "arrival_time": iso(self.arrival_time),
             "departure_time": iso(self.departure_time),
+            "away_since": iso(self.away_since),
+            "arrived_at": iso(self.arrived_at),
+            "auto_mode": self.auto_mode,
             "booking_sig": list(self._booking_sig) if self._booking_sig else None,
             "occupancy_sched_last": self._occ_sched_last,
             "booking_override": self.booking_override,
@@ -1089,7 +1112,8 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self.zone_windows[zid] = window_list(data.get(CONF_WINDOW_SENSOR))
             self.zone_cfg[zid] = {"name": data.get(CONF_ZONE_NAME, entry.title), "area": data.get(CONF_ZONE_AREA_M2, 30.0),
                                   "insulation": data.get(CONF_INSULATION_CLASS, InsulationClass.STANDARD),
-                                  "window": window_list(data.get(CONF_WINDOW_SENSOR))}
+                                  "window": window_list(data.get(CONF_WINDOW_SENSOR)),
+                                  "other_heat": data.get(CONF_OTHER_HEAT) or OTHER_HEAT_NONE}
             if zid not in self.zones:
                 alpha, beta = seed_thermal_parameters(
                     data.get(CONF_ZONE_AREA_M2, 30.0), data.get(CONF_INSULATION_CLASS, InsulationClass.STANDARD)
@@ -1359,7 +1383,57 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return float(d.get(CONF_NOMINAL_POWER_KW) or 0.0)
         return 0.0
 
-    async def _safe_call(self, domain: str, service: str, data: dict[str, Any], blocking: bool = False) -> bool:
+    def _command_text(self, service: str, data: dict[str, Any]) -> str:
+        """'set 21 °C – heating for the arrival' for the logbook (2.29.0)."""
+        val = data.get("value")
+        what = {"turn_on": "switched on", "turn_off": "switched off",
+                "set_temperature": f"set {float(data.get('temperature') or 0):g} °C",
+                "set_hvac_mode": f"set mode {data.get('hvac_mode')}", "set_fan_mode": f"set fan {data.get('fan_mode')}",
+                "set_value": f"set {val:g}" if isinstance(val, (int, float)) else "set a value"}.get(service, service)
+        ent = data.get("entity_id")
+        eid = next((e for e in self.device_entries if ent and ent in (
+            self.device_cfg(e).get(CONF_TARGET_ENTITY), self.device_cfg(e).get(CONF_EV_CHARGE_SWITCH))), None)
+        if eid is None:
+            return what
+        alloc = self.allocations.get(eid)
+        slots = self.plan_slots.legionella_slots.get(eid) if self.plan_slots else None
+        if not self.committed.get(eid):
+            why = "released from control"
+        elif self.priority_now.get(eid):
+            why = "Priority now"
+        elif self.warning_active and alloc is not None and alloc.status == DistStatus.HOLD:
+            why = "power is limited"
+        elif slots and self.slot_idx() in slots:
+            why = "legionella cycle"
+        elif self.mode == GridMode.ARRIVING:
+            why = "heating for the arrival" if service == "set_temperature" else "following the plan (Arriving)"
+        elif self.mode == GridMode.AWAY:
+            why = "following the plan (Away)"
+        else:
+            why = "following the plan"
+        return f"{what} – {why}"
+
+    def _sign_command(self, domain: str, service: str, data: dict[str, Any], text: str | None,
+                      log_entity: str | None) -> Context | None:
+        """2.29.0: the context of a command, so the logbook can say that Power Controller sent it, and a
+        line of its own on the entity (devices that answer late lose the context)."""
+        if domain in ("notify", "persistent_notification"):
+            return None
+        ctx = Context()
+        try:
+            entity = data.get("entity_id") or log_entity
+            message = text or self._command_text(service, data)
+            self.hass.bus.async_fire(EVENT_COMMAND, {"entity_id": entity, "service": f"{domain}.{service}",
+                                                     "message": message}, context=ctx)
+            if entity:
+                self.hass.bus.async_fire("logbook_entry", {"name": "Power Controller", "message": message,
+                                                           "domain": DOMAIN, "entity_id": entity})
+        except Exception:  # noqa: BLE001 – the log must never stop a command
+            _LOGGER.debug("Could not sign %s.%s", domain, service, exc_info=True)
+        return ctx
+
+    async def _safe_call(self, domain: str, service: str, data: dict[str, Any], blocking: bool = False,
+                         text: str | None = None, log_entity: str | None = None) -> bool:
         """Service call that never takes the control loop down. ``blocking`` waits for the
         result so a rejected command (e.g. OCPP) is detected."""
         if not self.hass.services.has_service(domain, service):
@@ -1367,7 +1441,8 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return False
         self.last_call_error = None
         try:
-            await self.hass.services.async_call(domain, service, data, blocking=blocking)
+            await self.hass.services.async_call(domain, service, data, blocking=blocking,
+                                                context=self._sign_command(domain, service, data, text, log_entity))
             return True
         except Exception as err:  # noqa: BLE001
             _LOGGER.warning("Service %s.%s failed: %s", domain, service, err)
@@ -1612,12 +1687,15 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.booking_override = False
         cur, nxt = booking.state_at(self.booking_blocks, now)
         if cur is not None:
-            self.mode = GridMode.HOME
+            if self.mode != GridMode.HOME:
+                self.arrived_at = now
+                self._auto_mode_change(GridMode.HOME, "a stay in the booking calendar has started")
             self.arrival_time = None
             self.departure_time = cur.end
         else:
             if self.mode == GridMode.HOME:
-                self.mode = GridMode.AWAY
+                self._auto_mode_change(GridMode.AWAY, "the stay in the booking calendar is over"
+                                       + (f"; next arrival {nxt.start:%a %d %b %H:%M}" if nxt else ""))
             self.arrival_time = nxt.start if nxt else None
             # 2.25.7: the next stay's departure too (Away ignores it; at the arrival Mode turns Home and
             # the departure is already right)
@@ -1890,7 +1968,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         mode = hits.get("mode")
         if mode and mode != self.mode.value:
             self.booking_manual_change()
-            self.mode = GridMode(mode)
+            self._auto_mode_change(GridMode(mode), f"your presence input says {value!r}")
             if self.mode == GridMode.HOME:
                 self.arrival_time = None
             changed["mode"] = mode
@@ -2226,6 +2304,17 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                             f"for the rest of the month ({adv['saving_avg_day_nok']:.0f} NOK/day), while the step costs "
                             f"{adv['extra_cost_nok']:.0f} NOK more this month. Accept it for this month, or ignore."),
                 "actions": [{"action": f"{ACTION_ACCEPT_ADVICE}|{kw:g}", "title": f"Accept {kw:g} kW"}]}
+        # 2.29.0: Mode changed by itself. Kept until the quiet hours are over, so the message is not lost
+        if self.auto_mode:
+            ts = datetime.fromisoformat(self.auto_mode["ts"])
+            key = f"mode_changed:{ts:%Y%m%d%H%M%S}"
+            if key in self.notifier.last_sent:                # sent once: remembered, as a cleared key is re-armed
+                self.auto_mode.setdefault("sent", self.notifier.last_sent[key].isoformat())
+            sent = self.auto_mode.get("sent")
+            since, keep = (datetime.fromisoformat(sent), 0.5) if sent else (ts, 12)
+            if now - since < timedelta(hours=keep):
+                c[key] = {"message": self.auto_mode["text"]}
+        c.update(self._target_conditions(now))
         for eid, (ts, text) in list(self._mode_restored.items()):
             if (now - ts).total_seconds() < 1800:
                 c[f"climate_restored:{eid}"] = {"message": text}
@@ -2381,6 +2470,99 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                                                         "Above it energy is billed at spot price."}
         return c
 
+    def _lasting(self, key: str, true_now: bool, now: datetime, minutes: float) -> bool:
+        """The condition has been true without a break for ``minutes``."""
+        if not true_now:
+            self._lasting_since.pop(key, None)
+            return False
+        return (now - self._lasting_since.setdefault(key, now)).total_seconds() >= minutes * 60
+
+    def _no_power(self, eid: str, d: dict[str, Any]) -> bool:
+        """Its power sensor says that the device draws nothing."""
+        kw, src = self.device_power(eid)
+        return src == "measured" and kw < max(0.03, 0.03 * float(d.get(CONF_NOMINAL_POWER_KW) or 1.0))
+
+    def _target_conditions(self, now: datetime) -> dict[str, dict]:
+        """2.29.0: rooms and tanks that will not reach, or do not reach, their temperature – and heaters
+        that were told to heat but draw no power."""
+        c: dict[str, dict] = {}
+        problems: dict[str, str] = {}
+        if self.startup_wait:
+            return c
+        tol = max(0.0, float(self.control.comfort_tolerance_c))
+        spp, slot = max(1, self.plan_spp), self.slot_idx(now)
+        zones_done: set[str] = set()
+        at = lambda s: dt_util.as_local(self.plan_start + timedelta(hours=s / spp))  # noqa: E731
+        for eid, entry in self.device_entries.items():
+            d = self.device_cfg(eid)
+            dtype = d.get(CONF_DEVICE_TYPE)
+            if not self.committed.get(eid) or dtype not in (DeviceType.CLIMATE_HEATING, DeviceType.CLIMATE_HOTWATER):
+                continue
+            target_ent = d.get(CONF_TARGET_ENTITY) or ""
+            st = self.hass.states.get(target_ent)
+            wants = False
+            if dtype == DeviceType.CLIMATE_HEATING:
+                zid = d.get(CONF_ZONE_ID) or "default_zone"
+                held = bool(self.open_windows(self.zone_outer_sensors(zid)))
+                room = self._read_float(d.get(CONF_ROOM_TEMP_SENSOR))
+                try:
+                    wants = (st is not None and st.state not in ("off", "unknown", "unavailable")
+                             and float(st.attributes["temperature"]) >= float(st.attributes["current_temperature"]) + 1.5)
+                except (KeyError, TypeError, ValueError):
+                    wants = False
+                targets = self.plan_slots.targets.get(eid) or []
+                temps = self.plan_slots.predicted_temps.get(eid) or []
+                if zid not in zones_done and self.plan_start is not None:
+                    zones_done.add(zid)
+                    zname = self.zone_name(zid)
+                    miss = next(((s, tg) for s, tg in self.plan_slots.comfort_starts.get(eid, [])
+                                 if slot < s <= slot + 24 * spp and s - 1 < len(temps)
+                                 and float(temps[s - 1]) < tg - tol - 0.5), None)
+                    if self._lasting(f"plan:{zid}", miss is not None, now, 15) and miss:
+                        s, tg = miss
+                        ok_at = next((i for i in range(s, len(temps)) if float(temps[i]) >= tg - tol), None)
+                        problems[zid] = "cold"
+                        c[f"room_unmet:{zid}"] = {"message": (
+                            f"{zname}: the plan expects {float(temps[s - 1]):.1f} °C at {at(s):%a %H:%M}, the target is "
+                            f"{tg:.1f} °C. " + (f"It should be reached about {at(ok_at + 1):%a %H:%M}. " if ok_at is not None else "")
+                            + "The heaters are not strong enough, or the capacity step has no room. More heating time, "
+                              "a higher priority or a lower target helps.")}
+                    # before an arrival the raised target is a wish the plan itself keeps an eye on
+                    target = targets[slot] if slot < len(targets) and self.mode == GridMode.HOME else None
+                    behind = (target is not None and room is not None and not held and room < float(target) - tol - 0.7)
+                    if self._lasting(f"room:{zid}", behind, now, 90):
+                        problems[zid] = "cold"
+                        c[f"room_behind:{zid}"] = {"message": (
+                            f"{zname}: {room:.1f} °C, but the target has been {float(target):.1f} °C for a while and the room has "
+                            "been too cold for over 90 minutes."
+                            + (f" {entry.title} draws no power." if self._no_power(eid, d) else "")
+                            + (" Power is limited by the capacity step or a phase now." if self.warning_active else "")
+                            + " Check the heater, open windows and the capacity step.")}
+            else:
+                water = self.water_temp_c(d, HOTWATER_SENSOR_WARN_S)
+                low = self._read_float(d.get(CONF_MIN_TEMP_ENTITY)) or 50.0
+                cold = water is not None and self.mode == GridMode.HOME and water < low - 3.0
+                if target_ent.startswith("climate."):
+                    try:
+                        wants = (st is not None and st.state != "off" and water is not None
+                                 and float(st.attributes["temperature"]) >= water + 5.0)
+                    except (KeyError, TypeError, ValueError):
+                        wants = False
+                else:
+                    wants = st is not None and st.state == "on" and water is not None and water < low
+                if self._lasting(f"water:{eid}", cold, now, 60):
+                    problems[eid] = "cold"
+                    c[f"water_unmet:{eid}"] = {"message": (
+                        f"{entry.title}: the water is {water:.0f} °C, below the minimum of {low:.0f} °C, and has been for over "
+                        "an hour. Much hot water may have been used, the power is limited, or the element does not heat.")}
+            if self._lasting(f"power:{eid}", wants and self._no_power(eid, d), now, 30):
+                problems[eid] = "dead"
+                c[f"no_response:{eid}"] = {"message": (
+                    f"{entry.title} has been told to heat for 30 minutes but draws no power. Check the device, its fuse and "
+                    "its own settings.")}
+        self._target_problems = problems
+        return c
+
     async def _async_run_notifications(self, now: datetime) -> None:
         try:
             msgs = self.notifier.evaluate(self._notification_conditions(now), now)
@@ -2391,6 +2573,8 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             dev = msg["key"].partition(":")[2]
             if msg.get("resolved") and dev in self.device_entries:      # 2.23.0: name the device
                 msg["message"] = f"{self.device_entries[dev].title}: {msg['message']}"
+            elif msg.get("resolved") and dev in self.zones:
+                msg["message"] = f"{self.zone_name(dev)}: {msg['message']}"
             _LOGGER.info("Power Controller %s: %s – %s", msg["level"], msg["title"], msg["message"])
             for call in self.notifier.service_calls(msg):
                 await self._safe_call(*call)
@@ -2807,6 +2991,8 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             forecast_only=list(raw.forecast_only),
             uncontrolled_72h=aggregate_hourly(raw.uncontrolled_72h, spp) or [],
             slots_per_hour=1, ev_min_unmet=dict(raw.ev_min_unmet),
+            warmup_start={k: v // spp for k, v in raw.warmup_start.items()},
+            comfort_starts={k: [(t // spp, x) for t, x in v] for k, v in raw.comfort_starts.items()},
         )
         self.plan_result = view
         self.plans_72h = view.plans
@@ -2863,7 +3049,10 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                                  "limiting": bool(self.warning_active),
                                  "step_pending_kw": self.price_engine.pending_tariff_kw or None,
                                  "mode": self.mode.value, "arrival": self.arrival_time,
-                                 "evs": [], "appliances": [], "simple": [], "hotwater": []}
+                                 "evs": [], "appliances": [], "simple": [], "hotwater": [],
+                                 "problems": [{"name": (self.device_entries[k].title if k in self.device_entries
+                                                        else self.zone_name(k)), "kind": v}
+                                              for k, v in self._target_problems.items()]}
         for eid, entry in self.device_entries.items():
             d = self.device_cfg(eid)
             dtype = d.get(CONF_DEVICE_TYPE)
@@ -2955,6 +3144,10 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 # while the bedroom sleeps it is never heated above eco – not even for a comfort period
                 # that an own / HA schedule starts at the same time (owner: heat only once awake)
                 mask = [m and not (i < len(sleep_72h) and sleep_72h[i]) for i, m in enumerate(mask)]
+            if self.room_type(eid) != ROOM_BEDROOM and self.mode == GridMode.HOME and self.arrived_at is not None:
+                # 2.29.0: just arrived while the schedule says sleeping: comfort for the first hours
+                base, until = self.occ_start or dt_util.now(), self.arrived_at + timedelta(hours=NIGHT_COMFORT_H)
+                mask = [m or base + timedelta(hours=i) < until for i, m in enumerate(mask)]
             self._comfort_series[eid] = (self.occ_start or dt_util.now(), list(mask))
             spec.update(
                 room_type=self.room_type(eid),
@@ -2968,6 +3161,12 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 oot_temp=self._read_float(d.get(CONF_OOT_TEMP_ENTITY)) or 10.0,
                 target_temps_72h=[comfort if m else eco for m in mask],
                 eco_temp=eco,
+                comfort_temp=comfort,
+                # 2.29.0: extra heating time before an arrival
+                arrival_curve=LeadCurve(self.control.arrival_warm_c, self.control.arrival_warm_h,
+                                        self.control.arrival_cold_c, self.control.arrival_cold_h),
+                away_elapsed_h=((dt_util.now() - self.away_since).total_seconds() / 3600.0
+                                if self.away_since is not None and self.mode != GridMode.HOME else None),
                 comfort_tolerance_c=max(0.0, float(self.control.comfort_tolerance_c)),
                 heater_kind=d.get(CONF_HEATER_KIND, HEATER_ON_OFF),
                 # 2.22.0: a floor sensor zone loses heat to the room air
@@ -2992,6 +3191,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 daily_quota_hours=float(d.get(CONF_DAILY_QUOTA_HOURS, 3.0)),
                 energy_done_today_kwh=0.0 if new_day else self._day_energy_kwh.get(eid, 0.0),
                 last_legionella_ts=dt_util.parse_datetime(leg_iso) if leg_iso else None,
+                legionella_temp=self.legionella_cfg(d)[0], legionella_hold_min=self.legionella_cfg(d)[1],
             )
             tank = self.tanks.get(eid)
             if tank is not None and (tank.samples > 0 or tank.manual):
@@ -3465,6 +3665,8 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if connected and not was:
                 self.ev_session_start[eid] = now
                 self.ev_min_since[eid] = None
+                if self.ev_deadline_enabled.get(eid, True):
+                    self.ev_default_finish_by(eid, only_past=True)      # 2.29.0: a new charge, an old time
                 self.schedule_save()
                 self.hass.async_create_task(self.async_run_planner())
             elif not connected and was:
@@ -3498,10 +3700,18 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     def _update_mode_transitions(self, now: datetime) -> None:
         """Away -> Arriving (pre-heat started) -> Home (arrival time reached)."""
+        if self.mode != self._mode_seen:             # changed by anyone: keep track of how long the house is empty
+            if self.mode == GridMode.HOME:
+                self.away_since = None
+            elif self._mode_seen == GridMode.HOME:
+                self.away_since, self.arrived_at = now, None
+            self._mode_seen = self.mode
+            self.schedule_save()
         if self.mode not in (GridMode.AWAY, GridMode.ARRIVING) or self.arrival_time is None:
             return
         if now >= self.arrival_time:
-            self.mode = GridMode.HOME
+            self._auto_mode_change(GridMode.HOME, "the arrival time is reached")
+            self.arrived_at = now
             self.arrival_time = None
             self.schedule_save()
             self.hass.async_create_task(self._async_reprice_and_replan())
@@ -3510,12 +3720,38 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             for eid, sp in self.plan_slots.setpoints.items():
                 d = self.device_cfg(eid) if eid in self.device_entries else {}
                 sp_now = value_at(sp, self.slot_idx(now))
-                if d.get(CONF_DEVICE_TYPE) == DeviceType.CLIMATE_HEATING and sp_now is not None:
+                if d.get(CONF_DEVICE_TYPE) != DeviceType.CLIMATE_HEATING or sp_now is None:
+                    continue
+                # 2.29.0: the plan says when the warm-up for the arrival starts. (Heat stored in a cheap
+                # hour days before is not a warm-up.) Without that: a setpoint well above out-of-town.
+                start = self.plan_slots.warmup_start.get(eid)
+                if start is None:
                     oot = self._read_float(d.get(CONF_OOT_TEMP_ENTITY)) or 10.0
-                    if sp_now > oot + 0.4:
-                        self.mode = GridMode.ARRIVING
-                        self.schedule_save()
-                        break
+                    comfort = self._read_float(d.get(CONF_COMFORT_TEMP_ENTITY)) or 22.0
+                    begun = sp_now > oot + max(0.4, (comfort - oot) / 2)
+                else:
+                    begun = self.slot_idx(now) >= start
+                if begun:
+                    self._auto_mode_change(GridMode.ARRIVING, "heating for the arrival "
+                                           f"{dt_util.as_local(self.arrival_time):%a %d %b %H:%M} has started")
+                    self.schedule_save()
+                    break
+
+    def _auto_mode_change(self, mode: GridMode, why: str) -> None:
+        """2.29.0: Power Controller changes Mode by itself – remembered for the notification."""
+        now = dt_util.now()
+        self.auto_mode = {"ts": now.isoformat(), "text": f"Mode changed from {self.mode.value} to {mode.value} at "
+                                                         f"{now:%H:%M}: {why}."}
+        _LOGGER.info("%s", self.auto_mode["text"])
+        self.mode = mode
+
+    def ev_default_finish_by(self, eid: str, only_past: bool = False) -> None:
+        """2.29.0: a *Ready by* time that is missing or over becomes 08:00 the next day."""
+        now = dt_util.now()
+        cur = self.finish_by.get(eid)
+        if (cur is None and not only_past) or (cur is not None and cur <= now):
+            self.finish_by[eid] = (now + timedelta(days=1)).replace(hour=8, minute=0, second=0, microsecond=0)
+            self.schedule_save()
 
     async def async_set_temp_offset(self, eid: str, value: float) -> None:
         """The household's ± correction of a heating device's temperatures (2.15.0): added to
@@ -3586,7 +3822,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             zid = d.get(CONF_ZONE_ID) or "default_zone"
             if self._warmup_seen.get(zid) == hour.isoformat():
                 continue
-            if self.zone_opening_block(zid) or self.zone_modes_off_normal(zid):
+            if self.zone_opening_block(zid) or self.zone_modes_off_normal(zid) or self.zone_other_heat_block(zid, now):
                 continue                       # 2.18.0: also not while a heater is in another mode / fan
             comfort = self._read_float(d.get(CONF_COMFORT_TEMP_ENTITY))
             comfort = comfort + self.temp_offset.get(eid, 0.0) if comfort is not None else None
@@ -3739,6 +3975,20 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return zone_doors.learning_block(self.open_windows(self.zone_outer_sensors(zid)), inner,
                                          self.zone_air_temp(zid))
 
+    def zone_other_heat_block(self, zid: str, now: datetime) -> str | None:
+        """2.29.0: why a zone with a fireplace (or other heat that is not controlled) must not learn now."""
+        kind = (self.zone_cfg.get(zid) or {}).get("other_heat") or OTHER_HEAT_NONE
+        if kind == OTHER_HEAT_EMPTY:
+            if self.mode == GridMode.HOME:
+                return "Other heat source: learns only when the house is empty"
+            if self.away_since is not None and now - self.away_since < timedelta(hours=EMPTY_AFTER_H):
+                return f"Other heat source: learns from {EMPTY_AFTER_H:g} hours after the house became empty"
+        elif kind == OTHER_HEAT_PAUSE:
+            watch = self.external_heat.get(zid)
+            if watch is not None and watch.active(now):
+                return f"Heat from another source (e.g. a fireplace) until about {dt_util.as_local(watch.until):%H:%M}"
+        return None
+
     def zone_window_hold(self, zid: str, now: datetime) -> bool:
         """Heaters held at eco: an outdoor window/door open at least the eco-hold delay."""
         open_for = []
@@ -3876,7 +4126,8 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                                  "neighbour_name": self.zone_name(o_),
                                  "open": bool(self.hass.states.get(s_) and self.hass.states.get(s_).state == "on")}
                                 for s_, o_ in zone_doors.zone_doors(zid, self.inner_doors)],
-                "learning_block": self.zone_opening_block(zid),
+                "learning_block": self.zone_opening_block(zid) or self.zone_other_heat_block(zid, dt_util.now()),
+                "other_heat": cfg.get("other_heat") or OTHER_HEAT_NONE,
                 "window_hold": self.zone_window_hold(zid, dt_util.now()),
                 "predicted_24h": pred,
                 "warmup_margin_min": self.warmup_margin.get(zid, 0),
@@ -4194,11 +4445,14 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         comfort_states = set(d.get(CONF_COMFORT_DURING) or ["home_awake", "home_office"])
         if self.room_type(eid) == ROOM_BEDROOM:
             comfort_states.discard(STATE_SLEEP)          # bedrooms are lowered while sleeping
-        if self.mode != GridMode.AWAY and self.room_state_now(eid) in comfort_states:
+        # 2.29.0: Arriving with a time: nobody is home yet – the plan decides when the room gets warm
+        waiting = self.mode == GridMode.ARRIVING and self.arrival_time is not None
+        if self.mode != GridMode.AWAY and not waiting and self.room_state_now(eid) in comfort_states:
             comfort = self._read_float(d.get(CONF_COMFORT_TEMP_ENTITY))
             if comfort is not None:
                 desired = max(desired, comfort + off)
-        if self.room_type(eid) == ROOM_BEDROOM and self.mode != GridMode.AWAY and self.room_state_now(eid) == STATE_SLEEP:
+        if (self.room_type(eid) == ROOM_BEDROOM and self.mode != GridMode.AWAY and not waiting
+                and self.room_state_now(eid) == STATE_SLEEP):
             desired = min(desired, eco)   # a sleeping bedroom is not heated above eco (2.14.5)
         # 2.23.0: an outdoor window/door open for a while -> eco until it is closed. The change goes
         # out at once both ways (command patience counts from the last command).
@@ -4952,7 +5206,9 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """ocpp.set_charge_rate with a TxDefaultProfile (2.23.0) – pauses at 0 A without ending the
         session, and needs no transaction id."""
         data = ocpp_charge_rate_data(limit_a, int(d.get(CONF_EV_CONN_ID) or 1))
-        ok = await self._safe_call("ocpp", "set_charge_rate", data, blocking=True)
+        ok = await self._safe_call("ocpp", "set_charge_rate", data, blocking=True,
+                                   text=f"set charging current {int(limit_a)} A" if limit_a else "paused charging (0 A)",
+                                   log_entity=d.get(CONF_EV_CHARGE_SWITCH) or d.get(CONF_TARGET_ENTITY))
         if ok:
             self._last_ev_target_a[eid] = int(limit_a)
             self._last_ocpp_cmd_ts[eid] = now
@@ -5265,7 +5521,9 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self.zone_sensors[zid] = sensors
             # 2.18.0: a heater in another mode / fan delivers other heat than the model assumes -> no learning
             # 2.23.0: outdoor openings, and inner doors open to a zone with another temperature
-            window_open = bool(self.zone_opening_block(zid)) or self.zone_modes_off_normal(zid)
+            other = (self.zone_cfg.get(zid) or {}).get("other_heat") or OTHER_HEAT_NONE
+            window_open = (bool(self.zone_opening_block(zid)) or self.zone_modes_off_normal(zid)
+                           or (other == OTHER_HEAT_EMPTY and self.zone_other_heat_block(zid, now) is not None))
             prev = self._last_zone_sample.get(zid)
             # 2.22.0: the heat over the step is the AVERAGE of the power read every minute – an on/off
             # heater read once per step is 0 or full power by chance, which teaches the model nonsense
@@ -5294,8 +5552,18 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 if assumed or holding:
                     zone.skipped += 1
                     continue
-                zone.update_rls(prev[1], t_curr, self.zone_ref_temp(zid, t_out), heat_kw, dt_h,
-                                window_open=False, now=now)
+                ref = self.zone_ref_temp(zid, t_out)
+                if other == OTHER_HEAT_PAUSE:
+                    watch = self.external_heat.setdefault(zid, ExternalHeatWatch())
+                    if watch.observe(now, prev[1], t_curr, ref, heat_kw, dt_h, zone.alpha, zone.beta,
+                                     zone.seed_alpha, zone.seed_beta):
+                        watch.roll_back(zone)
+                        _LOGGER.info("Zone %s: the room gets warmer than its heaters explain – learning paused", zid)
+                    if watch.active(now):
+                        zone.skipped += 1
+                        continue
+                    watch.snapshot(zone)
+                zone.update_rls(prev[1], t_curr, ref, heat_kw, dt_h, window_open=False, now=now)
 
         for eid in self.device_entries:
             d = self.device_cfg(eid)
@@ -5315,15 +5583,20 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                             self.is_workday(now.date()))
             reserved = self.plan_result.legionella_hours.get(eid) or []
             if d.get(CONF_WATER_TEMP_SENSOR):
-                hot = water is not None and water >= HOTWATER_LEGIONELLA_C
+                hot = water is not None and water >= self.legionella_cfg(d)[0]
             else:
                 # No sensor: count the reserved cycle as done when the element actually ran at power
                 hot = 0 in reserved and self.get_device_live_power_kw(eid) > 0.5 * float((d.get(CONF_NOMINAL_POWER_KW) or 2.0))
             self._legionella_high_minutes[eid] = (self._legionella_high_minutes.get(eid, 0.0) + 1.0) if hot else 0.0
-            if self._legionella_high_minutes[eid] >= 120.0:
-                self.store.data.setdefault("legionella_last_ok", {})[eid] = now.isoformat()
+            # 2.29.0: temperature and hold time per tank; without a thermometer the element must run 2 h
+            need = self.legionella_cfg(d)[1] if d.get(CONF_WATER_TEMP_SENSOR) else max(120.0, self.legionella_cfg(d)[1])
+            if self._legionella_high_minutes[eid] >= max(1.0, need):
+                last = self.store.data.setdefault("legionella_last_ok", {}).get(eid)
+                last_ts = dt_util.parse_datetime(last) if last else None
+                self.store.data["legionella_last_ok"][eid] = now.isoformat()
                 self._legionella_high_minutes[eid] = 0.0
-                self.hass.async_create_task(self.async_run_planner())
+                if last_ts is None or now - last_ts > timedelta(hours=12):     # not again and again in a hot tank
+                    self.hass.async_create_task(self.async_run_planner())
         self.schedule_save()
 
     # ------------------------------------------------------------------
@@ -5333,6 +5606,17 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if self._entity_cache.get(key) is None:
             self._entity_cache[key] = er.async_get(self.hass).async_get_entity_id(domain, DOMAIN, unique_id)
         return self._entity_cache[key]
+
+    @staticmethod
+    def legionella_cfg(d: dict[str, Any]) -> tuple[float, float]:
+        """2.29.0: (temperature °C, minutes it must be kept) that count as legionella treatment."""
+        def num(key: str, default: float) -> float:
+            try:
+                return float(d.get(key) if d.get(key) is not None else default)
+            except (TypeError, ValueError):
+                return float(default)
+        return num(CONF_LEGIONELLA_TEMP_C, HOTWATER_LEGIONELLA_C), max(0.0, num(CONF_LEGIONELLA_HOLD_MIN,
+                                                                                HOTWATER_LEGIONELLA_HOLD_MIN))
 
     def legionella_status(self, eid: str, now: datetime | None = None) -> dict[str, Any]:
         """2.27.0: has the tank been hot enough within the normal interval between two cycles – by a
@@ -5406,6 +5690,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                      "min_temp": cfg_value(CONF_MIN_TEMP_ENTITY),
                      "legionella_last_ok": self.store.data.get("legionella_last_ok", {}).get(eid),
                      **self.legionella_status(eid),
+                     "legionella_temp_c": self.legionella_cfg(d)[0], "legionella_hold_min": self.legionella_cfg(d)[1],
                      "sensor_health": self.hotwater_health(eid),
                      "device_warnings": self.hotwater_warnings(eid)}
         elif dtype == DeviceType.EV_CHARGER:
@@ -5579,6 +5864,8 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                              ("number", "ev_delay_penalty"), ("number", "ev_min_step")]),
             ("Limits & command patience", [("number", "internal_limit"), ("number", "cmd_interval"), ("number", "regulated_interval"),
                                            ("number", "setpoint_min_step")]),
+            ("Before an arrival", [("number", "arrival_warm_c"), ("number", "arrival_warm_h"),
+                                   ("number", "arrival_cold_c"), ("number", "arrival_cold_h")]),
             ("Decision log", [("number", "log_days")]),
         ]
         out = []
@@ -5586,8 +5873,9 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             ids = [{"id": ent(dom, key), "key": key} for dom, key in items]
             out.append({"title": title, "entities": [i for i in ids if i["id"]],
                         **({"section": {"Capacity step": "tar", "Price model": "price",
-                                        "Norgespris vs. spot comparison": "price"}.get(title)} if title in (
-                            "Capacity step", "Price model", "Norgespris vs. spot comparison") else {})})
+                                        "Norgespris vs. spot comparison": "price", "Before an arrival": "sch"}.get(title)}
+                           if title in ("Capacity step", "Price model", "Norgespris vs. spot comparison",
+                                        "Before an arrival") else {})})
         return out
 
     def _last_command_info(self, eid: str) -> dict | None:
@@ -5820,9 +6108,14 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             devices[-1]["min_soc"] = a.get("min_soc") if a.get("min_soc_enabled") else None
             devices[-1]["last_command"] = a.get("last_command")
 
+        try:
+            status = self.status_lines(now)              # 2.29.0: status text on the Overview
+        except Exception:  # noqa: BLE001
+            status = []
         return {
             "now": now.isoformat(),
             "version": VERSION,
+            "status": [{"icon": x["icon"], "text": x["text"], "level": x["level"]} for x in status],
             "mode": self.mode.value,
             "occupancy": self.occupancy_state_now(),
             "occupancy_selected": self.occupancy_selected,

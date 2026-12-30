@@ -16,7 +16,7 @@
  *          variables the page uses), bundled Inter font (www/fonts, SIL OFL). Left menu on wide screens,
  *          bottom menu on phones. No external dependencies.
  */
-const PCP_VERSION = "2.28.0";
+const PCP_VERSION = "2.29.0";
 const PCP_IMG = "/power_controller_frontend/img";
 const PCP_FONT = "/power_controller_frontend/fonts/InterVariable.woff2";
 // 2.25.0: series colours are theme tokens (--pc-c0 … --pc-c9, light and dark values in _css)
@@ -75,6 +75,10 @@ const PCP_HELP = {
   climate_shortfall: "A controlled heater may stay in another mode or fan speed (e.g. Low or Silent for less noise) as long as the room keeps its temperature. If the room is this far below its target for 30 minutes, Power Controller sets the normal mode and fan (Configure the device: e.g. heat / auto) again and sends a warning.",
   climate_reset_hour: "Every night at this hour every controlled heater gets its normal mode and fan again (e.g. heat / auto), so a quiet setting is not forgotten.",
   ev_pause_penalty: "Each pause between two EV charging blocks means one more stop and start (wear on the charger, and a cold battery spends energy warming up again). The plan only splits a charge when the split saves more than this, NOK per extra pause. 0 = cheapest hours only.",
+  arrival_warm_c: "At this outdoor temperature or above, the rooms reach their target the first time below before the arrival.",
+  arrival_warm_h: "Hours before the arrival at the mild temperature. 0 = warm exactly on arrival.",
+  arrival_cold_c: "The second point of the straight line. The average outdoor temperature of the last 24 hours before the arrival is used.",
+  arrival_cold_h: "Hours before the arrival at the cold temperature.",
   log_days: "How many days of the decision log are kept on this Home Assistant (about 3–6 MB per day; the download is packed to about a tenth). 0 = no log. The log is only written locally; it leaves the machine only when you download it below.",
   ev_opt_min: "The plan charges at this current or more where the hour allowance has room: a car spends a roughly fixed power on battery heating and electronics while it charges, so a low current loses a large share of the energy (in the cold up to a quarter). Lower currents are only used to keep a charge going instead of pausing it. While charging, unused room in the hour also tops the car up to this current.",
   ev_opt_max: "Above this current the losses grow again (heat in cables and battery). The plan stays at or below it unless the hours are too few for the charge.",
@@ -489,6 +493,7 @@ class PowerControllerPanel extends HTMLElement {
           <h3 class="sec"><span>Now &amp; history</span><small>measured · updates every 10 s · charts: scroll/pinch to zoom, drag to pan, scroll on the left axis to stretch it, double-click to reset</small></h3>
           <div id="safe"></div><div id="hourchk"></div><div id="steppend"></div>
           <div class="kpis" id="kpis"></div>
+          <div class="card mb ovst" id="ovst" hidden></div>
           <div class="card mb ovctl" id="ovctl" hidden></div>
           <div class="card mb" id="stays" hidden></div>
           <div class="row half">
@@ -567,7 +572,7 @@ class PowerControllerPanel extends HTMLElement {
             <div class="dlrow"><label>Days <select id="dldays"><option>1</option><option selected>3</option><option>7</option><option>14</option></select></label>
             <button type="button" class="btn" id="dlbtn">Download log</button><span class="hint" id="dlinfo"></span></div></div>
           </div>
-          <div data-subv="sch" hidden><div id="houseb"></div><div class="setg tzg" id="schb"></div></div>
+          <div data-subv="sch" hidden><div id="houseb"></div><div class="setg" id="arrset" style="margin-bottom:14px"></div><div class="setg tzg" id="schb"></div></div>
           <div data-subv="prs" hidden>
           <div class="hd" style="margin:0 0 10px"><div><h2>Presence</h2><div class="hint">Connect your presence automation through a text entity (input_text). For each choice of
             Mode and Occupancy, list the texts that mean it. With <i>Auto change</i> on, Power Controller switches when the text changes to one of them.
@@ -1002,7 +1007,7 @@ class PowerControllerPanel extends HTMLElement {
     if (this._tab === "rp") this._renderReports();
     if (this._tab === "se") {
       if (this._sub === "pri") this._renderPrio();
-      else if (this._sub === "sch") { this._renderHouse(d); this._renderSchedules(d); }
+      else if (this._sub === "sch") { this._renderHouse(d); this._renderSchedules(d); this._renderArrival(d); }
       else if (this._sub === "prs") this._renderPresence(d);
       else this._renderSettings(d);
     }
@@ -1194,6 +1199,7 @@ class PowerControllerPanel extends HTMLElement {
         : ["Norgespris benefit", k.shadow_benefit_nok === null || k.shadow_benefit_nok === undefined ? (d.shadow?.waiting ? "Starting" : "Off") : `${k.shadow_benefit_nok >= 0 ? "+" : ""}${pNok(k.shadow_benefit_nok)}`, k.shadow_benefit_nok === null || k.shadow_benefit_nok === undefined ? "" : "NOK", "vs. optimised spot this month", null, null, "", te.shadow_benefit],
     ]);
     this._gridDot();
+    this._renderStatus(d);
     this._renderCtl(d);
     this._renderStays(d);
     this._renderLive(d);
@@ -1210,6 +1216,31 @@ class PowerControllerPanel extends HTMLElement {
 
   // 2.25.0: planned arrivals, stays and departures – from the booking calendar, else Mode with its
   // Arrival / Departure times. Hidden when there is nothing planned.
+  /* 2.29.0: the status text (same as sensor.power_controller_status) and the priority profile */
+  _renderStatus(d) {
+    const r = this.shadowRoot, el = r.getElementById("ovst");
+    if (!el) return;
+    el.hidden = false;
+    const act = r.activeElement;
+    if (act && el.contains(act) && act.tagName === "SELECT") return;             // the list is open: keep it
+    const id = this._setEnt(d, "priority_profile"), st = id && this._hass?.states?.[id];
+    const opts = st?.attributes?.options || [], help = PCP_OPT_HELP.priority_profile || {};
+    const sig = JSON.stringify([d.status, st?.state, opts]);
+    if (sig === this._ovstSig) return;
+    this._ovstSig = sig;
+    const lines = d.status || [];
+    el.innerHTML = `<div class="stx"><div class="lbl">Status</div>${lines.length
+      ? lines.map((x) => `<div class="stl ${x.level === "info" ? "" : pE(x.level)}"><ha-icon icon="${pE(x.icon)}"></ha-icon><span>${pE(x.text)}</span></div>`).join("")
+      : `<div class="stl"><ha-icon icon="mdi:check-circle-outline"></ha-icon><span>Alt er normalt.</span></div>`}</div>
+      ${st ? `<label class="stp"><span class="lbl">Priority</span><select id="ovprio" aria-label="Priority profile">${opts.map((o) =>
+        `<option ${o === st.state ? "selected" : ""}>${pE(o)}</option>`).join("")}</select><small class="hint">${pE(help[st.state] || "")}</small></label>` : ""}`;
+    el.querySelector("#ovprio")?.addEventListener("change", (ev) => {
+      this._call("select", "select_option", { entity_id: id, option: ev.target.value });
+      this._say(`Priority set to ${ev.target.value}. Replanning.`);
+      ev.target.blur();
+    });
+  }
+
   /* 2.25.4: Mode / Occupancy buttons on the Overview (Settings → General → Appearance) */
   _renderCtl(d) {
     const r = this.shadowRoot, el = r.getElementById("ovctl"), ui = this._ui();
@@ -2431,6 +2462,24 @@ class PowerControllerPanel extends HTMLElement {
     });
   }
 
+  /* 2.29.0: extra heating time before an arrival (two points of a straight line) */
+  _renderArrival(d) {
+    const box = this.shadowRoot.getElementById("arrset"), act = this.shadowRoot.activeElement;
+    if (!box || (act && box.contains(act) && act.tagName === "INPUT")) return;
+    const val = (k) => pN(this._hass?.states?.[this._setEnt(d, k)]?.state);
+    const [wc, wh, cc, ch] = ["arrival_warm_c", "arrival_warm_h", "arrival_cold_c", "arrival_cold_h"].map(val);
+    const sig = JSON.stringify([wc, wh, cc, ch, (d.settings || []).filter((g) => g.section === "sch")]);
+    if (sig === this._arrSig && box.firstElementChild) return;
+    this._arrSig = sig;
+    this._renderSettingFields(d, box, "sch");
+    const card = box.querySelector(".card");
+    if (!card || [wc, wh, cc, ch].some((x) => x === null)) return;
+    const at = (t) => Math.max(0, Math.min(12, wc - cc < 0.5 ? (t <= cc ? ch : wh) : t >= wc ? wh : wh + (ch - wh) * (wc - t) / (wc - cc)));
+    card.insertAdjacentHTML("beforeend", `<div class="hint" style="margin-top:10px">The rooms reach their target this long before the arrival, so walls and floors get warm too:
+      ${[15, 5, 0, -5, -10, -20].map((t) => `<b>${t < 0 ? "−" : ""}${Math.abs(t)} °C</b> ${pF(at(t), 1)} h`).join(" · ")}.
+      Colder than the second point the line goes on, up to 12 h. After less than 24 hours away only a part of it applies.</div>`);
+  }
+
   _renderSchedules(d) {
     const box = this.shadowRoot.getElementById("schb");
     if (!box) return;
@@ -3311,6 +3360,15 @@ class PowerControllerPanel extends HTMLElement {
          phones – the menu ended up far down the page) */
       .dd{position:static}.pop{position:absolute;left:0;right:0;top:calc(100% - 12px);width:auto;max-height:65vh;overflow:auto}}
     @media (prefers-reduced-motion: reduce){.nv,.mi2,.chipb{transition:none}}
+    .ovst{display:flex;flex-wrap:wrap;gap:16px 28px}.ovst[hidden]{display:none}
+    .ovst .lbl{display:block;font-size:12px;text-transform:uppercase;letter-spacing:.1em;color:var(--secondary-text-color);font-weight:500;margin-bottom:8px}
+    .ovst .stx{flex:2 1 300px;min-width:0}.ovst .stp{flex:1 1 200px;min-width:0}
+    .ovst .stl{display:flex;gap:10px;align-items:flex-start;padding:3px 0;line-height:1.45}
+    .ovst .stl ha-icon{flex:none;color:var(--secondary-text-color)}
+    .ovst .stl.alarm ha-icon{color:var(--error-color)}.ovst .stl.decision ha-icon{color:var(--warning-color)}
+    .ovst select{width:100%;min-height:44px;padding:8px 10px;border:1px solid var(--divider-color);border-radius:10px;background:var(--card-background-color);color:var(--primary-text-color);font:inherit}
+    .ovst select:focus-visible{outline:2px solid var(--primary-color);outline-offset:2px}
+    .ovst small.hint{display:block;margin-top:6px}
     .ovctl .cgs{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(300px,100%),1fr));gap:16px 28px}
     .ovctl .lbl{font-size:12px;text-transform:uppercase;letter-spacing:.1em;color:var(--secondary-text-color);font-weight:500;margin-bottom:8px}
     .ovctl .cbs{display:grid;grid-template-columns:repeat(auto-fit,minmax(92px,1fr));gap:8px}

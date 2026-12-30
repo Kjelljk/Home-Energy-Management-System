@@ -217,6 +217,7 @@ class HubOccupancySelect(_HubBaseSelect):
         key = next((k for k, v in OCCUPANCY_LABELS.items() if v == option or k == option), None)
         if key is None:
             raise ValueError(option)
+        self.coordinator.arrived_at = None             # 2.29.0: a choice made here ends the comfort after a late arrival
         await self.coordinator.async_set_occupancy(key)
 
 

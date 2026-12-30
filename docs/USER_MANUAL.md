@@ -123,7 +123,7 @@ the panel and cards load the new version. The panel footer shows the version.
 | Spot price forecast sensor (optional) | a sensor with forecast prices in an attribute (section 9.6) |
 | Grid operator's hourly values (optional) | a long-term statistic with your grid operator's metered hours – e.g. from the **Elvia** integration (`elvia:…`, Elvia customers only). The list shows the statistics imported by integrations; you can also type an id. Up to the operator's last published hour (usually a day behind) the month, daily peaks and top-3 use the operator's values – what you are billed for – and your meter fills the hours after. When your meter differed, you get *Meter corrected from the grid operator's values* (once per day). |
 
-The hub also creates the first thermal zone (name, floor area, insulation class).
+The hub also creates the first thermal zone (name, floor area, insulation class, other heat source).
 
 ### 4.2 Thermal zones
 
@@ -133,6 +133,7 @@ A zone is a room, or rooms heated together. Heaters in the same zone share one t
 |---|---|
 | Zone Name | e.g. *Living room* |
 | Floor Area, Insulation Class (Old / Standard / TEK17) | start values for the model; it then learns from the room's real behaviour |
+| Other heat source (2.29.0) | for a room with a fireplace or other heat that Power Controller does not control. *Learn only when the house is empty* (Away / Arriving, from 6 hours after you left) suits a cabin. *Pause learning when other heat is detected* suits a house you live in: learning stops while the room gets warmer than its heaters explain, and for 4 hours after. Weak heat (embers, sun) can go unnoticed |
 | Outdoor windows and doors (optional) | the zone's openings to the **outdoors**. While one is open the zone does not learn; open longer than the eco-hold delay (default 5 min) and the zone's heaters are held at **eco** until it is closed – unless you untick that window for airing (section 5.10) |
 
 The learned values are shown on *Settings → Learned models* and can be reset or set by hand.
@@ -178,11 +179,13 @@ the switch between eco and comfort) – a power sensor or *heating / idle* from 
 | Water Temperature Sensor (recommended) | the tank temperature – lets Power Controller learn standby loss and your use, and check legionella |
 | Nominal / Minimum Operating Temperature Entity | nominal: the most the heater's own thermostat gives when switched on; minimum: the lowest temperature you accept at the tap |
 | Daily Runtime Quota Fallback | hours per day used while nothing is learned (or without a sensor) |
+| Legionella temperature / hold time (2.29.0) | the tank counts as treated when the water has been this warm for this long without a break (default 70 °C, 120 min; 0 min = reaching it is enough). Below 60 °C does not kill legionella reliably, and lower temperatures need longer |
 
 The tank is used as a **store**: the plan heats it towards the nominal temperature in cheap hours
 and lets the use draw it down towards the minimum through the dear hours. It only heats in a dear hour
 when the stored heat cannot last until the next cheap hours. So the tank is often well below nominal in
-the afternoon – that is intended. A legionella cycle goes above nominal once a week.
+the afternoon – that is intended. A legionella cycle is planned when the tank has not been treated in the last
+7 days. Normal operation counts too: a tank that reaches the legionella temperature by itself gets no extra cycle.
 
 A green **shield** on the water heater's card (2.27.0) means the tank has been at 70 °C for two hours within the
 last 7 days – by a planned cycle or by normal operation. Point at it to see when. Without a temperature
@@ -582,6 +585,9 @@ Mode and for Occupancy. These are saved in Home Assistant and apply to everyone:
   header menu on every page (2.25.5; before, only on the Overview).
 
 ### Overview
+**Status and priority (2.29.0).** Under the tiles: the status text (the same as `sensor.power_controller_status`)
+and the priority profile (*Normal*, *Comfort*, *EV Boost*, *Economy*).
+
 KPIs (grid power, hour allowance, energy this hour, projection, capacity step, price now), live power
 per device, phases (currents and voltages), the last three days and the plan ahead. Banners show safe
 mode and a capacity step that needs your approval. **Arrivals, stays & departures** (2.25.1) lists the
@@ -826,6 +832,23 @@ update that changes how it is counted; earlier months are kept.
 **Home-office days** (any day of the week, chips under the grid) turn *Away* into working from home, so
 rooms set to *Home office hours* are heated.
 
+### 10.1.1 Before an arrival (2.29.0)
+
+After days at the out-of-town temperature the walls and floors are cold, also when the air is warm. So the rooms
+reach their target some hours before the arrival. *Settings → Schedules → Before an arrival* has two points, and
+Power Controller draws a straight line between them:
+
+| Outdoor temperature | Target reached before the arrival (default) |
+|---|---|
+| +15 °C or above | 0 h |
+| 0 °C | 3.6 h |
+| −10 °C | 6 h |
+| −20 °C | 8.4 h (at most 12 h) |
+
+The average outdoor temperature of the last 24 hours before the arrival is used. After less than 24 hours away only
+a part of the time applies (12 hours away = half). Mode changes to *Arriving* when the warm-up starts, and to *Home*
+at the arrival. When you arrive while the house schedule says sleeping, the living rooms are kept at comfort for 3 hours.
+
 ### 10.2 Own schedules
 On the same page you can draw **own schedules** (Awake · comfort / Sleep · eco) and assign them to
 heaters, water heaters and switches. A device with its own schedule follows it instead of the house
@@ -927,6 +950,11 @@ have their own buttons.
 | **Higher capacity step – your approval is needed** | Check the grid operator's app; **Accept** or keep the step. |
 | **Unlikely hourly value after a meter outage – please check** | Compare with the grid operator's app: *Value is correct* or *Value is wrong* (section 9.5.1). |
 | **A higher capacity step would pay off** | **Accept** for this month, or ignore. |
+| **Mode changed automatically** (2.29.0) | Information: Power Controller changed Mode (warm-up started, arrival reached, booking calendar, presence input). |
+| **A room will not be warm in time** (2.29.0) | The heaters are not strong enough or the capacity step has no room. Allow more heating time, raise the priority or lower the target. |
+| **A room does not reach its temperature** (2.29.0) | Too cold for over 90 minutes. Check the heater and open windows. |
+| **Hot water below its minimum temperature** (2.29.0) | Over an hour more than 3 °C below the minimum. Much water used, limited power, or a faulty element. |
+| **Heater does not respond – no power** (2.29.0) | Told to heat for 30 minutes but its power sensor shows nothing. Check the fuse and the device's own settings. |
 | **EV will not reach its target in time** | Raise the priority, move the deadline or accept less. |
 | **Phase overload – power is being limited** | Too much on one phase; Power Controller is reducing. |
 | **Norgespris volume runs out this month** | Information: spot price applies above the volume. |
@@ -940,6 +968,11 @@ warning that clears during the quiet hours gives no message.
 ---
 
 ## 12. Automations and services
+
+**Who sent the command? (2.29.0)** The logbook of a controlled entity has a line for every command, e.g. *Power
+Controller set 21 °C – heating for the arrival*. A device that reports back within about 5 seconds also shows the change
+as triggered by Power Controller. In the logbook of the whole house a command can therefore be listed twice.
+
 
 | Service | What it does |
 |---|---|
