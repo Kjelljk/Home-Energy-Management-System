@@ -56,6 +56,11 @@ EVENTS: dict[str, tuple[str, str]] = {
     "operator_diff": (LEVEL_WARNING, "Meter corrected from the grid operator's values"),
     "hour_check": (LEVEL_WARNING, "Unlikely hourly value after a meter outage – please check"),
     "pipe_frost": (LEVEL_ERROR, "Water pipe near freezing – heating cable held off"),
+    "mode_changed": (LEVEL_WARNING, "Mode changed automatically"),                     # 2.29.0
+    "room_unmet": (LEVEL_WARNING, "A room will not be warm in time"),
+    "room_behind": (LEVEL_WARNING, "A room does not reach its temperature"),
+    "water_unmet": (LEVEL_WARNING, "Hot water below its minimum temperature"),
+    "no_response": (LEVEL_ERROR, "Heater does not respond – no power"),
 }
 
 # 2.23.0: kinds that get a "back to normal" message when they clear -> (title, message)
@@ -69,6 +74,9 @@ RECOVERY_TEXT: dict[str, tuple[str, str]] = {
     "device_dead": ("Device reporting again", "The device reports again."),
     "plan_fallback": ("Planner back to normal", "The optimiser works again; the normal plan is in use."),
     "phase_limiting": ("Phase overload over", "No phase is overloaded any more; power is no longer limited."),
+    "room_behind": ("Room temperature reached", "The room is close to its target temperature again."),
+    "water_unmet": ("Hot water back", "The water is above its minimum temperature again."),
+    "no_response": ("Heater works again", "The heater draws power again, or does not need to heat."),
     "pipe_frost": ("Water pipe heated again", "The pipe heating cable is on again, or the pipe is above its critical temperature."),
 }
 
@@ -113,6 +121,11 @@ EVENT_STYLE: dict[str, tuple[str, str]] = {      # kind -> (category, icon overr
     "ev_pause_failed": (CAT_ALARM, "mdi:ev-station"),
     "operator_diff": (CAT_IRREGULAR, "mdi:meter-electric-outline"),
     "pipe_frost": (CAT_ALARM, "mdi:snowflake-alert"),
+    "mode_changed": (CAT_INFO, "mdi:home-clock"),
+    "room_unmet": (CAT_PREWARNING, "mdi:thermometer-alert"),
+    "room_behind": (CAT_IRREGULAR, "mdi:thermometer-low"),
+    "water_unmet": (CAT_IRREGULAR, "mdi:water-thermometer"),
+    "no_response": (CAT_ERROR, "mdi:radiator-off"),
 }
 
 
@@ -141,7 +154,9 @@ def can_ack(key: str) -> bool:
 
 
 # minimum minutes between two messages for the same key (default: settings.repeat_minutes)
-EVENT_REPEAT_MIN: dict[str, float] = {"operator_diff": 7 * 24 * 60, "norgespris_volume": 24 * 60, "step_pending": 24 * 60, "step_advice": 24 * 60, "hour_check": 24 * 60, "prices_missing": 180}
+EVENT_REPEAT_MIN: dict[str, float] = {"operator_diff": 7 * 24 * 60, "norgespris_volume": 24 * 60, "step_pending": 24 * 60, "step_advice": 24 * 60, "hour_check": 24 * 60, "prices_missing": 180,
+                                      "mode_changed": 24 * 60, "room_unmet": 12 * 60, "room_behind": 6 * 60, "water_unmet": 6 * 60,
+                                      "no_response": 6 * 60}
 
 
 def parse_hhmm(value: str | None, default: time) -> time:

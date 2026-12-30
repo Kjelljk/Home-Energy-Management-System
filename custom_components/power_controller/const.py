@@ -12,7 +12,7 @@ except ImportError:
 
 DOMAIN = "power_controller"
 
-VERSION = "2.28.0"  # keep in sync with manifest.json (used for frontend cache busting)
+VERSION = "2.29.0"  # keep in sync with manifest.json (used for frontend cache busting)
 
 
 PLATFORMS: list[str] = [
@@ -293,6 +293,12 @@ CONF_EV_SOC_SENSOR = "ev_soc_sensor"
 CONF_EV_BATTERY_KWH = "ev_battery_kwh"
 CONF_EV_MIN_CURRENT_A = "ev_min_current_a"
 CONF_EV_CONN_ID = "ev_conn_id"
+# 2.29.0
+CONF_LEGIONELLA_TEMP_C = "legionella_temp_c"        # the tank counts as treated at this temperature ...
+CONF_LEGIONELLA_HOLD_MIN = "legionella_hold_min"    # ... kept this many minutes (0 = reached is enough)
+HOTWATER_LEGIONELLA_HOLD_MIN = 120
+CONF_OTHER_HEAT = "other_heat"                      # zone: none / empty / pause (external_heat.py)
+EVENT_COMMAND = "power_controller_command"          # fired with the context of every command (logbook.py)
 # 2.28.0: what the car itself tells (read only)
 CONF_EV_OUTDOOR_SENSOR = "ev_outdoor_sensor"           # outdoor temperature measured by the car
 CONF_EV_LOCATION = "ev_location_entity"                # device tracker: charging only while the car is home

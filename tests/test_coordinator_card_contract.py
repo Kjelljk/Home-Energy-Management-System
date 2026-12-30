@@ -48,7 +48,7 @@ def _stub_ha() -> None:
 
     mod("homeassistant")
     mod("homeassistant.config_entries", ConfigEntry=object)
-    mod("homeassistant.core", Event=object, HomeAssistant=object, callback=lambda f: f)
+    mod("homeassistant.core", Context=type("Context", (), {}), Event=object, HomeAssistant=object, callback=lambda f: f)
     mod("homeassistant.helpers")
     mod("homeassistant.helpers.event", async_track_state_change_event=None, async_track_time_change=None,
         async_track_time_interval=None)
@@ -92,6 +92,7 @@ def coordinator():
 
     class Hass:
         data = {}
+        bus = types.SimpleNamespace(async_fire=lambda *a, **k: None)
 
         class states_cls:
             pass
@@ -220,7 +221,7 @@ def test_ev_start_sequence_priority_now(coordinator):
         def has_service(self, d, s):
             return True
 
-        async def async_call(self, d, s, data, blocking=False, return_response=False):
+        async def async_call(self, d, s, data, blocking=False, return_response=False, context=None):
             calls.append((d, s, data))
 
     st = {}
@@ -860,7 +861,7 @@ def test_v2141_ev_start_charge_control_first_and_retries(coordinator):
         def has_service(self, d, s):
             return True
 
-        async def async_call(self, d, s, data, blocking=False, return_response=False):
+        async def async_call(self, d, s, data, blocking=False, return_response=False, context=None):
             calls.append((d, s, data, blocking))
             if s == "set_charge_rate" and st["sensor.status"].state != "Charging":
                 raise RuntimeError("Rejected: no transaction")          # the charger's answer
@@ -928,7 +929,7 @@ def test_v2143_stale_transaction_does_not_hide_charge_control_off(coordinator):
         def has_service(self, d, s):
             return True
 
-        async def async_call(self, d, s, data, blocking=False, return_response=False):
+        async def async_call(self, d, s, data, blocking=False, return_response=False, context=None):
             calls.append((d, s, data))
 
     class _St:
@@ -971,7 +972,7 @@ def test_v2144_only_tx_default_profiles_are_sent(coordinator):
         def has_service(self, d, s):
             return True
 
-        async def async_call(self, d, s, data, blocking=False, return_response=False):
+        async def async_call(self, d, s, data, blocking=False, return_response=False, context=None):
             calls.append((d, s, data))
 
     class _St:
@@ -1024,7 +1025,7 @@ def test_v2145_rejected_setpoint_is_reported_with_the_reason(coordinator):
         def has_service(self, d, s):
             return True
 
-        async def async_call(self, d, s, data, blocking=False, return_response=False):
+        async def async_call(self, d, s, data, blocking=False, return_response=False, context=None):
             raise ValueError("Provided temperature 19.0 is not valid. Accepted range is 5 to 18")
 
     class _St:
@@ -1107,7 +1108,7 @@ def test_v2145_ev_pause_keeps_charge_control_on_until_done(coordinator):
         def has_service(self, d, s):
             return True
 
-        async def async_call(self, d, s, data, blocking=False, return_response=False):
+        async def async_call(self, d, s, data, blocking=False, return_response=False, context=None):
             calls.append((d, s, data))
 
     class _St:
@@ -1178,7 +1179,7 @@ def test_v2150_transaction_id_remembered_while_the_session_runs(coordinator):
         def has_service(self, d, s):
             return True
 
-        async def async_call(self, d, s, data, blocking=False, return_response=False):
+        async def async_call(self, d, s, data, blocking=False, return_response=False, context=None):
             calls.append((d, s, data))
             if reject["on"] and s == "set_charge_rate":
                 raise RuntimeError("Rejected: unknown transaction")
@@ -1763,7 +1764,7 @@ def _ev_rig(c, states, fail=None):
         def has_service(self, d, s):
             return True
 
-        async def async_call(self, d, s, data, blocking=False, return_response=False):
+        async def async_call(self, d, s, data, blocking=False, return_response=False, context=None):
             calls.append((d, s, data))
             if fail and fail(d, s, data):
                 raise RuntimeError("Rejected")

@@ -4,7 +4,7 @@
 without the earlier conversation. Read this first, then `README.md` (features) and
 `CHANGELOG.md` (per version).
 
-**Current version:** 2.28.0. **Repository:** https://github.com/Kjelljk/Home-Energy-Management-System (public). **Status:**
+**Current version:** 2.29.0. **Repository:** https://github.com/Kjelljk/Home-Energy-Management-System (public). **Status:**
 - Pure-Python engines: unit-tested (335 tests pass, ~4 s).
 - HA layer: options flow and the card contract/panel feed are exercised with HA stubs. Running in
   the owner's Home Assistant since 2.13.1; 2.14.0 reviewed in HA, 2.14.2 run there (EV start still failed → 2.14.3).
@@ -60,6 +60,9 @@ real-time loop); `plans_72h` / `plan_result` are the hourly view for UI, history
 | `card_model.py` | card status mapping, next action, 24-h windows, plan index |
 | `energy_meter.py` | HourEnergyTracker (energy this hour, close-on-detect, rolling 60 min), rebuild_month from statistics |
 | `ev_car.py` | the car's own data: charge timer window, preheating, outdoor temperature (2.28.0) |
+| `arrival.py` | extra heating time before an arrival, start of the warm-up (2.29.0) |
+| `external_heat.py` | detects heat the controlled heaters did not give, e.g. a fireplace (2.29.0) |
+| `logbook.py` | describes `power_controller_command` for the logbook (2.29.0) |
 | `meter_watch.py` | which hours a meter outage touched (2.27.0) |
 | `notifier.py` | notification rules: dedupe, quiet hours, snooze, acknowledge, actions, notify service call |
 | `hotwater_model.py` | learning tank model: standby loss, heat-up, hourly use profile (workday/day off) |

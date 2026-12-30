@@ -82,7 +82,8 @@ def build_status(facts: dict, now: datetime) -> list[dict]:
     safe_mode, limiting (bool), step_pending_kw, mode ('Home'|'Away'|'Arriving'), arrival (datetime),
     evs [{name, charging, kw, plugged, finish, next_start, target_reached}],
     appliances [{name, state_class, program, start_at, finish_at}],
-    simple [{name, running, remaining_min}], hotwater [{name, safe_mode}].
+    simple [{name, running, remaining_min}], hotwater [{name, safe_mode}],
+    problems [{name, kind 'cold'|'dead'}].
     Returns [{"icon", "text", "level"}] with level 'alarm' | 'decision' | 'info'."""
     out: list[dict] = []
 
@@ -100,6 +101,12 @@ def build_status(facts: dict, now: datetime) -> list[dict]:
     if facts.get("step_pending_kw"):
         add("mdi:stairs-up", f"Kapasitetstrinn: du må godkjenne trinnet på {facts['step_pending_kw']:g} kW "
                              "(Power Controller-panelet).", "decision")
+
+    for p in facts.get("problems", []):            # 2.29.0
+        if p["kind"] == "dead":
+            add("mdi:radiator-off", f"{p['name']} skal varme, men brukar ikkje straum.", "alarm")
+        else:
+            add("mdi:thermometer-alert", f"{p['name']}: når ikkje ønskt temperatur i tide.", "alarm")
 
     for ev in facts.get("evs", []):
         name, fin = ev["name"], ev.get("finish")

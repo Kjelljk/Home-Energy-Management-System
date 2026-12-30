@@ -41,7 +41,8 @@
           "booking_allday_arrival": "Booking: arrival time for an all-day event (HH:MM)",
           "booking_allday_departure": "Booking: departure time on the last day of an all-day event (HH:MM)",
           "grid_system": "Grid system (230 V IT three-phase, or single-phase L1-L2)",
-          "residence_type": "How the house is used: primary residence, or a cabin / part-time house"
+          "residence_type": "How the house is used: primary residence, or a cabin / part-time house",
+          "other_heat": "Other heat source in the room, e.g. a fireplace (Power Controller must not mistake its heat for the heaters')"
         }
       },
       "thermal_zone": {
@@ -51,7 +52,8 @@
           "zone_name": "Zone Name",
           "zone_area_m2": "Floor Area [m²]",
           "insulation_class": "Insulation Class",
-          "window_sensor": "Outdoor windows and doors (optional, one or more – open: learning pauses, and after the eco-hold delay the heaters are held at eco). Doors to other zones: Power Controller panel → Settings → Learned models"
+          "window_sensor": "Outdoor windows and doors (optional, one or more – open: learning pauses, and after the eco-hold delay the heaters are held at eco). Doors to other zones: Power Controller panel → Settings → Learned models",
+          "other_heat": "Other heat source in the room, e.g. a fireplace (Power Controller must not mistake its heat for the heaters')"
         }
       },
       "device_details": {
@@ -131,7 +133,10 @@
           "pipe_hours_table": "Pipe heating without a pipe sensor: hours per day by outdoor temperature (°C:hours, e.g. 5:0, 0:2, -5:6, -10:12, -15:24)",
           "pipe_wind_factor": "Pipe heating: wind makes it colder by this many °C per m/s",
           "pipe_max_switch_hour": "Pipe heating: most switchings per hour (0 = no limit)",
-          "pipe_max_switch_day": "Pipe heating: most switchings per day (0 = no limit)"
+          "pipe_max_switch_day": "Pipe heating: most switchings per day (0 = no limit)",
+          "tank_volume_l": "Tank Volume [l]",
+          "legionella_temp_c": "Legionella: the water counts as treated at this temperature [°C] (below 60 °C does not kill legionella reliably)",
+          "legionella_hold_min": "Legionella: how long the temperature must be kept [min] (0 = reaching it is enough). A tank that gets there in normal use needs no separate cycle"
         }
       }
     },
@@ -227,7 +232,11 @@
           "pipe_hours_table": "Pipe heating without a pipe sensor: hours per day by outdoor temperature (°C:hours, e.g. 5:0, 0:2, -5:6, -10:12, -15:24)",
           "pipe_wind_factor": "Pipe heating: wind makes it colder by this many °C per m/s",
           "pipe_max_switch_hour": "Pipe heating: most switchings per hour (0 = no limit)",
-          "pipe_max_switch_day": "Pipe heating: most switchings per day (0 = no limit)"
+          "pipe_max_switch_day": "Pipe heating: most switchings per day (0 = no limit)",
+          "other_heat": "Other heat source in the room, e.g. a fireplace (Power Controller must not mistake its heat for the heaters')",
+          "tank_volume_l": "Tank Volume [l]",
+          "legionella_temp_c": "Legionella: the water counts as treated at this temperature [°C] (below 60 °C does not kill legionella reliably)",
+          "legionella_hold_min": "Legionella: how long the temperature must be kept [min] (0 = reaching it is enough). A tank that gets there in normal use needs no separate cycle"
         }
       },
       "hub_settings": {
@@ -269,7 +278,8 @@
           "booking_allday_arrival": "Booking: arrival time for an all-day event (HH:MM)",
           "booking_allday_departure": "Booking: departure time on the last day of an all-day event (HH:MM)",
           "grid_system": "Grid system (230 V IT three-phase, or single-phase L1-L2)",
-          "residence_type": "How the house is used: primary residence, or a cabin / part-time house"
+          "residence_type": "How the house is used: primary residence, or a cabin / part-time house",
+          "other_heat": "Other heat source in the room, e.g. a fireplace (Power Controller must not mistake its heat for the heaters')"
         },
         "description": "{current}\n\nFields marked optional can be left empty."
       },

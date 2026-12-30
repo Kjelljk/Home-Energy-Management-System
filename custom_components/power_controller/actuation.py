@@ -42,6 +42,10 @@ class ControlSettings:
     ev_preheat_cold_kw: float = 4.0     # ... and at −10 °C
     ev_loss_cold_pct: float = 20.0      # ... and at −10 °C (a cold battery is heated while charging)
     comfort_tolerance_c: float = 0.5    # 2.24.0: at most this far below comfort when a comfort period starts
+    arrival_warm_c: float = 15.0        # 2.29.0: extra heating time before an arrival: at this outdoor temperature ...
+    arrival_warm_h: float = 0.0         # ... the target is reached this many hours before it
+    arrival_cold_c: float = -10.0       # the second point of the straight line
+    arrival_cold_h: float = 6.0
     log_days: float = 14.0              # 2.24.0: decision log kept this many days (0 = off)
 
     def to_dict(self) -> dict:
