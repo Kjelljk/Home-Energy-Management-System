@@ -2375,14 +2375,35 @@ def test_v2251_house_card_payload(coordinator):
 def test_v2254_panel_mode_and_occupancy_controls(coordinator):
     c = coordinator
     c.schedule_save = lambda: None
-    assert c.overview_payload()["panel_ui"] == {"head_mode": True, "head_occupancy": True, "ov_mode": False, "ov_occupancy": False}
+    assert c.overview_payload()["panel_ui"] == {
+        "head_mode": True, "head_occupancy": True, "ov_mode": False, "ov_occupancy": False,
+        "head_priority": True, "ov_priority": False}
     # a cabin: Mode as buttons on the Overview, no Occupancy in the header; unknown keys are ignored
     ui = c.set_panel_ui({"ov_mode": True, "head_occupancy": False, "bogus": True})
-    assert ui == {"head_mode": True, "head_occupancy": False, "ov_mode": True, "ov_occupancy": False}
+    assert ui == {"head_mode": True, "head_occupancy": False, "ov_mode": True, "ov_occupancy": False,
+                  "head_priority": True, "ov_priority": False}
     assert c.overview_payload()["panel_ui"] == ui
     stored = c._collect_store_data()["settings"]["panel_ui"]
     assert stored == ui and json.dumps(stored)
     assert c._parse_panel_ui(stored) == ui and c._parse_panel_ui(None)["head_mode"] is True
+    # 2.29.1: settings saved before Priority had its own switch: it is shown where Mode is
+    old = c._parse_panel_ui({"head_mode": False, "head_occupancy": True, "ov_mode": True, "ov_occupancy": False})
+    assert old["ov_priority"] is True and old["head_priority"] is False
+
+
+def test_v2291_card_gets_the_target_of_this_quarter(coordinator):
+    c = coordinator
+    now = NOW
+    eid = next(e for e in c.device_entries if c.device_attributes(e)["device_type"] == "climate_heating")
+    idx = c.slot_idx(now)
+    c.plan_slots.targets[eid] = [21.0 if i == idx else 18.0 for i in range(288)]
+    c._window_hold_dev[eid] = False
+    assert c.target_now(eid, now) == 21.0
+    assert c.device_attributes(eid)["target_now"] == 21.0
+    c._window_hold_dev[eid] = True                       # window open: held at eco
+    assert c.target_now(eid, now) < 21.0
+    c.plan_slots.targets.pop(eid)
+    assert c.target_now(eid, now) is None
 
 
 def test_v2256_manual_change_released_back_to_the_booking_calendar(coordinator):

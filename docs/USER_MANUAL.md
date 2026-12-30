@@ -576,8 +576,8 @@ Controller's own light and dark style with the Inter font) or *Home Assistant th
 and font from your theme). With Nordic, **Light or dark** is *Auto* (follows Home Assistant's dark mode),
 *Light* or *Dark*. The layout and the chart colours are the same in both styles.
 
-**Where Mode and Occupancy are shown (2.25.4).** Also under *Appearance*, with a separate switch for
-Mode and for Occupancy. These are saved in Home Assistant and apply to everyone:
+**Where Mode, Occupancy and Priority are shown (2.25.4).** Also under *Appearance*, with a separate switch for
+each (Priority since 2.29.1; it sits below the other two). These are saved in Home Assistant and apply to everyone:
 - **Menus in the header** – turn one off to hide its menu on every page. In a cabin, for example, show
   only Mode and let the house schedule decide Occupancy without anyone seeing it.
 - **Buttons on the Overview** – Mode (with the Arrival and Departure times) and / or Occupancy as large
@@ -585,8 +585,8 @@ Mode and for Occupancy. These are saved in Home Assistant and apply to everyone:
   header menu on every page (2.25.5; before, only on the Overview).
 
 ### Overview
-**Status and priority (2.29.0).** Under the tiles: the status text (the same as `sensor.power_controller_status`)
-and the priority profile (*Normal*, *Comfort*, *EV Boost*, *Economy*).
+**Status (2.29.0).** Under the tiles: the status text (the same as `sensor.power_controller_status`). The priority
+profile (*Normal*, *Comfort*, *EV Boost*, *Economy*) is below Mode and Occupancy (2.29.1).
 
 KPIs (grid power, hour allowance, energy this hour, projection, capacity step, price now), live power
 per device, phases (currents and voltages), the last three days and the plan ahead. Banners show safe
@@ -673,14 +673,20 @@ manual_modes: [heat, "off"]                  # which of the device's modes are o
 
 **What the card shows:**
 
-- **Header** – name, state, and the *Committed* badge (tap to switch). For a heater the state line shows
-  the room (or floor) sensor first – the reading the plan uses – and the device's own reading after it.
+- **Header** – name, state, and the *Committed* badge (tap to switch).
+- **Temperatures (2.29.1)** – for heaters and water heaters, side by side:
+  - **Room / Floor / Water now** – measured, from the sensor the plan uses. The device's own reading is below
+    it when it differs.
+  - **Target** – what the room should have now (comfort, eco or out-of-town). For a tank: its nominal
+    temperature, with the minimum below. Only shown while committed.
+  - **Setpoint** – what the device is set to. It can be higher than the target while heat is stored in cheap
+    hours or the regulator corrects for the room sensor.
 - **Status** – Running, Waiting, Blocked, Shedding, Priority now … and power now / power granted.
 - **Plan strip (24 h)** – bars: planned kWh per hour. For heaters: **green line** = target temperature
   (comfort / eco / out-of-town), **white line** = planned setpoint (higher than the target before a
   comfort period or while storing cheap heat), **dashed blue** = expected room temperature. Tap an hour
   for the values.
-- **Next action** – e.g. "Heating now until 20:00 to 30.0 °C", "Charging 01:00–05:00 · done ≈ 05:10".
+- **Next action** – e.g. "Heating now until 20:00 · setpoint 30.0 °C", "Charging 01:00–05:00 · done ≈ 05:10".
 - **Controls** – comfort / eco, warmer / colder, bedroom buttons, EV target and deadline (date and
   time since 2.24.0), runtime.
 - **Priority now** and, while a command is held back, when the next change is allowed.

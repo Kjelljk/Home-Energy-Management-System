@@ -12,7 +12,7 @@ except ImportError:
 
 DOMAIN = "power_controller"
 
-VERSION = "2.29.0"  # keep in sync with manifest.json (used for frontend cache busting)
+VERSION = "2.29.1"  # keep in sync with manifest.json (used for frontend cache busting)
 
 
 PLATFORMS: list[str] = [
@@ -368,6 +368,7 @@ TEMP_OFFSET_MAX = 2.5      # ± correction of a heating device's temperatures (2
 # on every page since 2.25.5). E.g. a cabin: Mode only, Occupancy left to the schedule.
 PANEL_UI_DEFAULTS: dict[str, bool] = {
     "head_mode": True, "head_occupancy": True, "ov_mode": False, "ov_occupancy": False,
+    "head_priority": True, "ov_priority": False,          # 2.29.1
 }
 
 

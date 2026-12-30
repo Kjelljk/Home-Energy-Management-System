@@ -12,7 +12,7 @@
  * Styling: only Home Assistant theme variables – follows the active (custom) theme.
  * No external dependencies.
  */
-const PC_CARD_VERSION = "2.29.0";
+const PC_CARD_VERSION = "2.29.1";
 
 const PC_STATUS = {
   running: { label: "Running", color: "var(--success-color, #43a047)", pulse: true },
@@ -266,18 +266,37 @@ class PowerControllerObjectCard extends HTMLElement {
         ? `pipe ${pt === null ? "–" : pt.toFixed(1)} °C`
         : `${(pcNum(a.pipe_hours_per_day) ?? 0).toFixed(1)} h/day at ${te === null ? "–" : te.toFixed(1)} °C${w ? ` (wind ${w.toFixed(0)} m/s)` : ""}`);
     }
-    const tgt = pcNum(ctrl?.attributes?.temperature);
-    const mode = ctrl ? fmt(ctrl) : "–";
+    return ctrl ? fmt(ctrl) : "–";              // 2.29.1: the temperatures have their own row (_tempsHtml)
+  }
+
+  /* 2.29.1: heaters and tanks – measured temperature, target and setpoint, each with its own label.
+     Target: what the room should have now (tank: the nominal temperature). Setpoint: what the device is
+     set to – higher than the target while heat is stored or the regulator corrects. */
+  _tempsHtml(a, ctrl) {
+    const t = a.device_type;
+    if (!["climate_heating", "climate_hotwater"].includes(t)) return "";
+    const heat = t === "climate_heating", floor = heat && a.floor_sensor_mode;
     const air = pcNum(a.air_temp);              // 2.22.0: floor heating – the room air next to the floor reading
     const own = pcNum(ctrl?.attributes?.current_temperature);
     // 2.24.0: a heater's external room (or floor) sensor is what the plan and the regulator use –
     // shown first, live from HA; the device's own reading next to it
-    const roomId = t === "climate_heating" ? this._ents().room_temp : null;
+    const roomId = heat ? this._ents().room_temp : null;
     const ext = roomId && roomId !== this._controlId() ? (this._num(roomId) ?? pcNum(a.current_temp)) : null;
     const cur = ext ?? own ?? pcNum(a.current_temp);
-    const lbl = ext !== null ? (a.floor_sensor_mode ? "floor " : "room ") : (a.floor_sensor_mode ? "floor " : "");
-    const dev = ext !== null && own !== null && Math.abs(own - ext) >= 0.05 ? ` · device ${own.toFixed(1)} °C` : "";
-    return `${mode}${cur !== null ? ` · ${lbl}${cur.toFixed(1)} °C` : ""}${tgt !== null && ctrl?.state !== "off" ? ` → ${tgt.toFixed(1)} °C` : ""}${dev}${air !== null ? ` · air ${air.toFixed(1)} °C` : ""}`;
+    const deg = (v) => `${v.toFixed(1)} °C`;
+    const cells = [];
+    const add = (cls, label, value, notes) => cells.push(`<div class="tc ${cls}"><span class="tl">${label}</span><b>${value}</b>${notes.filter(Boolean).map((n) => `<small>${n}</small>`).join("")}</div>`);
+    if (cur !== null) add("act", !heat ? "Water now" : floor ? "Floor now" : "Room now", deg(cur), [
+      ext !== null && own !== null && Math.abs(own - ext) >= 0.05 ? `device reads ${deg(own)}` : "",
+      air !== null ? `air ${deg(air)}` : ""]);
+    if (a.committed) {
+      const tgt = heat ? pcNum(a.target_now) ?? pcNum((a.target_24h || [])[0]) : pcNum(this._val("nominal", a.nominal_temp));
+      const min = heat ? null : pcNum(a.min_temp);
+      if (tgt !== null) add("tgt", "Target", deg(tgt), [min !== null ? `at least ${deg(min)}` : ""]);
+    }
+    const sp = pcNum(ctrl?.attributes?.temperature);
+    if (sp !== null) add("set", "Setpoint", ctrl.state === "off" ? "Off" : deg(sp), [ctrl.state === "off" ? "" : "on the device"]);
+    return cells.length ? `<div class="temps">${cells.join("")}</div>` : "";
   }
 
   _distDetail(a) {
@@ -320,7 +339,7 @@ class PowerControllerObjectCard extends HTMLElement {
     const n = a.next_action;
     const t = a.device_type;
     const span = n ? `<b>${pcHHMM(new Date(n.start))}–${pcHHMM(new Date(n.end))}</b>` : "";
-    const sp = n && pcNum(n.setpoint) !== null ? ` to <b>${Number(n.setpoint).toFixed(1)} °C</b>` : "";
+    const sp = n && pcNum(n.setpoint) !== null ? ` · setpoint <b>${Number(n.setpoint).toFixed(1)} °C</b>` : "";
     if (t === "switch") {
       const done = pcNum(a.runtime_today_h) ?? 0, req = pcNum(this._val("runtime", a.runtime_required_h)) ?? 0;
       return `Runtime today <b>${done.toFixed(1)} of ${req.toFixed(0)} h</b>${n ? ` · ${n.running_now ? "running until" : "next"} ${n.running_now ? `<b>${pcHHMM(new Date(n.end))}</b>` : span}` : ""}`;
@@ -566,8 +585,8 @@ class PowerControllerObjectCard extends HTMLElement {
     if (i < 0 || i >= s.n) { if (out) out.hidden = true; if (cur) cur.style.opacity = 0; return; }
     const t = new Date(s.start.getTime() + i * 3600e3);
     const spv = (s.tg && s.tg[i] !== null && s.tg[i] !== undefined ? ` · target ${Number(s.tg[i]).toFixed(1)} °C` : "")
-      + (s.sp && s.sp[i] !== null && s.sp[i] !== undefined ? ` · set ${Number(s.sp[i]).toFixed(1)} °C` : "")
-      + (s.pt && s.pt[i] !== null && s.pt[i] !== undefined ? ` · room ≈ ${Number(s.pt[i]).toFixed(1)} °C` : "");
+      + (s.sp && s.sp[i] !== null && s.sp[i] !== undefined ? ` · setpoint ${Number(s.sp[i]).toFixed(1)} °C` : "")
+      + (s.pt && s.pt[i] !== null && s.pt[i] !== undefined ? ` · expected room ${Number(s.pt[i]).toFixed(1)} °C` : "");
     if (out) {
       // floating tooltip over the chart (does not change the card's height); kept inside the card
       out.textContent = `${pcHHMM(t)} · ${s.plan[i].toFixed(2)} kWh${spv}`;
@@ -614,7 +633,7 @@ class PowerControllerObjectCard extends HTMLElement {
         if (e.eco_temp) parts.push(this._stepper("eco", this._val("eco", a.eco_temp), "°C", "Eco", 1));
         if (parts.length) f += `<div class="${parts.length > 1 ? "row2" : ""}">${parts.join("")}</div>`;
       } else if (t === "climate_hotwater" && e.nominal_temp) {
-        f = this._stepper("nominal", this._val("nominal", a.nominal_temp), "°C", "Nominal temperature", 0);
+        f = this._stepper("nominal", this._val("nominal", a.nominal_temp), "°C", "Target (nominal temperature)", 0);
       } else if (t === "switch" && e.runtime_hours) {
         f = this._stepper("runtime", this._val("runtime", a.runtime_required_h), "h", "Required runtime per day", 0);
       } else if (t === "ev_charger") {
@@ -692,7 +711,7 @@ class PowerControllerObjectCard extends HTMLElement {
     if (dom === "climate") {
       const hv = pick(at.hvac_modes);
       if (on("modes") && hv.length) f.push(this._segment("hvac", ctrl.state, hv));
-      if (on("temperature") && pcNum(at.temperature) !== null) f.push(this._stepper("ctemp", this._val("ctemp", at.temperature), "°C", "", 1));
+      if (on("temperature") && pcNum(at.temperature) !== null) f.push(this._stepper("ctemp", this._val("ctemp", at.temperature), "°C", "Setpoint", 1));
       if (on("preset") && Array.isArray(at.preset_modes) && at.preset_modes.length) f.push(this._select("preset", "mdi:sofa-outline", at.preset_mode, at.preset_modes, "Preset"));
       if (on("fan") && Array.isArray(at.fan_modes) && at.fan_modes.length) f.push(this._select("fan", "mdi:fan", at.fan_mode, at.fan_modes, "Fan mode"));
       if (on("swing") && Array.isArray(at.swing_modes) && at.swing_modes.length) f.push(this._select("swing", "mdi:arrow-oscillating", at.swing_mode, at.swing_modes, "Swing mode"));
@@ -700,7 +719,7 @@ class PowerControllerObjectCard extends HTMLElement {
       const ops = pick(at.operation_list);
       if (on("modes") && ops.length && ops.length <= 4) f.push(this._segment("op", at.operation_mode || ctrl.state, ops));
       else if (on("modes") && ops.length) f.push(this._select("op", "mdi:water-boiler", at.operation_mode || ctrl.state, ops, "Operation"));
-      if (on("temperature") && pcNum(at.temperature) !== null) f.push(this._stepper("wtemp", this._val("wtemp", at.temperature), "°C", "", 0));
+      if (on("temperature") && pcNum(at.temperature) !== null) f.push(this._stepper("wtemp", this._val("wtemp", at.temperature), "°C", "Setpoint", 0));
     } else if (!on("onoff")) {
       // on/off hidden by the card option
     } else {
@@ -736,7 +755,7 @@ class PowerControllerObjectCard extends HTMLElement {
             title="${committed ? "Controlled by Power Controller – tap to release" : "Not controlled – tap to let Power Controller manage it"}" ${this._ents().committed ? "" : "disabled"}>
             <ha-icon icon="mdi:chart-timeline-variant-shimmer"></ha-icon><span class="bt">${committed ? "Committed" : "Uncommitted"}</span></button>`}
         </div>
-        ${this._distHtml(a)}
+        ${this._tempsHtml(a, ctrl)}${this._distHtml(a)}
         ${this._devWarnHtml(a)}${committed ? this._committedBody(a) : this._manualBody(a, ctrl)}
       </ha-card>`;
     if (focusKey) {
@@ -857,7 +876,15 @@ class PowerControllerObjectCard extends HTMLElement {
       .leg{flex:none;display:grid;place-items:center;color:var(--success-color,#43a047);--mdc-icon-size:22px}
       .nm{min-width:0;flex:1;cursor:pointer}
       .nm b{display:block;font-size:14px;font-weight:600;line-height:1.25;overflow-wrap:anywhere;color:var(--ink)}
-      .nm span{display:block;font-size:12.5px;color:var(--mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
+      .nm span{display:block;font-size:12.5px;line-height:1.35;color:var(--mut);overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+      .temps{display:flex;gap:6px;margin-top:10px}
+      .tc{flex:1 1 0;min-width:0;padding:7px 9px;border-radius:calc(var(--r) * .7);background:var(--soft);font-variant-numeric:tabular-nums}
+      .tc .tl{display:flex;align-items:center;gap:5px;font-size:12px;color:var(--mut)}
+      .tc b{display:block;font-size:16px;font-weight:500;line-height:1.35;color:var(--ink);white-space:nowrap}
+      .tc.act b{font-weight:700}
+      .tc small{display:block;font-size:11.5px;line-height:1.3;color:var(--mut)}
+      .tc.tgt .tl::before,.tc.set .tl::before{content:"";flex:none;width:10px;border-top:3px solid color-mix(in srgb, var(--success-color, #43a047) 70%, transparent)}
+      .tc.set .tl::before{border-top:2px solid var(--ink)}
       .badge{display:inline-flex;align-items:center;gap:6px;font-size:13px;font-weight:600;border-radius:999px;padding:5px 10px 5px 8px;border:1px solid var(--divider-color);background:var(--soft);color:var(--mut);cursor:pointer;flex:none;white-space:nowrap;--mdc-icon-size:16px}
       .badge[aria-pressed=true]{color:var(--success-color, #43a047);background:color-mix(in srgb, var(--success-color, #43a047) 14%, transparent);border-color:color-mix(in srgb, var(--success-color, #43a047) 40%, transparent)}
       .badge:disabled{cursor:default;opacity:.6}.badge.ro{cursor:default;padding:5px 10px}

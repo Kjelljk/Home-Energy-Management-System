@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.29.1
+
+- **Priority has its own place:** below Mode and Occupancy, in the header and as buttons on the Overview, no longer
+  inside the status tile. *Settings → General → Appearance* has a switch for each. Until you choose, it is shown where
+  Mode is.
+- **Object card:** measured temperature, target and setpoint are shown separately, each with its own label. *Target* is
+  what the room should have now; *Setpoint* is what the device is set to. A tank shows its nominal temperature as target.
+- **Object card:** the text in the header is no longer cut off next to the *Committed* badge.
+
 ## 2.29.0
 
 ### Before an arrival

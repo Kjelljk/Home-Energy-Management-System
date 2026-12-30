@@ -4006,6 +4006,9 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         ui = dict(PANEL_UI_DEFAULTS)
         if isinstance(raw, dict):
             ui.update({k: bool(v) for k, v in raw.items() if k in PANEL_UI_DEFAULTS})
+            for place in ("head", "ov"):               # 2.29.1: until chosen, Priority is shown where Mode is
+                if f"{place}_priority" not in raw:
+                    ui[f"{place}_priority"] = ui[f"{place}_mode"]
         return ui
 
     def set_panel_ui(self, values: dict) -> dict[str, bool]:
@@ -5684,6 +5687,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                      "temp_offset": self.temp_offset.get(eid, 0.0),
                      "heater_kind": d.get(CONF_HEATER_KIND, HEATER_ON_OFF),
                      "floor_sensor_mode": self.is_floor(eid), "air_temp": self.air_temp_c(eid) if self.is_floor(eid) else None,
+                     "target_now": self.target_now(eid, now),
                      "window_hold": bool(self._window_hold_dev.get(eid)) and bool(committed)}
         elif dtype == DeviceType.CLIMATE_HOTWATER:
             extra = {"current_temp": cfg_value(CONF_WATER_TEMP_SENSOR), "nominal_temp": cfg_value(CONF_NOMINAL_TEMP_ENTITY),
@@ -5827,6 +5831,14 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "governor_enabled": bool(d.get(CONF_ENABLE_PI_GOVERNOR)),
             **extra,
         }
+
+    def target_now(self, eid: str, now: datetime) -> float | None:
+        """2.29.1: the temperature a room should have in this quarter (eco while a window is open)."""
+        target = value_at(self.plan_slots.targets.get(eid), self.slot_idx(now))
+        eco = self._read_float(self.device_cfg(eid).get(CONF_ECO_TEMP_ENTITY))
+        if target is not None and eco is not None and self._window_hold_dev.get(eid):
+            target = min(target, eco + self.temp_offset.get(eid, 0.0))
+        return None if target is None else round(float(target), 1)
 
     def _aligned_15m(self, arr: list | None, start: datetime) -> list:
         """15-minute series aligned with the plan start (288 entries)."""
