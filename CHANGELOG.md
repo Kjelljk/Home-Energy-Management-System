@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.29.2
+
+- **Priority on the Overview** is one low row of buttons. Mode and Occupancy use the full width again.
+- **Choose which priority profiles can be used:** *Settings → General → Appearance → Priority choices*. For example, turn
+  off *EV Boost* in a house without an EV charger. It then disappears from the panel and from the Home Assistant select.
+  Turning off the profile in use changes it to *Normal*, which is always available.
+
 ## 2.29.1
 
 - **Priority has its own place:** below Mode and Occupancy, in the header and as buttons on the Overview, no longer

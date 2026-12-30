@@ -340,6 +340,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # user/runtime state (persisted)
         self.mode: GridMode = GridMode.HOME
         self.priority_profile: PriorityProfile = PriorityProfile.NORMAL
+        self.priority_off: list[str] = []             # 2.29.2: priority profiles that cannot be chosen
         # expected home/awake times and home-office days (drives comfort when not out of town)
         self.occupancy = OccupancyProfile()
         self.occupancy.ensure_house_week()           # 2.15.0: a fresh install starts with a house schedule
@@ -939,6 +940,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.decision_log.days = max(0, int(self.control.log_days))
         self.inner_doors = zone_doors.parse_doors(settings.get("inner_doors"))
         self.panel_ui = self._parse_panel_ui(settings.get("panel_ui"))
+        self.priority_off = self._parse_priority_off(settings.get("priority_off"))
         self.eco_hold_off = {str(x) for x in (settings.get("eco_hold_off") or []) if x}
 
     def _restore_runtime(self, rt: dict[str, Any]) -> None:
@@ -1028,6 +1030,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "inner_doors": [dict(x) for x in self.inner_doors],
             "eco_hold_off": sorted(self.eco_hold_off),
             "panel_ui": dict(self.panel_ui),
+            "priority_off": list(self.priority_off),
         }
         iso = lambda v: v.isoformat() if v else None  # noqa: E731
         d["runtime"] = {
@@ -4017,6 +4020,23 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.schedule_save()
         return dict(self.panel_ui)
 
+    @staticmethod
+    def _parse_priority_off(raw: Any) -> list[str]:
+        """Known profiles only, in their normal order; Normal can always be chosen."""
+        raw = raw if isinstance(raw, (list, tuple, set)) else []
+        return [p.value for p in PriorityProfile if p != PriorityProfile.NORMAL and p.value in raw]
+
+    async def async_set_priority_off(self, off: list) -> list[str]:
+        """2.29.2: the priority profiles that are not offered. If the one in use is among them, Normal is used."""
+        self.priority_off = self._parse_priority_off(off)
+        if self.priority_profile.value in self.priority_off:
+            self.priority_profile = PriorityProfile.NORMAL
+            await self.async_settings_changed(reprice=False)
+        else:
+            self.schedule_save()
+            self.async_update_listeners()             # the select shows its new options at once
+        return list(self.priority_off)
+
     async def async_set_inner_doors(self, doors: list, eco_hold_off: list | None = None) -> list[dict]:
         self.inner_doors = zone_doors.parse_doors(doors, set(self.zones))
         if eco_hold_off is not None:
@@ -6209,6 +6229,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "presence": self.presence_payload(),
             "booking": self.booking_payload(),
             "panel_ui": dict(self.panel_ui),
+            "priority_off": list(self.priority_off),
             "step_advice": self.step_advice,
             "daily_peaks": self.daily_peaks_payload(),
             "price_lists": self.price_lists_payload(),

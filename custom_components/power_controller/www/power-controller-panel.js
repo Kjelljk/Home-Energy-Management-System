@@ -16,7 +16,7 @@
  *          variables the page uses), bundled Inter font (www/fonts, SIL OFL). Left menu on wide screens,
  *          bottom menu on phones. No external dependencies.
  */
-const PCP_VERSION = "2.29.1";
+const PCP_VERSION = "2.29.2";
 const PCP_IMG = "/power_controller_frontend/img";
 const PCP_FONT = "/power_controller_frontend/fonts/InterVariable.woff2";
 // 2.25.0: series colours are theme tokens (--pc-c0 … --pc-c9, light and dark values in _css)
@@ -563,13 +563,15 @@ class PowerControllerPanel extends HTMLElement {
             <a class="btn" href="/config/integrations/integration/power_controller">Open integration settings</a></div></div>
           <div class="card mb" id="appear"><div class="hd"><div><h2>Appearance</h2><div class="hint">How this panel looks. <i>Nordic</i> is Power Controller's own calm light and dark style.
             <i>Home Assistant theme</i> takes colours, cards and font from your Home Assistant theme. The layout and the chart colours are the same in both.
-            Style and light / dark are kept per browser; the Mode and Occupancy choices apply to everyone.</div></div></div>
+            Style and light / dark are kept per browser; the other choices apply to everyone.</div></div></div>
             <div class="sfl"><div class="sf"><span>Style</span><span class="sc2">${seg("data-style", "Style", [["nordic", "Nordic"], ["ha", "Home Assistant theme"]])}</span></div>
             <div class="sf"><span>Light or dark<small id="thmh"></small></span><span class="sc2">${seg("data-theme", "Light or dark", [["auto", "Auto"], ["light", "Light"], ["dark", "Dark"]])}</span></div>
             <div class="sf"><span>Menus in the header<small>Mode, Occupancy and Priority at the top of every page. Turn one off to hide it – e.g. in a cabin, show only Mode and let the schedule decide Occupancy.</small></span>
               <span class="sc2">${seg("data-ui", "Menus in the header", [["head_mode", "Mode"], ["head_occupancy", "Occupancy"], ["head_priority", "Priority"]])}</span></div>
             <div class="sf"><span>Buttons on the Overview<small>Mode, Occupancy and Priority as buttons on the Overview. They replace the header menu on every page.</small></span>
-              <span class="sc2">${seg("data-ui", "Buttons on the Overview", [["ov_mode", "Mode"], ["ov_occupancy", "Occupancy"], ["ov_priority", "Priority"]])}</span></div></div></div>
+              <span class="sc2">${seg("data-ui", "Buttons on the Overview", [["ov_mode", "Mode"], ["ov_occupancy", "Occupancy"], ["ov_priority", "Priority"]])}</span></div>
+            <div class="sf"><span>Priority choices<small>The priority profiles that can be chosen. Turn off the ones you never use, e.g. EV Boost in a house without an EV charger. Normal is always there.</small></span>
+              <span class="sc2">${seg("data-pprof", "Priority choices", ["Normal", "Comfort", "EV Boost", "Economy"].map((x) => [x, x]))}</span></div></div></div>
           <div class="setg" id="setg"></div>
           <div class="card mb" id="dlog"><div class="hd"><div><h2>Decision log</h2><div class="hint">What the plan intended, what the distributor granted and what each device did – one line per minute, plus every new plan and every EV start / pause. Download it and hand it over for an evaluation of how Power Controller reaches its targets. The files stay on this Home Assistant (<code>/config/power_controller_log</code>); how many days are kept is set above (<i>Decision Log Days</i>, 0 = off).</div></div></div>
             <div class="dlrow"><label>Days <select id="dldays"><option>1</option><option selected>3</option><option>7</option><option>14</option></select></label>
@@ -731,6 +733,16 @@ class PowerControllerPanel extends HTMLElement {
         .then((ui) => { if (this._data) this._data.panel_ui = ui; this._applyUi(); })
         .catch((err) => this._say(`Could not save: ${err?.message || err}`));
     }));
+    r.querySelectorAll("[data-pprof]").forEach((b) => b.addEventListener("click", () => {      // 2.29.2
+      if (!this._data) return;
+      const name = b.dataset.pprof, was = this._data.priority_off || [];
+      if (name === "Normal") return;
+      const off = was.includes(name) ? was.filter((x) => x !== name) : [...was, name];
+      const show = (v) => { if (this._data) { this._data.priority_off = v; this._applyUi(); this._renderHead(this._data); } };
+      show(off);
+      this._hass.callWS({ type: "power_controller/priority_choices", off }).then((res) => show(res.off))
+        .catch((err) => { show(was); this._say(`Could not save: ${err?.message || err}`); });
+    }));
     try { if (localStorage.getItem("pc-collapsed") === "1") this.setAttribute("collapsed", ""); } catch (e) { /* private mode */ }
     r.getElementById("collapse").addEventListener("click", () => {
       const c = !this.hasAttribute("collapsed");
@@ -809,6 +821,8 @@ class PowerControllerPanel extends HTMLElement {
       if (!show[k] && this._popOpen === k) this._pop(null);
     }
     r.querySelectorAll("[data-ui]").forEach((b) => b.setAttribute("aria-pressed", ui[b.dataset.ui] ? "true" : "false"));
+    const off = this._data?.priority_off || [];
+    r.querySelectorAll("[data-pprof]").forEach((b) => { b.setAttribute("aria-pressed", off.includes(b.dataset.pprof) ? "false" : "true"); b.disabled = b.dataset.pprof === "Normal"; });
   }
 
   _setEnt(d, key) {
@@ -1249,10 +1263,12 @@ class PowerControllerPanel extends HTMLElement {
       : `<div class="stl"><ha-icon icon="mdi:check-circle-outline"></ha-icon><span>Alt er normalt.</span></div>`}`;
   }
 
-  /* 2.29.1: the priority profile select: { id, value, options } or null */
+  /* 2.29.1: the priority profile select: { id, value, options }, or null when there is nothing to choose */
   _prio(d) {
     const id = this._setEnt(d, "priority_profile"), st = id && this._hass?.states?.[id];
-    return st ? { id, value: st.state, options: st.attributes?.options || [] } : null;
+    const off = d?.priority_off || [];
+    const options = (st?.attributes?.options || []).filter((o) => o === st.state || !off.includes(o));
+    return options.length > 1 ? { id, value: st.state, options } : null;
   }
 
   _setPrio(id, value) {
@@ -1300,13 +1316,14 @@ class PowerControllerPanel extends HTMLElement {
         btn("data-cocc", l, d.occupancy_selected === k, PCP_OCC_ICON[k] || "mdi:home", l, help[l], !!oEnt && !away)).join("")}</div>
         <div class="hint">${away ? "Ignored while Mode is Away." : `Schedule says <b>${pE((PCP_OCC[d.occupancy_scheduled] || ["–"])[0])}</b> · effective now <b>${pE((PCP_OCC[d.occupancy] || ["–"])[0])}</b>`}</div></div>`);
     }
-    if (pr) {                                              // 2.29.1: below Mode and Occupancy
+    let prio = "";
+    if (pr) {                                              // 2.29.1: below Mode and Occupancy; 2.29.2: one low row
       const help = PCP_OPT_HELP.priority_profile || {};
-      parts.push(`<div class="cg below"><div class="lbl">Priority</div><div class="cbs">${pr.options.map((o) =>
+      prio = `<div class="cprio"><div class="lbl">Priority</div><div class="cbs">${pr.options.map((o) =>
         btn("data-cprio", o, o === pr.value, PCP_PRIO_ICON[o] || "mdi:format-list-numbered", o, help[o], true)).join("")}</div>
-        <div class="hint">${pE(help[pr.value] || "")}</div></div>`);
+        ${pr.value !== "Normal" && help[pr.value] ? `<div class="hint">${pE(help[pr.value])}</div>` : ""}</div>`;
     }
-    el.innerHTML = `<div class="cgs">${parts.join("")}</div>`;
+    el.innerHTML = `${parts.length ? `<div class="cgs">${parts.join("")}</div>` : ""}${prio}`;
     el.querySelectorAll("[data-cmode]").forEach((b) => b.addEventListener("click", () => {
       if (b.getAttribute("aria-pressed") === "true") return;
       el.querySelectorAll("[data-cmode]").forEach((x) => x.setAttribute("aria-pressed", x === b ? "true" : "false"));
@@ -3396,7 +3413,6 @@ class PowerControllerPanel extends HTMLElement {
     .ovst .stl{display:flex;gap:10px;align-items:flex-start;padding:3px 0;line-height:1.45}
     .ovst .stl ha-icon{flex:none;color:var(--secondary-text-color)}
     .ovst .stl.alarm ha-icon{color:var(--error-color)}.ovst .stl.decision ha-icon{color:var(--warning-color)}
-    .ovctl .cg.below{grid-column:1/-1}
     .ovctl .cgs{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(300px,100%),1fr));gap:16px 28px}
     .ovctl .lbl{font-size:12px;text-transform:uppercase;letter-spacing:.1em;color:var(--secondary-text-color);font-weight:500;margin-bottom:8px}
     .ovctl .cbs{display:grid;grid-template-columns:repeat(auto-fit,minmax(92px,1fr));gap:8px}
@@ -3407,6 +3423,11 @@ class PowerControllerPanel extends HTMLElement {
     .ovctl .cb[aria-pressed=true] ha-icon{color:var(--primary-color)}
     .ovctl .cb:disabled{opacity:.45;cursor:default}
     .ovctl .cb:focus-visible{outline:2px solid var(--primary-color);outline-offset:2px}
+    .ovctl .cprio{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px}.ovctl .cgs+.cprio{margin-top:16px}
+    .ovctl .cprio .lbl{margin:0}.ovctl .cprio .cbs{display:flex;flex-wrap:wrap}
+    .ovctl .cprio .cb{flex-direction:row;gap:7px;min-height:40px;padding:0 14px;border-radius:10px;--mdc-icon-size:18px}
+    .ovctl .cprio .hint{margin:0;flex:1 1 260px}
+    @media (max-width:760px){.ovctl .cprio .lbl{flex-basis:100%}.ovctl .cprio .cbs{flex:1;gap:6px}.ovctl .cprio .cb{flex:1 1 auto;padding:0 8px}.ovctl .cprio .cb ha-icon{display:none}}
     .ovctl .hint{margin-top:8px}.ovctl .ptimes{margin:12px 0 0;padding:12px 0 0}
     .brel{margin:8px 0 0;display:inline-flex}.brrow{margin-top:10px}
     .seg{display:inline-flex;background:var(--pc-soft);border-radius:9px;padding:3px;flex-wrap:wrap}
