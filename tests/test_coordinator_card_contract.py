@@ -2391,6 +2391,29 @@ def test_v2254_panel_mode_and_occupancy_controls(coordinator):
     assert old["ov_priority"] is True and old["head_priority"] is False
 
 
+def test_v2292_priority_profiles_can_be_turned_off(coordinator):
+    import asyncio
+    from custom_components.power_controller.const import PriorityProfile
+    c = coordinator
+    c.schedule_save = lambda: None
+    c.async_update_listeners = lambda: None
+    replans = []
+
+    async def changed(**kw):
+        replans.append(kw)
+    c.async_settings_changed = changed
+    assert c.overview_payload()["priority_off"] == []
+    # Normal can never be turned off; unknown names are ignored
+    assert asyncio.run(c.async_set_priority_off(["EV Boost", "Normal", "bogus"])) == ["EV Boost"]
+    assert c.overview_payload()["priority_off"] == ["EV Boost"] and not replans
+    stored = json.loads(json.dumps(c._collect_store_data()["settings"]))["priority_off"]
+    assert c._parse_priority_off(stored) == ["EV Boost"] and c._parse_priority_off(None) == []
+    # the profile in use is turned off: back to Normal, with a new plan
+    c.priority_profile = PriorityProfile.ECONOMY
+    asyncio.run(c.async_set_priority_off(["EV Boost", "Economy"]))
+    assert c.priority_profile == PriorityProfile.NORMAL and len(replans) == 1
+
+
 def test_v2291_card_gets_the_target_of_this_quarter(coordinator):
     c = coordinator
     now = NOW

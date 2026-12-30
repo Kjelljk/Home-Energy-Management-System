@@ -376,6 +376,22 @@ def _register_websocket(hass: HomeAssistant) -> None:
 
     websocket_api.async_register_command(hass, ws_panel_ui)
 
+    @websocket_api.require_admin
+    @websocket_api.websocket_command({
+        vol.Required("type"): "power_controller/priority_choices",
+        vol.Required("off"): [str],
+    })
+    @websocket_api.async_response
+    async def ws_priority_choices(hass: HomeAssistant, connection, msg: dict) -> None:
+        """2.29.2: which priority profiles can be chosen."""
+        coordinator = get_hub_coordinator(hass)
+        if coordinator is None:
+            connection.send_error(msg["id"], "not_loaded", "Power Controller hub is not loaded")
+            return
+        connection.send_result(msg["id"], {"off": await coordinator.async_set_priority_off(msg["off"])})
+
+    websocket_api.async_register_command(hass, ws_priority_choices)
+
     @websocket_api.websocket_command({
         vol.Required("type"): "power_controller/peaks",
         vol.Required("action"): vol.In(["list", "set", "clear", "hour_ok", "hour_wrong", "hour_reset"]),

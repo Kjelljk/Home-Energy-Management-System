@@ -136,10 +136,14 @@ class HubTariffSelect(_HubBaseSelect):
 class HubPriorityProfileSelect(_HubBaseSelect):
     """Priority profile selector (Normal, Comfort, EV Boost, Economy)."""
 
-    _attr_options = [p.value for p in PriorityProfile]
-
     def __init__(self, coordinator: PowerControllerCoordinator) -> None:
         super().__init__(coordinator, "priority_profile", "Priority Profile")
+
+    @property
+    def options(self) -> list[str]:
+        """Without the profiles turned off in the panel's settings (2.29.2)."""
+        c = self.coordinator
+        return [p.value for p in PriorityProfile if p.value not in c.priority_off or p == c.priority_profile]
 
     @property
     def current_option(self) -> str:

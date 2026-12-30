@@ -583,6 +583,9 @@ each (Priority since 2.29.1; it sits below the other two). These are saved in Ho
 - **Buttons on the Overview** – Mode (with the Arrival and Departure times) and / or Occupancy as large
   buttons on the Overview, under the tiles and above *Arrivals, stays & departures*. They replace the
   header menu on every page (2.25.5; before, only on the Overview).
+- **Priority choices (2.29.2)** – the priority profiles that can be chosen. Turn off the ones you never use, for example
+  *EV Boost* without an EV charger. They also disappear from the Home Assistant select, so an automation can no longer
+  choose them. *Normal* is always available; turning off the profile in use changes it to *Normal*.
 
 ### Overview
 **Status (2.29.0).** Under the tiles: the status text (the same as `sensor.power_controller_status`). The priority
