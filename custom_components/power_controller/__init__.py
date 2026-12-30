@@ -362,6 +362,7 @@ def _register_websocket(hass: HomeAssistant) -> None:
         vol.Required("type"): "power_controller/panel_ui",
         vol.Optional("head_mode"): bool, vol.Optional("head_occupancy"): bool,
         vol.Optional("ov_mode"): bool, vol.Optional("ov_occupancy"): bool,
+        vol.Optional("head_priority"): bool, vol.Optional("ov_priority"): bool,
     })
     @callback
     def ws_panel_ui(hass: HomeAssistant, connection, msg: dict) -> None:
