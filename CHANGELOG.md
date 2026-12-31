@@ -23,11 +23,15 @@
 - **One room, one model:** a floor heater with a floor sensor in the same zone as a heat pump or panel heater turned the whole room into
   a floor. The heat pump got the floor's 26 °C as its setpoint, and its heat was divided wrongly. The room now has one temperature,
   one heat loss and one heat storage, learned from the heat of **all** its heaters. The floor sensor only controls the floor heater. Its
-  heat counts in the room, and the other heaters give the rest. The model of such a room starts again once after the update. A zone with
+  heat counts in the room, and the other heaters give the rest. The power it takes to hold the floor is learned, including the heat
+  lost downwards. The model of such a room starts again once after the update. A zone with
   only floor heating (a bathroom) works as before.
 - Heaters with different comfort temperatures in the same room each keep their own setpoint.
+- *Heater does not respond* no longer looks at the air temperature for a floor thermostat that regulates on its floor sensor.
 
 ### New
+- **Help text under each field** when you set up a heater: which sensor to choose, room air or floor. The floor heating choice now stands
+  right after the temperature sensor. The manual has a table for each kind of heater.
 - **Message: Water heater stops below its target.** When a tank is switched on but uses no power for 20 minutes below the temperature
   Power Controller wants, its own thermostat probably stops it. The plan then books power that is never used, and the
   legionella temperature may never be reached.

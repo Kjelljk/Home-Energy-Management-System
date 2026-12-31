@@ -129,7 +129,7 @@ The hub also creates the first thermal zone (name, floor area, insulation class,
 
 A zone is a room, or rooms heated together. Heaters in the same zone share one temperature model: one room has one
 temperature, one heat loss and one heat storage, whatever heats it. So put **all** heaters of a room in the same zone, also
-a heat pump and a floor heater, and give them the same room thermometer (not for a floor sensor, see 4.3).
+a heat pump and a floor heater. Section 4.3 shows which temperature sensor each of them needs.
 
 | Field | Meaning |
 |---|---|
@@ -152,11 +152,11 @@ L1-L3 on a 230 V IT grid) and its **nominal power / current**.
 | Field | Meaning |
 |---|---|
 | Entity to Control | the climate entity |
-| Room Temperature Sensor | the room's own temperature |
+| Temperature sensor of this heater | the temperature the heater is controlled by: the room **air**, or the **floor** sensor for floor heating. See *Which sensor goes where* below |
+| Floor heating: the sensor above measures the floor | tick only on a floor heater whose thermostat regulates on its **floor** sensor. Comfort / eco / out-of-town are then **floor** temperatures (e.g. 28 / 24 °C) |
+| Room air sensor (optional) | only with the box above ticked, in a room heated by that floor only (a bathroom). Without it 20 °C is assumed. Leave it empty when the room also has a heat pump or panel heater |
 | Thermodynamic Zone | the room |
 | Heater type | *Stepless* (modulates, e.g. heat pump) or *On/off* (full power or nothing, e.g. panel heater, cable) |
-| Floor heating: the room temperature sensor is the floor sensor | tick this for floor heating whose thermostat regulates on its **floor** sensor. Then the Room Temperature Sensor is that floor sensor, and comfort / eco are **floor** temperatures (e.g. 28 / 24 °C). See below |
-| Room air temperature sensor (optional) | floor heating only: the bathroom's air temperature. The floor gives its heat to this air; without it 20 °C is assumed |
 | Room type | *Living room* (warm when the comfort period starts) or *Bedroom* (kept at eco while someone sleeps; gets its own Sleeping / Awake select) |
 | Comfort / Eco / Out of Town Temperature Entity | the `input_number` helpers with your temperatures |
 | Comfort temperature during | when this room needs comfort: *Home and awake*, *Home office hours*, *Night (sleeping)* |
@@ -174,21 +174,37 @@ it keeps falling (never below 1). EN 14825 values are measured at part load; at 
 What the room has learned is converted when you change the table; values you typed yourself under *Learned models* are
 left alone, so check those. Leave all fields empty for a panel heater or floor cable.
 
-**Floor heating with a floor sensor.** Don't use an air sensor as the room temperature for a floor
-thermostat: the air never reaches the floor's set temperature, so the plan would heat all the time.
-Use the floor sensor, tick *Floor heating*, and give the air sensor in its own field. The model is then
+**Which sensor goes where (2.30.1)**
+
+| Heater | Temperature sensor of this heater | *Measures the floor* | Room air sensor |
+|---|---|---|---|
+| Heat pump or panel heater | room **air** | no | empty |
+| Floor heating, thermostat regulates on **air** | room **air** | no | empty |
+| Floor heating, thermostat regulates on the **floor**, only heater in the room | the **floor** sensor | yes | room **air** |
+| Floor heating, thermostat regulates on the **floor**, room also has a heat pump or panel heater | the **floor** sensor | yes | empty – the other heater's sensor is used |
+
+- Use the most reliable thermometer in the room for the air. It may belong to another device: the air sensor in a floor thermostat is
+  often better than the heat pump's own reading, which is wrong while it defrosts. With such a sensor on a heat pump, turn
+  on *Enable External Room PI Setpoint Governor*.
+- Many floor thermostats have both an air and a floor sensor, and the names can mislead (a floor sensor may be called *outdoor
+  temperature*). The one the thermostat regulates on is at the setpoint each time the cable switches on or off.
+- The temperature that Home Assistant shows on the thermostat itself can be the air even when it regulates on the floor. That does
+  not matter: Power Controller uses the sensor you choose here.
+
+**Floor heating with a floor sensor.** Don't use an air sensor for a thermostat that regulates on the floor: the air
+never reaches the floor's set temperature, so the plan would heat all the time. For a floor that is alone in the room, the model is
 the floor (warmed by the cable, giving its heat to the air), the plan gives it part of each hour, and
 pre-heating stays within 1.5 °C. The model learns when the floor temperature actually changes (e.g. at
 the switch between eco and comfort) – a power sensor or *heating / idle* from the thermostat is needed.
 
-**Floor heating together with a heat pump or panel heater (2.30.1).** Put them in the same zone. Tick *Floor heating* on the
-floor heater only, and only if its Room Temperature Sensor really is the floor sensor. The other heater's Room Temperature Sensor
-must be the room's own thermometer. Then:
-- the model describes the **room**. It is learned from the heat of all the heaters and the room thermometer;
-- the floor sensor only controls the floor heater, which keeps the floor at its own comfort / eco temperature;
+**Floor heating together with a heat pump or panel heater (2.30.1).** Put them in the same zone. Then:
+- the model describes the **room**. It is learned from the heat of all the heaters and the room's air temperature;
+- the floor sensor only controls the floor heater, which keeps the floor at its own comfort / eco temperature. Give it its own
+  comfort and eco helpers, not the heat pump's;
 - the floor's heat counts in the room, also when the floor heater is not committed, and the other heaters give the rest.
-How much power the floor takes is learned from its measured power, and is shown on *Settings → Learned models*. If the floor heater
-measures the room air instead, don't tick *Floor heating*: it is then an ordinary heater in the room.
+
+How much power the floor takes is learned from its measured power: what it gives the room, and what it loses down and out. So a floor that is
+colder than the air also gets the power it needs. *Settings → Learned models* shows the floor's temperature and the power to hold it.
 
 #### Hot water (water heater)
 

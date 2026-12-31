@@ -436,6 +436,9 @@ def _device_schema(
                 vol.Required(CONF_ROOM_TEMP_SENSOR, default=d.get(CONF_ROOM_TEMP_SENSOR)): selector.EntitySelector(
                     selector.EntitySelectorConfig(domain="sensor")
                 ),
+                # 2.22.0: floor heating whose thermostat measures the floor (2.30.1: next to the sensor it is about)
+                vol.Optional(CONF_FLOOR_SENSOR_MODE, default=bool(d.get(CONF_FLOOR_SENSOR_MODE, False))): bool,
+                _opt(CONF_AIR_TEMP_SENSOR, d): selector.EntitySelector(selector.EntitySelectorConfig(domain="sensor")),
                 _opt(CONF_POWER_SENSOR, d): selector.EntitySelector(
                     selector.EntitySelectorConfig(domain="sensor")
                 ),
@@ -457,9 +460,6 @@ def _device_schema(
                         {"value": HEATER_ON_OFF, "label": "On/off – full power or nothing (panel heater, cable)"},
                     ], mode="list")
                 ),
-                # 2.22.0: floor heating whose thermostat measures the floor
-                vol.Optional(CONF_FLOOR_SENSOR_MODE, default=bool(d.get(CONF_FLOOR_SENSOR_MODE, False))): bool,
-                _opt(CONF_AIR_TEMP_SENSOR, d): selector.EntitySelector(selector.EntitySelectorConfig(domain="sensor")),
                 vol.Optional(CONF_HEATING_COEFFICIENT, default=d.get(CONF_HEATING_COEFFICIENT, 1.0)): float,
                 # 2.30.0: COP table of a heat pump (all optional)
                 **{_opt(key, d): _num(1, 10, 0.01) for key in COP_POINTS},

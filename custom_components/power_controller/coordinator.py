@@ -191,7 +191,7 @@ from .limiters import GridAndTariffLimiters
 from .overload import OAParams
 from .planner import EnergyPlanner, PlanResult, aggregate_hourly
 from . import booking, pipe_heating, zone_doors
-from .floor_heat import FloorRate
+from .floor_heat import FloorModel
 from .actuation import (
     ControlSettings,
     ev_min_soc_deadline,
@@ -357,7 +357,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._sleep_seen: dict[str, bool] = {}
         self.warmup_margin: dict[str, int] = {}      # zone -> learned extra warm-up minutes (2.15.0)
         self._warmup_seen: dict[str, str] = {}       # zone -> comfort start already evaluated (iso hour)
-        self.floor_rates: dict[str, FloorRate] = {}          # 2.30.1: floors in a room with other heaters
+        self.floor_models: dict[str, FloorModel] = {}        # 2.30.1: floors in a room with other heaters
         self._floor_tick: dict[str, datetime] = {}
         self._sched_masks: dict[str, list[bool]] = {}        # 2.30.1: schedule helpers as read for the last plan
         self._comfort_series: dict[str, tuple[datetime, list[bool]]] = {}   # eid -> (start, comfort per hour)
@@ -1004,8 +1004,8 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.warmup_margin.update({k: int(v) for k, v in rt.get("warmup_margin", {}).items() if str(v).isdigit()})
         self.cop_tables.update({k: [[float(x) for x in p] for p in v] for k, v in rt.get("cop_tables", {}).items()})
         self.zone_sensors.update({k: [str(x) for x in v] for k, v in rt.get("zone_sensors", {}).items() if isinstance(v, list)})
-        self.floor_rates.update({k: FloorRate(*(float(x) for x in v)) for k, v in rt.get("floor_rates", {}).items()
-                                 if isinstance(v, (list, tuple)) and len(v) == 2})
+        self.floor_models.update({k: FloorModel([float(x) for x in v]) for k, v in rt.get("floor_models", {}).items()
+                                  if isinstance(v, (list, tuple)) and len(v) == 5})
         for k, v in rt.get("temp_offset", {}).items():
             try:
                 self.temp_offset[k] = max(-TEMP_OFFSET_MAX, min(TEMP_OFFSET_MAX, float(v)))
@@ -1084,7 +1084,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "zone_sensors": dict(self.zone_sensors),
             "cop_tables": dict(self.cop_tables),
             "temp_offset": dict(self.temp_offset),
-            "floor_rates": {k: [round(r.kwh, 4), round(r.degree_h, 3)] for k, r in self.floor_rates.items()},
+            "floor_models": {k: [round(x, 4) for x in m.sums] for k, m in self.floor_models.items()},
             "ev_deadline_enabled": dict(self.ev_deadline_enabled),
             "ev_min_soc_enabled": dict(self.ev_min_soc_enabled),
             "ev_min_soc": dict(self.ev_min_soc),
@@ -2700,9 +2700,10 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 zid = d.get(CONF_ZONE_ID) or "default_zone"
                 held = bool(self.open_windows(self.zone_outer_sensors(zid)))
                 room = self._read_float(d.get(CONF_ROOM_TEMP_SENSOR))
-                try:
+                try:         # 2.30.1: a floor thermostat may show the air, but it switches on its floor sensor
+                    own = self.floor_temp_c(eid) if self.is_floor(eid) else st.attributes["current_temperature"] if st else None
                     wants = (st is not None and st.state not in ("off", "unknown", "unavailable")
-                             and float(st.attributes["temperature"]) >= float(st.attributes["current_temperature"]) + 1.5)
+                             and float(st.attributes["temperature"]) >= float(own) + 1.5)
                 except (KeyError, TypeError, ValueError):
                     wants = False
                 targets = self.plan_slots.targets.get(eid) or []
@@ -3411,7 +3412,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 # 2.30.1: a floor thermostat in a room that other heaters heat too
                 floor_in_room=self.floor_in_room(eid),
                 floor_temp=self.floor_temp_c(eid) if self.floor_in_room(eid) else None,
-                floor_kw_per_c=self.floor_rates.get(eid, FloorRate()).kw_per_c(self.device_nominal_kw(d)),
+                floor_loss=self.floor_models.get(eid, FloorModel()).params(self.device_nominal_kw(d)),
                 # used when NOT committed: the device's own setpoint decides its consumption
                 hold_setpoint=self._climate_setpoint(d.get(CONF_TARGET_ENTITY)),
             )
@@ -4210,22 +4211,28 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return sum(temps) / len(temps) if temps else None
 
     def floor_temp_c(self, eid: str) -> float | None:
-        """The floor's temperature: what its thermostat measures, else the configured sensor."""
-        d = self.device_cfg(eid)
-        st = self.hass.states.get(d.get(CONF_TARGET_ENTITY) or "")
-        try:
-            return float(st.attributes["current_temperature"])
-        except (AttributeError, KeyError, TypeError, ValueError):
-            return self._read_float(d.get(CONF_ROOM_TEMP_SENSOR))
+        """The floor's temperature: the configured floor sensor. (A thermostat that regulates on the floor may well
+        show the AIR as its own current temperature.) That one only when the sensor has no value."""
+        return self._room_temp_now(eid)
 
-    def _learn_floor_rate(self, eid: str, now: datetime) -> None:
-        """2.30.1: how much power it takes to keep this floor warmer than its room (every minute)."""
+    def _learn_floor(self, eid: str, now: datetime) -> None:
+        """2.30.1: how much power it takes to hold this floor (every minute)."""
         last, self._floor_tick[eid] = self._floor_tick.get(eid), now
         kw, src = self.device_power(eid)
-        floor, room = self.floor_temp_c(eid), self.zone_room_temp(self.device_cfg(eid).get(CONF_ZONE_ID) or "default_zone")
+        d = self.device_cfg(eid)
+        floor, room = self.floor_temp_c(eid), self.zone_room_temp(d.get(CONF_ZONE_ID) or "default_zone")
         if last is None or src == "assumed" or floor is None or room is None:
             return
-        self.floor_rates.setdefault(eid, FloorRate()).update(kw, floor, room, (now - last).total_seconds() / 3600.0)
+        self.floor_models.setdefault(eid, FloorModel()).update(
+            kw, floor, room, self.outdoor_now(), (now - last).total_seconds() / 3600.0, self.device_nominal_kw(d))
+
+    def floor_hold_kw(self, eid: str) -> float | None:
+        """For the panel: the power it takes to hold the floor as warm as it is now."""
+        d = self.device_cfg(eid)
+        floor, room = self.floor_temp_c(eid), self.zone_room_temp(d.get(CONF_ZONE_ID) or "default_zone")
+        if not self.floor_in_room(eid) or floor is None or room is None:
+            return None
+        return round(self.floor_models.get(eid, FloorModel()).hold_kw(floor, room, self.outdoor_now(), self.device_nominal_kw(d)), 2)
 
     # ------------------------------------------------------------------ doors & windows (2.23.0)
     def zone_outer_sensors(self, zid: str) -> list[str]:
@@ -4414,8 +4421,8 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "devices": [{"entry_id": e, "name": self.device_entries[e].title,
                              "heating_coefficient": float(self.device_cfg(e).get(CONF_HEATING_COEFFICIENT, 1.0)),
                              "cop_now": self.cop_now(e),
-                             "floor_w_per_c": round(1000 * self.floor_rates.get(e, FloorRate()).kw_per_c(
-                                 self.device_nominal_kw(self.device_cfg(e)))) if self.floor_in_room(e) else None,
+                             "floor_now": self.floor_temp_c(e) if self.floor_in_room(e) else None,
+                             "floor_hold_kw": self.floor_hold_kw(e),
                              "heater_kind": self.device_cfg(e).get(CONF_HEATER_KIND, HEATER_ON_OFF)} for e in devs],
                 "room_temp": round(room_temp, 2) if room_temp is not None else None,
                 "floor": self.zone_is_floor(zid),                        # 2.22.0
@@ -5808,7 +5815,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             t_curr = self.zone_room_temp(zid)              # 2.30.1: one room, one temperature
             for eid in zone_devs:
                 if self.floor_in_room(eid):
-                    self._learn_floor_rate(eid, now)
+                    self._learn_floor(eid, now)
             if t_curr is None:
                 continue
             # 2.21.1: another room thermometer -> the old model describes another reading; start again.

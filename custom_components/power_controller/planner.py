@@ -437,7 +437,7 @@ class EnergyPlanner:
             if dev.get("floor_in_room"):                   # 2.30.1: what it takes to hold the floor
                 want = [float(dev.get("oot_temp", 10.0)) if away[t] else (float(hold) if hold is not None else tgt[t])
                         for t in range(H)]
-                return self._floor_hold(dev, want, [float(dev.get("current_temp", 20.0))] * H, dt)[0]
+                return self._floor_hold(dev, want, [float(dev.get("current_temp", 20.0))] * H, t_out, dt)[0]
             for t in range(H):
                 sp = float(dev.get("oot_temp", 10.0)) if away[t] else (float(hold) if hold is not None else tgt[t])
                 out[t] = min(p_nom, max(0.0, beta * (sp - t_ref[t]) / max(1e-3, alpha * hpk[t])))
@@ -639,10 +639,16 @@ class EnergyPlanner:
         return [heat_per_kw(dev.get("heating_coefficient", 1.0), dev.get("cop_curve"), t_out[t]) for t in range(H)]
 
     @staticmethod
-    def _floor_hold(dev: dict, targets: list[float], room: list[float], dt: float) -> tuple[list[float], list[float]]:
+    def _floor_hold(dev: dict, targets: list[float], room: list[float], t_out: list[float],
+                    dt: float) -> tuple[list[float], list[float]]:
         """2.30.1: (power, floor temperature) of a floor heater that shares the room with other heaters."""
-        return floor_heat.hold_floor(targets, float(dev.get("floor_temp", targets[0])), room,
-                                     float(dev.get("nominal_power_kw", 1.0)), float(dev.get("floor_kw_per_c", 0.1)), dt)
+        return floor_heat.hold_floor(targets, EnergyPlanner._floor_start(dev, targets), room, t_out,
+                                     float(dev.get("nominal_power_kw", 1.0)), *dev["floor_loss"], dt)
+
+    @staticmethod
+    def _floor_start(dev: dict, targets: list[float]) -> float:
+        now = dev.get("floor_temp")
+        return float(now if now is not None else targets[0])
 
     @staticmethod
     def _ref_series(devs: list[dict], t_out: list[float], H: int) -> list[float]:
@@ -721,7 +727,7 @@ class EnergyPlanner:
                 eid = d["entry_id"]
                 tg, starts, _a = self._heating_targets(d, away, t_out, H, spp)
                 room = room_req or [float(d.get("current_temp", 20.0))] * H
-                hold, _temps = self._floor_hold(d, tg, room, dt)
+                hold, _temps = self._floor_hold(d, tg, room, t_out, dt)
                 # the thermostat takes what the floor needs, no more; less only when capacity is short
                 short = V.add(H, cost=max(self._weight(d, profile), 3.0 * max(prices)) * dt)
                 for t in range(H):
@@ -975,8 +981,8 @@ class EnergyPlanner:
         for eid, f in floors.items():                 # 2.30.1: its own setpoint, and the floor's temperature
             result.setpoints[eid] = [round(v * 2.0) / 2.0 for v in f["targets"]]
             result.predicted_temps[eid] = [round(v, 2) for v in floor_heat.floor_temps(
-                result.plans[eid], float(f["dev"].get("floor_temp", f["targets"][0])), f["room"],
-                float(f["dev"].get("nominal_power_kw", 1.0)), float(f["dev"].get("floor_kw_per_c", 0.1)), dt)]
+                result.plans[eid], self._floor_start(f["dev"], f["targets"]), f["room"], t_out,
+                float(f["dev"].get("nominal_power_kw", 1.0)), *f["dev"]["floor_loss"], dt)]
 
         for eid, info in hw_info.items():
             dev = next(d for d in devices if d["entry_id"] == eid)
@@ -1499,7 +1505,7 @@ class EnergyPlanner:
                 t_ref = self._ref_series([dev], t_out, H)
                 req, _starts, _arr = self._heating_targets(dev, away, t_out, H, spp)
                 got = given.setdefault(str(dev.get("zone_id") or eid), [0.0] * H)
-                hold = self._floor_hold(dev, req, [float(dev.get("current_temp", 20.0))] * H, dt)[0] \
+                hold = self._floor_hold(dev, req, [float(dev.get("current_temp", 20.0))] * H, t_out, dt)[0] \
                     if dev.get("floor_in_room") else None
                 for t in range(H):
                     need = hold[t] if hold is not None else \
