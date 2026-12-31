@@ -59,6 +59,7 @@ from .const import (
     phase_pair_conductors,
     power_kw_to_it_phase_amps,
 )
+from .heat_pump import heat_per_kw
 
 AMPS_PER_KW = 1000.0 / NOMINAL_VOLTAGE_IT
 EV_MIN_SOC_WEIGHT_RANK = 0          # minimum state of charge is as important as Priority now
@@ -419,14 +420,15 @@ class EnergyPlanner:
         spp = max(1, int(round(1.0 / dt)))
         out = [0.0] * H
         if dtype == DeviceType.CLIMATE_HEATING:
-            alpha = max(1e-3, float(dev.get("alpha", 1.5)) * float(dev.get("heating_coefficient", 1.0)))
+            alpha = max(1e-3, float(dev.get("alpha", 1.5)))
+            hpk = self.heat_series(dev, t_out, H)
             beta = float(dev.get("beta", 0.05))
             hold = dev.get("hold_setpoint")
             tgt = self._hourly_series(dev.get("target_temps_72h"), H, spp, 20.0)
             t_ref = self._ref_series([dev], t_out, H)
             for t in range(H):
                 sp = float(dev.get("oot_temp", 10.0)) if away[t] else (float(hold) if hold is not None else tgt[t])
-                out[t] = min(p_nom, max(0.0, beta * (sp - t_ref[t]) / alpha))
+                out[t] = min(p_nom, max(0.0, beta * (sp - t_ref[t]) / max(1e-3, alpha * hpk[t])))
         elif dtype == DeviceType.CLIMATE_HOTWATER:
             per_h = float(dev.get("daily_quota_hours", 3.0)) * p_nom / 24.0
             out = [per_h * (0.2 if away[t] else 1.0) for t in range(H)]
@@ -620,6 +622,11 @@ class EnergyPlanner:
         return req, starts, (arr[0][0] if arr else None)
 
     @staticmethod
+    def heat_series(dev: dict, t_out: list[float], H: int) -> list[float]:
+        """2.30.0: heat to the room per kW of electricity in each slot (share x COP at the outdoor temperature)."""
+        return [heat_per_kw(dev.get("heating_coefficient", 1.0), dev.get("cop_curve"), t_out[t]) for t in range(H)]
+
+    @staticmethod
     def _ref_series(devs: list[dict], t_out: list[float], H: int) -> list[float]:
         """The temperature a zone loses heat to: the room air for a floor sensor zone (2.22.0), else outdoors."""
         refs = [float(d["ref_temp_c"]) for d in devs if d.get("ref_temp_c") is not None]
@@ -689,6 +696,7 @@ class EnergyPlanner:
             alpha = float(ref.get("alpha", 1.5))
             beta = float(ref.get("beta", 0.05))
             decay, gain, cout = thermal_coeffs(alpha, beta, dt)
+            hpk = {d["entry_id"]: self.heat_series(d, t_out, H) for d in zdevs}      # 2.30.0: COP per slot
             temp0 = float(ref.get("current_temp", 20.0))
             tgts = [self._heating_targets(d, away, t_out, H, spp) for d in zdevs]
             req = [max(tg[0][t] for tg in tgts) for t in range(H)]
@@ -737,7 +745,7 @@ class EnergyPlanner:
                 if t > 0:
                     eq[T + t - 1] = -decay
                 for d in zdevs:
-                    eq[p_idx[d["entry_id"]] + t] = -gain * float(d.get("heating_coefficient", 1.0))
+                    eq[p_idx[d["entry_id"]] + t] = -gain * hpk[d["entry_id"]][t]
                 E.add(eq, cout * t_ref[t] + (decay * temp0 if t == 0 else 0.0))
                 lo = {T + t: -1.0, s_lo + t: -1.0}
                 if s_firm is not None:
@@ -749,7 +757,7 @@ class EnergyPlanner:
                     R.add({s_hi + t: 1.0}, 0.0)
                 else:
                     R.add({T + t: 1.0, s_hi + t: -1.0}, max(req_end[t] + preheat, ref[t]))
-            zone_meta[zid] = dict(decay=decay, gain=gain, cout=cout, temp0=temp0, req=req, s_lo=s_lo, t_ref=t_ref,
+            zone_meta[zid] = dict(hpk=hpk, decay=decay, gain=gain, cout=cout, temp0=temp0, req=req, s_lo=s_lo, t_ref=t_ref,
                                   s_firm=s_firm, arrival=next((a for _r, _s, a in tgts), None))
 
         # --- device specific constraints
@@ -888,7 +896,7 @@ class EnergyPlanner:
 
         for zid, meta in zone_meta.items():
             zdevs = zones[zid]
-            heat = [sum(result.plans[d["entry_id"]][t] * float(d.get("heating_coefficient", 1.0)) for d in zdevs)
+            heat = [sum(result.plans[d["entry_id"]][t] * meta["hpk"][d["entry_id"]][t] for d in zdevs)
                     for t in range(H)]
             temps = self._simulate(meta["temp0"], meta["decay"], meta["gain"], meta["cout"], heat, meta["t_ref"])
             for d in zdevs:
@@ -933,8 +941,14 @@ class EnergyPlanner:
         daily_use = float(dev.get("daily_use_kwh", quota_h * p_nom * 0.85))
 
         if self.needs_legionella(dev, now, away[0]):
-            win = self.pick_legionella_window(prices, [not a for a in away],
-                                              hours=self.legionella_hours(dev, p_nom, volume), spp=spp)
+            hours = self.legionella_hours(dev, p_nom, volume)
+            # 2.30.0: the cheapest hours of the first day after it is due. The plan is made again every hour,
+            # so the time left must shrink, or the cycle could be put off again and again
+            within = 24
+            if dev.get("last_legionella_ts") is not None:
+                late = now - dev["last_legionella_ts"] - timedelta(days=HOTWATER_LEGIONELLA_INTERVAL_DAYS)
+                within = max(hours, 24 - int(late.total_seconds() // 3600))
+            win = self.pick_legionella_window(prices, [not a for a in away], hours=hours, within=within, spp=spp)
             info["legionella"] = win
             for t in win:  # p[t] >= p_nom - s  (rank 0 weight)
                 s = V.add(1, cost=priority_weight(0) * dt)
@@ -1413,12 +1427,13 @@ class EnergyPlanner:
                 result.legionella_slots[eid] = []
                 result.setpoints[eid] = self._hotwater_setpoints(dev, plan, {"legionella": []}, H)
             elif dtype == DeviceType.CLIMATE_HEATING:
-                alpha = float(dev.get("alpha", 1.5)) * float(dev.get("heating_coefficient", 1.0))
+                alpha = float(dev.get("alpha", 1.5))
+                hpk = self.heat_series(dev, t_out, H)
                 beta = float(dev.get("beta", 0.05))
                 t_ref = self._ref_series([dev], t_out, H)
                 req, _starts, _arr = self._heating_targets(dev, away, t_out, H, spp)
                 for t in range(H):
-                    need = max(0.0, beta * (req[t] - t_ref[t]) / max(alpha, 1e-3))
+                    need = max(0.0, beta * (req[t] - t_ref[t]) / max(alpha * hpk[t], 1e-3))
                     plan[t] = min(p_nom, need, rem_h[t // spp] / dt)
                     rem_h[t // spp] -= plan[t] * dt
                 result.setpoints[eid] = [round(r * 2) / 2 for r in req]

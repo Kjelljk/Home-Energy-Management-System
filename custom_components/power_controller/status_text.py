@@ -82,7 +82,7 @@ def build_status(facts: dict, now: datetime) -> list[dict]:
     safe_mode, limiting (bool), step_pending_kw, mode ('Home'|'Away'|'Arriving'), arrival (datetime),
     evs [{name, charging, kw, plugged, finish, next_start, target_reached}],
     appliances [{name, state_class, program, start_at, finish_at}],
-    simple [{name, running, remaining_min}], hotwater [{name, safe_mode}],
+    simple [{name, running, remaining_min}], hotwater [{name, safe_mode, legionella_due}],
     problems [{name, kind 'cold'|'dead'}].
     Returns [{"icon", "text", "level"}] with level 'alarm' | 'decision' | 'info'."""
     out: list[dict] = []
@@ -95,6 +95,8 @@ def build_status(facts: dict, now: datetime) -> list[dict]:
     for hw in facts.get("hotwater", []):
         if hw.get("safe_mode"):
             add("mdi:water-boiler-alert", f"{hw['name']}: manglar temperaturmåling – varmar opp for tryggleiks skuld.", "alarm")
+        elif hw.get("legionella_due"):               # 2.30.0
+            add("mdi:shield-alert", f"{hw['name']}: legionellasyklusen er ikkje fullført – vent med å bruke varmtvatn.", "alarm")
     if facts.get("limiting"):
         add("mdi:gauge-full", "Effekten er avgrensa for å halde seg innanfor kapasitetstrinnet – oppvarming og lading "
                               "er redusert no.", "alarm")

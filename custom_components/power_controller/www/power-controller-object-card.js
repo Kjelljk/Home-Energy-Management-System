@@ -12,7 +12,7 @@
  * Styling: only Home Assistant theme variables – follows the active (custom) theme.
  * No external dependencies.
  */
-const PC_CARD_VERSION = "2.29.3";
+const PC_CARD_VERSION = "2.30.0";
 
 const PC_STATUS = {
   running: { label: "Running", color: "var(--success-color, #43a047)", pulse: true },
@@ -478,9 +478,17 @@ class PowerControllerObjectCard extends HTMLElement {
   /* 2.27.0: the tank has been hot enough within the normal interval between two legionella cycles –
      by a planned cycle or by normal operation */
   _legionellaHtml(a) {
-    if (a.device_type !== "climate_hotwater" || !a.legionella_ok || !a.legionella_last_ok) return "";
-    const d = new Date(a.legionella_last_ok);
-    const txt = `Legionella protection (${pcNum(a.legionella_temp_c) ?? 70} °C, ${pcNum(a.legionella_hold_min) ?? 120} min) done ${d.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" })} ${pcHHMM(d)} (within the last ${a.legionella_interval_days} days)`;
+    if (a.device_type !== "climate_hotwater") return "";
+    const d = a.legionella_last_ok ? new Date(a.legionella_last_ok) : null;
+    const when = d ? `${d.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" })} ${pcHHMM(d)}` : "";
+    const what = `Legionella protection (${pcNum(a.legionella_temp_c) ?? 70} °C, ${pcNum(a.legionella_hold_min) ?? 120} min)`;
+    // 2.30.0: red when it is overdue
+    if (a.legionella_overdue) {
+      const txt = `${what} not done in the last ${a.legionella_interval_days} days${d ? `, last ${when}` : ""}`;
+      return `<span class="leg bad" role="img" aria-label="${pcEsc(txt)}" title="${pcEsc(txt)}"><ha-icon icon="mdi:shield-alert"></ha-icon></span>`;
+    }
+    if (!a.legionella_ok || !d) return "";
+    const txt = `${what} done ${when} (within the last ${a.legionella_interval_days} days)`;
     return `<span class="leg" role="img" aria-label="${pcEsc(txt)}" title="${pcEsc(txt)}"><ha-icon icon="mdi:shield-check"></ha-icon></span>`;
   }
 
@@ -882,6 +890,7 @@ class PowerControllerObjectCard extends HTMLElement {
       .ico{width:40px;height:40px;border-radius:50%;display:grid;place-items:center;flex:none;background:var(--soft);color:var(--mut);border:0;cursor:pointer;padding:0}
       .ico.act{background:color-mix(in srgb, var(--c) 20%, transparent);color:var(--c)}
       .leg{flex:none;display:grid;place-items:center;color:var(--success-color,#43a047);--mdc-icon-size:22px}
+      .leg.bad{color:var(--error-color,#db4437)}
       .nm{min-width:0;flex:1;cursor:pointer}
       .nm b{display:block;font-size:14px;font-weight:600;line-height:1.25;overflow-wrap:anywhere;color:var(--ink)}
       .nm span{display:block;font-size:12.5px;line-height:1.35;color:var(--mut);overflow-wrap:anywhere;font-variant-numeric:tabular-nums}

@@ -16,7 +16,7 @@
  *          variables the page uses), bundled Inter font (www/fonts, SIL OFL). Left menu on wide screens,
  *          bottom menu on phones. No external dependencies.
  */
-const PCP_VERSION = "2.29.3";
+const PCP_VERSION = "2.30.0";
 const PCP_IMG = "/power_controller_frontend/img";
 const PCP_FONT = "/power_controller_frontend/fonts/InterVariable.woff2";
 // 2.25.0: series colours are theme tokens (--pc-c0 … --pc-c9, light and dark values in _css)
@@ -127,7 +127,7 @@ const PCP_THERMAL_HELP = {
   loss: "How much heat the zone loses per degree of difference between indoor and outdoor temperature. Lower = better insulated. Example: 60 W/°C at 21 °C inside and 0 °C outside = 1.26 kW.",
   cap: "How much heat it takes to raise the zone 1 °C (air, furniture, walls). Higher = the room heats up and cools down more slowly, and pre-heating stores more.",
   tau: "Heat capacity ÷ heat loss: how quickly the room drifts towards the outdoor temperature without heating. A long time constant means pre-heating lasts longer.",
-  hold: "Heat needed to keep 21 °C at the given outdoor temperature (before the heating coefficient – a heat pump uses less electricity).",
+  hold: "Heat needed to keep 21 °C at the given outdoor temperature (heat, not electricity: a heat pump with a COP table uses this divided by its COP).",
   cool: "How much the room cools in 2 hours without heating, starting at 21 °C with 0 °C outside.",
   warm: "How much earlier than the model's estimate the warm-up starts. Learned at the start of each comfort period: if the room was below the comfort temperature, the margin grows by 15 min per 0.5 °C (up to 2 h); if it was warm in time, it shrinks by 5 min.",
   err: "How far the model's prediction was from the measured temperature, smoothed. Falling values mean the model is learning; below ~0.1 °C is good.",
@@ -2919,7 +2919,7 @@ class PowerControllerPanel extends HTMLElement {
     this._tzSig = sig;
     box.innerHTML = zones.map((z, zi) => {
       const st = ST[z.status] || ST.learning;
-      const devs = z.devices.length ? z.devices.map((x) => `${pE(x.name)} <small>(${x.heater_kind === "stepless" ? "stepless" : "on/off"}, ×${pF(x.heating_coefficient, 1)})</small>`).join(" · ") + (z.floor ? ` · <b>floor heating</b> <small>(model of the floor; it gives its heat to the room air)</small>` : "") : `<span class="hint">no heating devices in this zone</span>`;
+      const devs = z.devices.length ? z.devices.map((x) => `${pE(x.name)} <small>(${x.heater_kind === "stepless" ? "stepless" : "on/off"}, ×${pF(x.heating_coefficient, 1)}${pN(x.cop_now) !== null ? `, COP ${pF(x.cop_now, 1)} now` : ""})</small>`).join(" · ") + (z.floor ? ` · <b>floor heating</b> <small>(model of the floor; it gives its heat to the room air)</small>` : "") : `<span class="hint">no heating devices in this zone</span>`;
       const seed = z.seed || {};
       const chg = (cur, base) => { const c = pN(cur), b = pN(base); if (c === null || !b) return ""; const p = (c / b - 1) * 100; return Math.abs(p) < 1 ? "= start value" : `${p > 0 ? "+" : ""}${p.toFixed(0)} % vs. start`; };
       return `<div class="card tz" data-zone="${pE(z.zone_id)}">

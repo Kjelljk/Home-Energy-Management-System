@@ -223,6 +223,7 @@ from . import ev_car
 from .meter_watch import MeterWatch, hour_key
 from .spot_forecast import external_prices
 from .report import BENCHMARK_SOURCES, CATEGORY_BY_TYPE, ConsumptionLedger
+from .heat_pump import CopCurve, heat_per_kw
 from .step_advice import evaluate as evaluate_step, plan_cost
 from .price_lists import PRICE_LIST_FIELDS, PriceListSchedule
 from .presence import PRESENCE_SELECTORS, SOURCE_SCHEDULE, PresenceSettings, schedule_select_state
@@ -462,6 +463,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._ev_last_action: dict[str, str] = {}
         self._last_switch_ts: dict[str, datetime] = {}
         self._last_zone_sample: dict[str, tuple[datetime, float]] = {}
+        self.cop_tables: dict[str, list] = {}            # 2.30.0: COP table per heater the zone model learned with
         self.zone_sensors: dict[str, list[str]] = {}     # 2.21.1: room thermometers the zone model learned from
         self._zone_power_acc: dict[str, list] = {}       # 2.22.0: zone -> [sum kW, readings, any assumed]
         self._legionella_high_minutes: dict[str, float] = {}
@@ -985,6 +987,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._step_advice_history = [float(x) for x in rt.get("step_advice_history", [])][-7:]
         self._step_advice_day = str((self.step_advice or {}).get("ts", ""))[:10]
         self.warmup_margin.update({k: int(v) for k, v in rt.get("warmup_margin", {}).items() if str(v).isdigit()})
+        self.cop_tables.update({k: [[float(x) for x in p] for p in v] for k, v in rt.get("cop_tables", {}).items()})
         self.zone_sensors.update({k: [str(x) for x in v] for k, v in rt.get("zone_sensors", {}).items() if isinstance(v, list)})
         for k, v in rt.get("temp_offset", {}).items():
             try:
@@ -1060,6 +1063,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "step_advice_history": list(self._step_advice_history),
             "warmup_margin": dict(self.warmup_margin),
             "zone_sensors": dict(self.zone_sensors),
+            "cop_tables": dict(self.cop_tables),
             "temp_offset": dict(self.temp_offset),
             "ev_deadline_enabled": dict(self.ev_deadline_enabled),
             "ev_min_soc_enabled": dict(self.ev_min_soc_enabled),
@@ -1433,7 +1437,8 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                                                      "message": message}, context=ctx)
             if entity:
                 self.hass.bus.async_fire("logbook_entry", {"name": "Power Controller", "message": message,
-                                                           "domain": DOMAIN, "entity_id": entity})
+                                                           "domain": DOMAIN, "entity_id": entity},
+                                         context=ctx)       # 2.30.0: or the line says "No cause was recorded"
         except Exception:  # noqa: BLE001 – the log must never stop a command
             _LOGGER.debug("Could not sign %s.%s", domain, service, exc_info=True)
         return ctx
@@ -1525,6 +1530,58 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return float(st.attributes.get("temperature"))
         except (TypeError, ValueError):
             return None
+
+    def outdoor_now(self) -> float:
+        """2.30.0: the outdoor sensor, else the weather entity, else the last known temperature."""
+        for t in (self._read_float(self._hub_cfg().get(CONF_OUTDOOR_TEMP_SENSOR)), self.weather_temp_now(),
+                  self._outdoor_last):
+            if t is not None:
+                return float(t)
+        return 5.0
+
+    # ------------------------------------------------------------------ COP of heat pumps (2.30.0)
+    def cop_now(self, eid: str) -> float | None:
+        curve = CopCurve.from_config(self.device_cfg(eid))
+        return round(curve.at(self.outdoor_now()), 2) if curve else None
+
+    def heat_per_kw_now(self, eid: str) -> float:
+        d = self.device_cfg(eid)
+        return heat_per_kw(float(d.get(CONF_HEATING_COEFFICIENT, 1.0)), CopCurve.from_config(d), self.outdoor_now())
+
+    def sync_cop_tables(self) -> None:
+        """A COP table was entered, changed or removed: convert what the room has learned, so the first plan
+        does not count the heat pump's gain twice (it is part of the learned values until then)."""
+        t_out = self.outdoor_now()
+        old = dict(self.cop_tables)
+        changed: set[str] = set()
+        heaters = [e for e in self.device_entries
+                   if self.device_cfg(e).get(CONF_DEVICE_TYPE) == DeviceType.CLIMATE_HEATING]
+        for eid in heaters:
+            curve = CopCurve.from_config(self.device_cfg(eid))
+            pts = [list(p) for p in curve.points] if curve else []
+            if eid in old and old[eid] != pts:
+                changed.add(self.device_cfg(eid).get(CONF_ZONE_ID) or "default_zone")
+            self.cop_tables[eid] = pts
+        for zid in changed:
+            zone = self.zones.get(zid)
+            before = after = 0.0
+            for e in heaters:
+                d = self.device_cfg(e)
+                if (d.get(CONF_ZONE_ID) or "default_zone") != zid:
+                    continue
+                pts = old.get(e, self.cop_tables[e])
+                was = CopCurve(tuple((float(a), float(b)) for a, b in pts)) if pts else None
+                kw = max(0.05, float(d.get(CONF_NOMINAL_POWER_KW) or 1.0))
+                before += kw * heat_per_kw(float(d.get(CONF_HEATING_COEFFICIENT, 1.0)), was, t_out)
+                after += kw * self.heat_per_kw_now(e)
+            if zone is None or before <= 0 or after <= 0:
+                continue
+            zone.rescale_heat(after / before)
+            self._zone_power_acc.pop(zid, None)
+            self._last_zone_sample.pop(zid, None)
+            self.external_heat.pop(zid, None)
+            _LOGGER.info("Zone %s: COP table changed – the learned heat response is converted (÷ %.2f)", zid, after / before)
+            self.schedule_save()
 
     def _replan_when_outdoor_is_back(self) -> None:
         """2.29.3: after a restart the first plan is often made before the temperature sensor and the
@@ -2939,6 +2996,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         }
         masks = await self._async_schedule_masks(sched_ids, now)
 
+        self.sync_cop_tables()                      # before the room models are read
         specs = [self._device_spec(eid, masks) for eid in self.device_entries]
         caps = self.price_engine.hourly_cap_series_72h(now)
         prices = self._plan_series.total_price_15m or self._plan_series.total_price_72h
@@ -3136,7 +3194,10 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     facts["simple"].append({"name": name, "running": st["running"],
                                             "remaining_min": round(st["remaining_h"] * 60) if st["running"] else None})
                 elif dtype == DeviceType.CLIMATE_HOTWATER:
-                    facts["hotwater"].append({"name": name, "safe_mode": self.hotwater_safe_mode(eid, now)})
+                    facts["hotwater"].append({"name": name, "safe_mode": self.hotwater_safe_mode(eid, now),
+                                              # 2.30.0: normal while away, so only the card says it then
+                                              "legionella_due": self.mode != GridMode.AWAY
+                                              and self.legionella_status(eid, now)["legionella_overdue"]})
             except Exception:  # noqa: BLE001 – the status text must never break the loop
                 _LOGGER.debug("Status text: %s skipped", eid, exc_info=True)
         return build_status(facts, now)
@@ -3216,6 +3277,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 # 2.21.1: an unreliable model (stuck at a bound) plans with its start values
                 zone_id=zid, alpha=zone.plan_params[0], beta=zone.plan_params[1],
                 heating_coefficient=float(d.get(CONF_HEATING_COEFFICIENT, 1.0)),
+                cop_curve=CopCurve.from_config(d), cop_now=self.cop_now(eid), heat_per_kw_now=self.heat_per_kw_now(eid),
                 current_temp=self._read_float(d.get(CONF_ROOM_TEMP_SENSOR)) or 20.0,
                 oot_temp=self._read_float(d.get(CONF_OOT_TEMP_ENTITY)) or 10.0,
                 target_temps_72h=[comfort if m else eco for m in mask],
@@ -4191,6 +4253,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "insulation": str(cfg.get("insulation") or ""),
                 "devices": [{"entry_id": e, "name": self.device_entries[e].title,
                              "heating_coefficient": float(self.device_cfg(e).get(CONF_HEATING_COEFFICIENT, 1.0)),
+                             "cop_now": self.cop_now(e),
                              "heater_kind": self.device_cfg(e).get(CONF_HEATER_KIND, HEATER_ON_OFF)} for e in devs],
                 "room_temp": round(sum(temps) / len(temps), 2) if temps else None,
                 "floor": self.zone_is_floor(zid),                        # 2.22.0
@@ -5571,8 +5634,8 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             await self._async_watch_climate_modes(now)
         except Exception:  # noqa: BLE001 – never stop the learning loop
             _LOGGER.exception("Heater mode / fan watch failed")
-        t_out = self._read_float(self._hub_cfg().get(CONF_OUTDOOR_TEMP_SENSOR))
-        t_out = 5.0 if t_out is None else t_out
+        self.sync_cop_tables()
+        t_out = self.outdoor_now()
         for zid, zone in self.zones.items():
             zone_devs = [eid for eid in self.device_entries if self.device_cfg(eid).get(CONF_ZONE_ID) == zid]
             temps = [self._read_float(self.device_cfg(e).get(CONF_ROOM_TEMP_SENSOR)) for e in zone_devs]
@@ -5609,7 +5672,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # heater read once per step is 0 or full power by chance, which teaches the model nonsense
             powers = [self.device_power(e) for e in zone_devs]
             acc = self._zone_power_acc.setdefault(zid, [0.0, 0, False])
-            acc[0] += sum(kw * float(self.device_cfg(e).get(CONF_HEATING_COEFFICIENT, 1.0))
+            acc[0] += sum(kw * self.heat_per_kw_now(e)
                           for e, (kw, _src) in zip(zone_devs, powers))
             acc[1] += 1
             # 2.21.1: "assumed" power (no power sensor, no heating/idle from the device) is what the
@@ -5703,9 +5766,12 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         planned cycle or by normal operation (the slow loop counts both the same way)?"""
         iso = self.store.data.get("legionella_last_ok", {}).get(eid)
         last = dt_util.parse_datetime(iso) if iso else None
-        return {"legionella_interval_days": HOTWATER_LEGIONELLA_INTERVAL_DAYS,
-                "legionella_ok": last is not None
-                and (now or dt_util.now()) - last < timedelta(days=HOTWATER_LEGIONELLA_INTERVAL_DAYS)}
+        ok = last is not None and (now or dt_util.now()) - last < timedelta(days=HOTWATER_LEGIONELLA_INTERVAL_DAYS)
+        # 2.30.0: without a thermometer only cycles that Power Controller runs itself can be seen
+        seen = bool(self.device_cfg(eid).get(CONF_WATER_TEMP_SENSOR) if eid in self.device_entries else False) \
+            or bool(self.committed.get(eid))
+        return {"legionella_interval_days": HOTWATER_LEGIONELLA_INTERVAL_DAYS, "legionella_ok": ok,
+                "legionella_overdue": seen and not ok}
 
     def device_attributes(self, eid: str) -> dict[str, Any]:
         """Single attribute contract used by sensor.pc_<slug>_plan and the Lovelace cards.
@@ -5762,7 +5828,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                      "current_temp": cfg_value(CONF_ROOM_TEMP_SENSOR), "comfort_temp": cfg_value(CONF_COMFORT_TEMP_ENTITY),
                      "eco_temp": cfg_value(CONF_ECO_TEMP_ENTITY), "comfort_during": d.get(CONF_COMFORT_DURING),
                      "temp_offset": self.temp_offset.get(eid, 0.0),
-                     "heater_kind": d.get(CONF_HEATER_KIND, HEATER_ON_OFF),
+                     "heater_kind": d.get(CONF_HEATER_KIND, HEATER_ON_OFF), "cop_now": self.cop_now(eid),
                      "floor_sensor_mode": self.is_floor(eid), "air_temp": self.air_temp_c(eid) if self.is_floor(eid) else None,
                      "target_now": self.target_now(eid, now),
                      "window_hold": bool(self._window_hold_dev.get(eid)) and bool(committed)}

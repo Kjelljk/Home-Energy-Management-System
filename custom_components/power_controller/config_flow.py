@@ -138,6 +138,7 @@ from .const import (
     SENSOR_STALE_DEFAULT_S,
 )
 from .external_heat import OTHER_HEAT_EMPTY, OTHER_HEAT_NONE, OTHER_HEAT_PAUSE
+from .heat_pump import COP_POINTS
 from .overload import OAParams
 from .occupancy import DEFAULT_COMFORT_DURING, ROOM_BEDROOM, ROOM_LIVING, WEEKDAY_KEYS
 from .grid_tariff import (
@@ -460,6 +461,8 @@ def _device_schema(
                 vol.Optional(CONF_FLOOR_SENSOR_MODE, default=bool(d.get(CONF_FLOOR_SENSOR_MODE, False))): bool,
                 _opt(CONF_AIR_TEMP_SENSOR, d): selector.EntitySelector(selector.EntitySelectorConfig(domain="sensor")),
                 vol.Optional(CONF_HEATING_COEFFICIENT, default=d.get(CONF_HEATING_COEFFICIENT, 1.0)): float,
+                # 2.30.0: COP table of a heat pump (all optional)
+                **{_opt(key, d): _num(1, 10, 0.01) for key in COP_POINTS},
                 # 2.18.0: normal mode / fan while controlled (empty = never changed by Power Controller)
                 vol.Optional(CONF_CONTROL_HVAC_MODE, description={"suggested_value": d.get(CONF_CONTROL_HVAC_MODE, "heat")}): str,
                 vol.Optional(CONF_CONTROL_FAN_MODE, description={"suggested_value": d.get(CONF_CONTROL_FAN_MODE, "auto")}): str,

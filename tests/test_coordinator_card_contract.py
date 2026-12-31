@@ -2713,7 +2713,7 @@ def test_v2270_acknowledge_from_phone_and_panel(coordinator):
 def test_v2270_legionella_symbol(coordinator):
     c = coordinator
     c.store.data["legionella_last_ok"] = {"T": (NOW - timedelta(days=6)).isoformat()}
-    assert c.legionella_status("T") == {"legionella_interval_days": 7, "legionella_ok": True}
+    assert c.legionella_status("T") == {"legionella_interval_days": 7, "legionella_ok": True, "legionella_overdue": False}
     c.store.data["legionella_last_ok"]["T"] = (NOW - timedelta(days=7)).isoformat()
     assert c.legionella_status("T")["legionella_ok"] is False
     assert c.legionella_status("never")["legionella_ok"] is False
