@@ -14,6 +14,9 @@ The number of switchings per hour and per day can be limited: blocks then become
 is owed, every minute the cable is on pays it back. So a cable that was held off, or whose block was moved
 by a new plan, gets the same hours – in fewer, longer blocks – and the switching limit is never exceeded:
 the cable is only switched on when there is a switching left to switch it off again.
+
+2.30.2: only the plan's and the thermostat's switchings count. When the limiter (capacity step, fuse) cuts a cable
+and lets it on again, that is a pause within the block: free, never refused, and the block goes on afterwards.
 """
 from __future__ import annotations
 
@@ -118,7 +121,7 @@ def overdue_h(fraction: float, block_h: float) -> float:
 
 
 def wants_heat(fraction: float, owed_h: float, planned_on: bool, block_h: float, on_h: float | None) -> bool:
-    """2.30.1: a cable without a pipe thermometer. ``on_h``: hours since it was switched on, None = off.
+    """2.30.1: a cable without a pipe thermometer. ``on_h``: hours this block has heated, None = no block running.
     Off -> on in its planned block when heat is owed, or as soon as heat is overdue. On -> off when a whole
     block is done and nothing is owed any more (short blocks would use up the switchings)."""
     f = float(fraction)

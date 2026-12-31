@@ -87,7 +87,8 @@ records **plan vs. actual** and runs the **Norgespris vs. spot** shadow evaluati
   after 2 hours without a temperature the heater goes into hot-water safe mode and heats.
 - **Pipe heating** (2.25.0): a frost-protection cable – a thermostat with a pipe sensor, otherwise
   hours per day from outdoor temperature and wind in blocks spread over the day, within the
-  switching limits per hour and day. Heat that was held back is given later (2.30.1).
+  switching limits per hour and day. Heat that was held back is given later (2.30.1). Only planned
+  switchings count, not the grid limiter's (2.30.2).
 - **One room, one model** (2.30.1): all heaters of a room share one temperature model, also a heat pump
   and a floor heater with a floor sensor.
 - **Primary residence or cabin** (2.26.0): the order of Departure / Arrival follows how the house is used, and

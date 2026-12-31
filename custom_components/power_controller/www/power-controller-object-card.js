@@ -12,7 +12,7 @@
  * Styling: only Home Assistant theme variables – follows the active (custom) theme.
  * No external dependencies.
  */
-const PC_CARD_VERSION = "2.30.1";
+const PC_CARD_VERSION = "2.30.2";
 
 const PC_STATUS = {
   running: { label: "Running", color: "var(--success-color, #43a047)", pulse: true },
@@ -354,8 +354,11 @@ class PowerControllerObjectCard extends HTMLElement {
     }
     if (t === "pipe_heating") {      // 2.25.0
       const lim = (n, m) => `${n ?? 0}${m ? ` of ${m}` : ""}`;
-      const sw = `switchings ${lim(a.pipe_switches_hour, a.pipe_max_switch_hour)} this hour · ${lim(a.pipe_switches_day, a.pipe_max_switch_day)} today`;
-      const warn = a.pipe_critical ? `<b>Below ${pcNum(a.pipe_critical_c)} °C</b> · ` : a.pipe_held ? `<b>Held ${pcEsc(a.pipe_held)} – switching limit</b> · ` : "";
+      const byLim = pcNum(a.pipe_limiter_day) ?? 0;      // 2.30.2: the limiter's switchings are not counted
+      const sw = `planned switchings ${lim(a.pipe_switches_hour, a.pipe_max_switch_hour)} this hour · ${lim(a.pipe_switches_day, a.pipe_max_switch_day)} today${byLim ? ` (+${byLim} by the limiter, not counted)` : ""}`;
+      const back = a.pipe_back_at ? new Date(a.pipe_back_at) : null;
+      const cut = back ? `<b>Paused by the limiter</b> – on again ${back > new Date() ? `at <b>${pcHHMM(back)}</b> at the earliest` : "when there is room"} · ` : "";
+      const warn = a.pipe_critical ? `<b>Below ${pcNum(a.pipe_critical_c)} °C</b> · ` : a.pipe_held ? `<b>Held ${pcEsc(a.pipe_held)} – switching limit</b> · ` : cut;
       if (a.pipe_mode === "thermostat") return `${warn}Thermostat: on below <b>${pcNum(a.pipe_on_c)} °C</b>, off above <b>${pcNum(a.pipe_off_c)} °C</b> · ${sw}`;
       const nc = a.pipe_next_change ? ` · ${a.pipe_want_on ? "off" : "on"} at <b>${pcHHMM(new Date(a.pipe_next_change))}</b>` : "";
       const bl = pcNum(a.pipe_block_min), owed = pcNum(a.pipe_owed_h) ?? 0;      // 2.30.1

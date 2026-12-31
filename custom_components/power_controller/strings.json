@@ -137,8 +137,8 @@
           "pipe_critical_c": "Pipe heating: critical pipe temperature – warning if the cable is held off [°C]",
           "pipe_hours_table": "Pipe heating without a pipe sensor: hours per day by outdoor temperature (°C:hours, e.g. 5:0, 0:2, -5:6, -10:12, -15:24)",
           "pipe_wind_factor": "Pipe heating: wind makes it colder by this many °C per m/s",
-          "pipe_max_switch_hour": "Pipe heating: most switchings per hour (0 = no limit)",
-          "pipe_max_switch_day": "Pipe heating: most switchings per day (0 = no limit)",
+          "pipe_max_switch_hour": "Pipe heating: most planned switchings per hour (0 = no limit)",
+          "pipe_max_switch_day": "Pipe heating: most planned switchings per day (0 = no limit)",
           "tank_volume_l": "Tank Volume [l]",
           "legionella_temp_c": "Legionella: the water counts as treated at this temperature [°C] (below 60 °C does not kill legionella reliably)",
           "legionella_hold_min": "Legionella: how long the temperature must be kept [min] (0 = reaching it is enough). A tank that gets there in normal use needs no separate cycle"
@@ -151,7 +151,9 @@
           "zone_id": "All heaters in the same room must have the same zone. They share one temperature model.",
           "comfort_temp_entity": "The temperature this heater's own sensor should reach. For floor heating with a floor sensor this is a FLOOR temperature, so use another helper than the heat pump does.",
           "eco_temp_entity": "The lowered temperature, measured by the same sensor as comfort.",
-          "enable_pi_governor": "For a heat pump that measures at the indoor unit, where the reading is often wrong, e.g. while defrosting. Power Controller adjusts the setpoint until the temperature sensor above reaches the target. Not for floor heating with a floor sensor."
+          "enable_pi_governor": "For a heat pump that measures at the indoor unit, where the reading is often wrong, e.g. while defrosting. Power Controller adjusts the setpoint until the temperature sensor above reaches the target. Not for floor heating with a floor sensor.",
+          "pipe_max_switch_hour": "Spares the relay. Counts switchings by the plan or the thermostat, on and off as one each. When the grid limiter (capacity step, fuse) switches the cable off and on again, that is not counted.",
+          "pipe_max_switch_day": "As above, for the last 24 hours. With 10 the cable heats in at most 5 planned periods a day."
         }
       }
     },
@@ -251,8 +253,8 @@
           "pipe_critical_c": "Pipe heating: critical pipe temperature – warning if the cable is held off [°C]",
           "pipe_hours_table": "Pipe heating without a pipe sensor: hours per day by outdoor temperature (°C:hours, e.g. 5:0, 0:2, -5:6, -10:12, -15:24)",
           "pipe_wind_factor": "Pipe heating: wind makes it colder by this many °C per m/s",
-          "pipe_max_switch_hour": "Pipe heating: most switchings per hour (0 = no limit)",
-          "pipe_max_switch_day": "Pipe heating: most switchings per day (0 = no limit)",
+          "pipe_max_switch_hour": "Pipe heating: most planned switchings per hour (0 = no limit)",
+          "pipe_max_switch_day": "Pipe heating: most planned switchings per day (0 = no limit)",
           "other_heat": "Other heat source in the room, e.g. a fireplace (Power Controller must not mistake its heat for the heaters')",
           "tank_volume_l": "Tank Volume [l]",
           "legionella_temp_c": "Legionella: the water counts as treated at this temperature [°C] (below 60 °C does not kill legionella reliably)",
@@ -266,7 +268,9 @@
           "zone_id": "All heaters in the same room must have the same zone. They share one temperature model.",
           "comfort_temp_entity": "The temperature this heater's own sensor should reach. For floor heating with a floor sensor this is a FLOOR temperature, so use another helper than the heat pump does.",
           "eco_temp_entity": "The lowered temperature, measured by the same sensor as comfort.",
-          "enable_pi_governor": "For a heat pump that measures at the indoor unit, where the reading is often wrong, e.g. while defrosting. Power Controller adjusts the setpoint until the temperature sensor above reaches the target. Not for floor heating with a floor sensor."
+          "enable_pi_governor": "For a heat pump that measures at the indoor unit, where the reading is often wrong, e.g. while defrosting. Power Controller adjusts the setpoint until the temperature sensor above reaches the target. Not for floor heating with a floor sensor.",
+          "pipe_max_switch_hour": "Spares the relay. Counts switchings by the plan or the thermostat, on and off as one each. When the grid limiter (capacity step, fuse) switches the cable off and on again, that is not counted.",
+          "pipe_max_switch_day": "As above, for the last 24 hours. With 10 the cable heats in at most 5 planned periods a day."
         }
       },
       "hub_settings": {

@@ -172,6 +172,7 @@ from .const import (
     MIN_OCPP_COMMAND_INTERVAL_S,
     MIN_HOTWATER_RELAY_SECONDS,
     MIN_RELAY_SWITCH_SECONDS,
+    PIPE_LIMITER_PAUSE_S,
     PIPE_MIN_SWITCH_S,
     RELAY_BACKOFF_S,
     RELAY_FOREIGN_MAX,
@@ -400,6 +401,9 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._pipe_tick: dict[str, datetime] = {}
         self._pipe_on_since: dict[str, datetime] = {}
         self._pipe_behind_since: dict[str, datetime] = {}
+        # 2.30.2: cut by the limiter within a block: (since, hours the block had heated); its switchings, not counted
+        self._pipe_cut: dict[str, tuple[datetime, float]] = {}
+        self._pipe_limiter_ts: dict[str, list[datetime]] = {}
         self.committed: dict[str, bool] = {}
         self.priority_now: dict[str, bool] = {}
         self.plan_priority: dict[str, int] = {}
@@ -977,8 +981,13 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         sig = rt.get("booking_sig")
         self._booking_sig = tuple(sig) if isinstance(sig, list) else None
         self.booking_override = bool(rt.get("booking_override", False))
-        for k, v in (rt.get("pipe_switches") or {}).items():
-            self._pipe_switch_ts[k] = [t for t in (_dt(x) for x in v or []) if t is not None]
+        if "pipe_limiter_switches" in rt:            # before 2.30.2 the count held the limiter's switchings too: start again
+            for key, store in (("pipe_switches", self._pipe_switch_ts), ("pipe_limiter_switches", self._pipe_limiter_ts)):
+                for k, v in (rt.get(key) or {}).items():
+                    store[k] = [t for t in (_dt(x) for x in v or []) if t is not None]
+        for k, v in (rt.get("pipe_cut") or {}).items():
+            if (since := _dt(v[0])) is not None:
+                self._pipe_cut[k] = (since, float(v[1]))
         self._pipe_owed.update({k: float(v) for k, v in (rt.get("pipe_owed") or {}).items()})
         self.committed.update({k: bool(v) for k, v in rt.get("committed", {}).items()})
         self.ev_manual_a.update({k: int(v) for k, v in (rt.get("ev_manual_a") or {}).items() if v})
@@ -1068,6 +1077,8 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "occupancy_sched_last": self._occ_sched_last,
             "booking_override": self.booking_override,
             "pipe_switches": {k: [t.isoformat() for t in v] for k, v in self._pipe_switch_ts.items() if v},
+            "pipe_limiter_switches": {k: [t.isoformat() for t in v] for k, v in self._pipe_limiter_ts.items() if v},
+            "pipe_cut": {k: [since.isoformat(), round(h, 3)] for k, (since, h) in self._pipe_cut.items()},
             "pipe_owed": {k: round(v, 3) for k, v in self._pipe_owed.items()},
             "committed": dict(self.committed),
             "ev_manual_a": dict(self.ev_manual_a),
@@ -1904,19 +1915,26 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         i = max(0, int((now - self.plan_start).total_seconds() // 900))
         return i < len(q) and bool(q[i])
 
+    def _pipe_block_h(self, eid: str, is_on: bool, now: datetime) -> float | None:
+        """Hours the running heating block has heated; None = no block. A cut by the limiter does not end it."""
+        if is_on:
+            return (now - self._pipe_on_since.get(eid, now)).total_seconds() / 3600.0
+        cut = self._pipe_cut.get(eid)
+        return cut[1] if cut else None
+
     def pipe_wants_on(self, eid: str, d: dict, now: datetime) -> bool:
+        """What the plan / the thermostat wants – 2.30.2: whatever the limiter does meanwhile."""
         pipe_c, pc = self.pipe_temp(d), self.pipe_cfg(d)
         st = self.hass.states.get(d.get(CONF_TARGET_ENTITY) or "")
-        is_on = bool(st and st.state == "on")
+        on_h = self._pipe_block_h(eid, bool(st and st.state == "on"), now)
         if pipe_c is not None:
-            return pipe_heating.thermostat(pipe_c, is_on, pc["on_c"], pc["off_c"])
+            return pipe_heating.thermostat(pipe_c, on_h is not None, pc["on_c"], pc["off_c"])
         # 2.30.1: the plan says when, the account of heat owed says how long
         f = self.pipe_fractions(d)[0][0]
         owed = self._pipe_owed.get(eid, 0.0)
-        on_h = (now - self._pipe_on_since.get(eid, now)).total_seconds() / 3600.0 if is_on else None
         want = pipe_heating.wants_heat(f, owed, self.pipe_planned_on(eid, d, now),
                                        pipe_heating.block_hours(f, pc["max_hour"], pc["max_day"]), on_h)
-        if is_on and not want and f > 0 and owed > -pipe_heating.PREPAID_MAX_H:
+        if on_h is not None and not want and f > 0 and owed > -pipe_heating.PREPAID_MAX_H:
             return not pipe_heating.may_pause(self._pipe_switch_ts.get(eid, []), now, -owed / f, pc["max_hour"], pc["max_day"])
         return want
 
@@ -1927,9 +1945,13 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         last, self._pipe_tick[eid] = self._pipe_tick.get(eid), now
         if not is_on:
             self._pipe_on_since.pop(eid, None)
-        elif eid not in self._pipe_on_since:         # after a restart: when Power Controller switched it on
-            times = self._pipe_switch_ts.get(eid) or [now]
-            self._pipe_on_since[eid] = times[-1] if last is None else now
+        elif eid not in self._pipe_on_since:
+            cut = self._pipe_cut.pop(eid, None)
+            if cut:                                  # 2.30.2: on again after the limiter: the block goes on
+                self._pipe_on_since[eid] = now - timedelta(hours=cut[1])
+            else:                                    # after a restart: when Power Controller switched it on
+                times = self._pipe_switch_ts.get(eid) or [now]
+                self._pipe_on_since[eid] = times[-1] if last is None else now
         if self.pipe_temp(d) is not None or not self.committed.get(eid):
             self._pipe_owed.pop(eid, None)
             self._pipe_behind_since.pop(eid, None)
@@ -1954,16 +1976,22 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             d = self.device_cfg(eid)
             if d.get(CONF_DEVICE_TYPE) != DeviceType.PIPE_HEATING:
                 continue
-            self._pipe_switch_ts[eid] = pipe_heating.prune(self._pipe_switch_ts.get(eid, []), now)
+            for store in (self._pipe_switch_ts, self._pipe_limiter_ts):
+                store[eid] = pipe_heating.prune(store.get(eid, []), now)
             self._pipe_account(eid, d, now)
             self._pipe_want[eid] = self.pipe_wants_on(eid, d, now)
+            if not self.committed.get(eid) or not (self._pipe_want[eid] or self.priority_now.get(eid)):
+                self._pipe_cut.pop(eid, None)             # the block is over: the next start is a planned one
             st = self.hass.states.get(d.get(CONF_TARGET_ENTITY) or "")
             if self.pipe_critical(d) and not (st and st.state == "on"):
                 self._pipe_crit_since.setdefault(eid, now)
             else:
                 self._pipe_crit_since.pop(eid, None)
 
-    async def _actuate_pipe(self, now: datetime, eid: str, d: dict, entity: str, allowed: bool) -> None:
+    async def _actuate_pipe(self, now: datetime, eid: str, d: dict, entity: str, allowed: bool, blocked: bool = False) -> None:
+        """``blocked``: the cable should heat, but the limiter has no room for it. 2.30.2: switching it off for that,
+        and on again afterwards, does not count against the switching limits and is not refused by them. Such a cut
+        lasts PIPE_LIMITER_PAUSE_S or more, so a load right at the limit does not make the relay chatter."""
         st = self.hass.states.get(entity)
         if st is None or st.state in ("unknown", "unavailable"):
             return
@@ -1975,21 +2003,35 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         pc = self.pipe_cfg(d)
         crit = self.pipe_critical(d)
         overload = self.warning_active and not allowed
+        cut = self._pipe_cut.get(eid)
+        limiter = cut is not None if allowed else blocked
         if not overload and not (allowed and crit):
             if self.relay_backed_off(eid, now):
                 return
             if not self._can_switch(eid, now, PIPE_MIN_SWITCH_S):
                 return
-            if not pipe_heating.may_switch(self._pipe_switch_ts.get(eid, []), now, pc["max_hour"], pc["max_day"], on=allowed):
+            if limiter:
+                self._pipe_held.pop(eid, None)
+                if allowed and now < self._pipe_back_at(eid):
+                    return
+            elif not pipe_heating.may_switch(self._pipe_switch_ts.get(eid, []), now, pc["max_hour"], pc["max_day"], on=allowed):
                 self._pipe_held[eid] = "on" if is_on else "off"     # the switching limit is used up
                 return
         domain = entity.split(".", 1)[0]
-        if await self._safe_call(domain, "turn_on" if allowed else "turn_off", {"entity_id": entity}):
+        text = None if not limiter else "switched on – there is room again" if allowed else "switched off – power is limited"
+        if await self._safe_call(domain, "turn_on" if allowed else "turn_off", {"entity_id": entity}, text=text):
             self._last_switch_ts[eid] = now
             self._relay_cmd[eid] = ("on" if allowed else "off", now)
-            self._pipe_switch_ts.setdefault(eid, []).append(now)
+            (self._pipe_limiter_ts if limiter else self._pipe_switch_ts).setdefault(eid, []).append(now)
+            if limiter and not allowed:
+                self._pipe_cut[eid] = (now, self._pipe_block_h(eid, True, now) or 0.0)
             self._pipe_held.pop(eid, None)
             self.schedule_save()              # the count must survive a power cut
+
+    def _pipe_back_at(self, eid: str) -> datetime | None:
+        """2.30.2: a cable the limiter has cut: the earliest time it comes on again."""
+        cut = self._pipe_cut.get(eid)
+        return cut[0] + timedelta(seconds=PIPE_LIMITER_PAUSE_S) if cut else None
 
     def pipe_attributes(self, eid: str, d: dict, now: datetime) -> dict[str, Any]:
         """Card / panel: how the cable is run and why."""
@@ -2000,7 +2042,8 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         i0 = max(0, int((now - self.plan_start).total_seconds() // 900)) if self.plan_start else 0
         nxt, f, owed = None, frac[0] if frac else 0.0, self._pipe_owed.get(eid, 0.0)
         block = pipe_heating.block_hours(f, pc["max_hour"], pc["max_day"])
-        since = self._pipe_on_since.get(eid)
+        since, back = self._pipe_on_since.get(eid), self._pipe_back_at(eid)
+        st = self.hass.states.get(d.get(CONF_TARGET_ENTITY) or "")
         steady = bool(self._pipe_want.get(eid)) == (since is not None)      # else: held, changes as soon as it may
         if steady and since is not None and f < 0.999:            # on: until the block is done and nothing is owed
             left = block - (now - since).total_seconds() / 3600.0
@@ -2025,6 +2068,8 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "pipe_switches_hour": pipe_heating.switches_within(times, now, 3600),
                 "pipe_switches_day": pipe_heating.switches_within(times, now, 86400),
                 "pipe_max_switch_hour": pc["max_hour"], "pipe_max_switch_day": pc["max_day"],
+                "pipe_limiter_day": pipe_heating.switches_within(self._pipe_limiter_ts.get(eid, []), now, 86400),
+                "pipe_back_at": back.isoformat() if back and not (st and st.state == "on") else None,
                 "runtime_today_h": round(self._day_runtime_h.get(eid, 0.0), 2)}
 
     def room_type(self, eid: str) -> str:
@@ -4146,7 +4191,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         elif dtype == DeviceType.SWITCH:
             await self._actuate_switch(now, eid, target, allowed, force=self.warning_active and not allowed)
         elif dtype == DeviceType.PIPE_HEATING:
-            await self._actuate_pipe(now, eid, d, target, allowed)
+            await self._actuate_pipe(now, eid, d, target, allowed, blocked)
 
     def _climate_setpoint(self, entity_id: str | None) -> float | None:
         st = self.hass.states.get(entity_id) if entity_id else None
@@ -5039,6 +5084,8 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             rec.update(state=st.state if st else None, runtime_h=self._day_runtime_h.get(eid, 0.0),
                        pipe_c=self.pipe_temp(d), want=self._pipe_want.get(eid), held=self._pipe_held.get(eid),
                        switches_h=pipe_heating.switches_within(self._pipe_switch_ts.get(eid, []), now, 3600),
+                       limiter_h=pipe_heating.switches_within(self._pipe_limiter_ts.get(eid, []), now, 3600),
+                       cut=eid in self._pipe_cut or None,
                        owed_h=round(self._pipe_owed.get(eid, 0.0), 2))
         return {k: v for k, v in rec.items() if v is not None}
 
