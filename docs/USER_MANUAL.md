@@ -370,7 +370,7 @@ optimiser – the rest of the house is planned around it.
 | Outdoor temperature at the pipe (optional) | moves the hub's outdoor forecast by the difference (e.g. a cold crawl space); else the colder of the hub's weather entity and outdoor sensor now (2.29.3), and the weather forecast ahead |
 | Hours per day table | **without** a pipe sensor (or when it has not reported for 3 h): hours per day by outdoor temperature, as `°C:hours` pairs – default `5:0, 0:2, -5:6, -10:12, -15:24`, straight lines between them |
 | Wind factor | wind makes it colder by this many °C per m/s (default 0.3; from the hub's weather forecast) |
-| Most switchings per hour / per day | 0 = no limit (defaults 4 and 48). On and off count as one each. A low limit spares the relay: with 10 per day the cable heats in at most 5 longer periods |
+| Most planned switchings per hour / per day | 0 = no limit (defaults 4 and 48). On and off count as one each. A low limit spares the relay: with 10 per day the cable heats in at most 5 longer periods. Switchings by the grid limiter are not counted (2.30.2) |
 | Critical pipe temperature | below this with the cable off for 5 minutes: notification *Water pipe near freezing* (1 °C) |
 
 **Without a pipe sensor** the hours become **15-minute blocks spread evenly over the day**: 2 h is 8
@@ -383,6 +383,11 @@ back, the missing hours are given later. The switching limit is not exceeded for
 a switching left to switch it off again. If no switching is left to come back on, it stays on a little longer instead, and the next pause gets
 longer. The card shows how far behind it is when that is an hour or more. If it is held off and falls well behind for an hour, you
 get the notification *Water pipe near freezing*.
+
+**The grid limiter (2.30.2).** When there is no room under the capacity step or the fuse, the cable is switched off, and on again
+when there is room. These switchings are not counted, and the switching limits never stop them. The heating period goes on where it was
+cut, and the missing time is given afterwards. A cut lasts at least 10 minutes, to spare the relay when the load is right at
+the limit. The card shows *Paused by the limiter* and how many switchings the limiter has made in the last 24 hours.
 
 **With a pipe sensor** the thermostat decides. A pipe below the critical temperature may always be
 switched **on**, even when the switching limit is used up. The capacity step is never exceeded for it.

@@ -1,5 +1,19 @@
 # Changelog
 
+## 2.30.2
+
+### Changed
+- **Heating cable: only planned switchings count** against *most switchings per hour / per day*. When the grid limiter (capacity
+  step or fuse) switches a cable off, and on again when there is room, that is no longer counted. The limiter is never stopped by the
+  switching limit either: before, a cable that had used up its switchings stayed on although there was no room for it.
+- **The heating period goes on after a cut:** the cable comes back and finishes its period, also when the planned quarter is over. With
+  a pipe thermometer it heats on to the *switch off above* temperature.
+- **A cut lasts at least 10 minutes,** so that a load right at the limit does not switch the relay on and off every minute. A
+  pipe measured below its critical temperature does not wait.
+- The card shows the planned switchings, the limiter's switchings (not counted), and *Paused by the limiter* with the earliest time
+  the cable comes on again.
+- The count starts from zero once after the update, because the old count held both kinds.
+
 ## 2.30.1
 
 ### Fixed

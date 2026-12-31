@@ -82,7 +82,7 @@ def _cable(c, hours, max_hour=4, max_day=10, days=2, blocked=lambda t: False, st
     c.pipe_fractions = lambda d: (frac, [-3.0] * 72)
     d, clock, switched = c.device_cfg("P"), {}, []
 
-    async def call(domain, service, data, blocking=False):
+    async def call(domain, service, data, **_k):
         st.state, st.last_changed = ("on" if service == "turn_on" else "off"), clock["t"]
         switched.append(clock["t"])
         return True
@@ -95,14 +95,18 @@ def _cable(c, hours, max_hour=4, max_day=10, days=2, blocked=lambda t: False, st
     t = CNOW.replace(hour=0, minute=0)
     plan(t)
     on, loop = [], asyncio.new_event_loop()
+    c.sim = []                                     # (time, on, wants heat, no room, planned / limiter switching)
     try:
         for i in range(days * 86400 // step_s):
             clock["t"] = t
             if t.minute == 59 and t.second == 0:
                 plan(t + timedelta(minutes=1))
             c._update_pipes(t)
-            loop.run_until_complete(c._actuate_pipe(t, "P", d, "switch.cable", bool(c._pipe_want["P"]) and not blocked(t)))
+            want, full = bool(c._pipe_want["P"]), blocked(t)
+            loop.run_until_complete(c._actuate_pipe(t, "P", d, "switch.cable", want and not full, want and full))
             on.append(st.state == "on")
+            kind = next((k for k, x in (("planned", c._pipe_switch_ts), ("limiter", c._pipe_limiter_ts)) if x["P"][-1:] == [t]), None)
+            c.sim.append((t, on[-1], want, full, kind))
             t += timedelta(seconds=step_s)
     finally:
         loop.close()

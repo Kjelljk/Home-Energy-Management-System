@@ -12,7 +12,7 @@ except ImportError:
 
 DOMAIN = "power_controller"
 
-VERSION = "2.30.1"  # keep in sync with manifest.json (used for frontend cache busting)
+VERSION = "2.30.2"  # keep in sync with manifest.json (used for frontend cache busting)
 
 
 PLATFORMS: list[str] = [
@@ -267,6 +267,7 @@ CONF_PIPE_WIND_FACTOR = "pipe_wind_factor"          # °C colder per m/s of wind
 CONF_PIPE_MAX_SWITCH_HOUR = "pipe_max_switch_hour"  # 0 = no limit
 CONF_PIPE_MAX_SWITCH_DAY = "pipe_max_switch_day"    # 0 = no limit
 PIPE_MIN_SWITCH_S = 60                              # never two switchings of a cable within a minute
+PIPE_LIMITER_PAUSE_S = 600                          # 2.30.2: cut by the limiter: off at least this long (its switchings are not counted)
 
 # Config keys - EV Charger
 CONF_EV_AVAILABILITY_SWITCH = "ev_availability_switch"
