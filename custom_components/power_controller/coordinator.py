@@ -3198,7 +3198,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     facts["hotwater"].append({"name": name, "safe_mode": self.hotwater_safe_mode(eid, now),
                                               # 2.30.0: normal while away, so only the card says it then
                                               "legionella_due": self.mode != GridMode.AWAY
-                                              and self.legionella_status(eid, now)["legionella_overdue"]})
+                                              and self.legionella_status(eid, now)["legionella_warn"]})
             except Exception:  # noqa: BLE001 – the status text must never break the loop
                 _LOGGER.debug("Status text: %s skipped", eid, exc_info=True)
         return build_status(facts, now)
@@ -5738,8 +5738,8 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if self._legionella_high_minutes[eid] >= max(1.0, need):
                 last = self.store.data.setdefault("legionella_last_ok", {}).get(eid)
                 last_ts = dt_util.parse_datetime(last) if last else None
+                # 2.30.0: stays met for as long as the tank stays hot; the days count from when it cools
                 self.store.data["legionella_last_ok"][eid] = now.isoformat()
-                self._legionella_high_minutes[eid] = 0.0
                 if last_ts is None or now - last_ts > timedelta(hours=12):     # not again and again in a hot tank
                     self.hass.async_create_task(self.async_run_planner())
         self.schedule_save()
@@ -5784,7 +5784,8 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         since = self.legionella_from(eid)
         late = since is not None and (now or dt_util.now()) - since >= timedelta(days=HOTWATER_LEGIONELLA_WARN_DAYS)
         return {"legionella_interval_days": HOTWATER_LEGIONELLA_INTERVAL_DAYS, "legionella_ok": ok,
-                "legionella_warn_days": HOTWATER_LEGIONELLA_WARN_DAYS, "legionella_overdue": seen and late}
+                "legionella_warn_days": HOTWATER_LEGIONELLA_WARN_DAYS, "legionella_overdue": late,
+                "legionella_warn": seen and late, "legionella_seen": seen}
 
     def device_attributes(self, eid: str) -> dict[str, Any]:
         """Single attribute contract used by sensor.pc_<slug>_plan and the Lovelace cards.

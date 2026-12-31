@@ -195,14 +195,16 @@ when the stored heat cannot last until the next cheap hours. So the tank is ofte
 the afternoon – that is intended. A legionella cycle is planned when the tank has not been treated in the last
 7 days. Normal operation counts too: a tank that reaches the legionella temperature by itself gets no extra cycle.
 
-A green **shield** on the water heater's card (2.27.0) means the tank has been at 70 °C for two hours within the
-last 7 days – by a planned cycle or by normal operation. Point at it to see when. Without a temperature
-sensor only the planned cycle counts, judged by the element's power.
+The water heater's card always shows a **shield**. Point at it to see how long ago the legionella criteria were last met, by a
+planned cycle or by normal operation. Every time they are met, the count starts again from zero.
 
-A **red shield** (2.30.0) means that this has not happened in the last 8 days. A new cycle is planned when 7 days have
-passed and gets day 7 to run; meanwhile there is no shield. A new tank gets a day for its first cycle. With the red shield,
-the status text also says to wait with using hot water while you are *Home* or *Arriving*. While *Away* no cycle runs, and only the card shows it. A tank that is not committed and has no
-thermometer gets no warning, as Power Controller cannot know.
+- **Green:** day 0 to 7. When 7 days have passed a new cycle is planned, and it has day 7 to run.
+- **Red** (2.30.0): more than 8 days without the criteria being met. The status text then also says to wait with using hot water
+  while you are *Home* or *Arriving*. While *Away* no cycle runs, and only the card shows it.
+
+A new tank is green for its first day, while its first cycle is due. Without a temperature sensor only the planned cycle
+counts, judged by the element's power. If the tank is also not committed, Power Controller cannot know: the shield turns red
+after the first day, but the status text says nothing.
 
 If the tank sensor has been silent for 30 minutes you get a warning. After 2 hours without a
 temperature the heater goes into **hot-water safe mode** and heats, so you are never without hot water.

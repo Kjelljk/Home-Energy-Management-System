@@ -104,7 +104,8 @@ def test_legionella_warning(coordinator):  # noqa: F811
         c.mode = mode
         assert c.legionella_status(eid, CNOW)["legionella_overdue"] and says() is text
     c.mode, c.committed[eid] = GridMode.HOME, False         # nothing that could tell: no warning
-    assert not c.legionella_status(eid, CNOW)["legionella_overdue"] and not says()
+    st = c.legionella_status(eid, CNOW)
+    assert st["legionella_overdue"] and not st["legionella_warn"] and not says()        # red on the card only
     c.committed[eid] = True
     del last[eid]                                           # a new tank: due at once, a day before the warning
     assert not says()
@@ -113,6 +114,36 @@ def test_legionella_warning(coordinator):  # noqa: F811
         assert c.legionella_status(eid, CNOW)["legionella_overdue"] is late and says() is late
     line = build_status({"hotwater": [{"name": "Varmtvatn", "legionella_due": True}]}, CNOW)[0]
     assert line["level"] == "alarm" and "vent med å bruke varmtvatn" in line["text"]
+
+
+def test_normal_operation_resets_the_count(coordinator):  # noqa: F811
+    c = coordinator
+    c.schedule_save = lambda: None
+
+    async def nothing():
+        return None
+    c.async_run_planner = nothing
+    c.hass.async_create_task = lambda coro: coro.close()
+    water = [71.0]
+    c.water_temp_c = lambda d, age=0: water[0]
+    c.register_subentry(_Entry("T", "Varmtvann", {
+        "entry_type": "device", "device_type": DeviceType.CLIMATE_HOTWATER, "phase_pair": PhasePair.L1_L2,
+        "nominal_power_kw": 2.0, "target_entity": "switch.t", "water_temp_sensor": "sensor.w",
+        "legionella_temp_c": 70, "legionella_hold_min": 5}))
+    old = (CNOW - timedelta(days=9)).isoformat()
+    last = c.store.data["legionella_last_ok"] = {"T": old}
+
+    def minutes(a, b):
+        for i in range(a, b):
+            asyncio.run(c._async_run_slow_loop(CNOW + timedelta(minutes=i)))
+    minutes(0, 4)
+    assert last["T"] == old and c.legionella_status("T", CNOW)["legionella_warn"]
+    minutes(4, 8)
+    assert last["T"] == (CNOW + timedelta(minutes=7)).isoformat()                # met for as long as it stays hot
+    assert not c.legionella_status("T", CNOW)["legionella_overdue"]
+    water[0] = 60.0
+    minutes(8, 20)
+    assert last["T"] == (CNOW + timedelta(minutes=7)).isoformat()                # counts from when it cooled
 
 
 def test_due_cycle_is_not_put_off():
