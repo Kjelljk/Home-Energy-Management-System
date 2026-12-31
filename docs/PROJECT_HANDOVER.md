@@ -4,7 +4,7 @@
 without the earlier conversation. Read this first, then `README.md` (features) and
 `CHANGELOG.md` (per version).
 
-**Current version:** 2.30.2. **Repository:** https://github.com/Kjelljk/Home-Energy-Management-System (public). **Status:**
+**Current version:** 2.30.3. **Repository:** https://github.com/Kjelljk/Home-Energy-Management-System (public). **Status:**
 - Pure-Python engines: unit-tested (418 tests pass, ~10 s with `pytest -n auto`).
 - HA layer: options flow and the card contract/panel feed are exercised with HA stubs. Running in
   the owner's Home Assistant since 2.13.1; 2.14.0 reviewed in HA, 2.14.2 run there (EV start still failed → 2.14.3).
@@ -110,7 +110,8 @@ real-time loop); `plans_72h` / `plan_result` are the hourly view for UI, history
 5. **Cost-neutral capacity limit:** max(step − buffer, today's peak, 3rd-highest other day).
 6. **Only planned loads get power**; idle reservations are lent; EV behind deadline may borrow.
 7. **Grid tariff is data** (versions per year, editable in UI); BKK 2026 only a preset.
-8. **Overload acceptance** inverse-time per phase; planner uses rated limits.
+8. **Overload acceptance** inverse-time per phase; planner uses rated limits. The user sees the budget as *overload reserve*; recommended
+   values per type of fuse are in manual section 5.7 and the form's help texts (keep them the same).
 9. **Departure time is for planning only** (since 2.26.0 a later arrival / departure ends the trip / stay); Away→Arriving when pre-heat starts, Arriving→Home at arrival.
 10. **Shadow evaluation never actuates** and carries its own state (no "saving" by being colder).
 11. **Occupancy drives comfort** when not out of town; a device's own schedule (or HA schedule

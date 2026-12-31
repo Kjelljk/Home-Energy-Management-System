@@ -16,7 +16,7 @@
  *          variables the page uses), bundled Inter font (www/fonts, SIL OFL). Left menu on wide screens,
  *          bottom menu on phones. No external dependencies.
  */
-const PCP_VERSION = "2.30.2";
+const PCP_VERSION = "2.30.3";
 const PCP_IMG = "/power_controller_frontend/img";
 const PCP_FONT = "/power_controller_frontend/fonts/InterVariable.woff2";
 // 2.25.0: series colours are theme tokens (--pc-c0 … --pc-c9, light and dark values in _css)
@@ -68,7 +68,7 @@ const PCP_HELP = {
   baseload_24h: "Consumption that Power Controller does not control and that runs all day (fridge, network, standby), kW.",
   baseload_daytime: "Extra uncontrolled consumption while someone is home and awake (cooking, lights, TV), kW.",
   capacity_buffer: "Margin below the capacity step, kWh per hour. With a 5 kW step and 0.15, Power Controller aims for at most 4.85 kWh in an hour and keeps the average of the month's three highest days at or below 4.85. A larger buffer is safer against meter differences and loads that react slowly; a smaller one gives a little more room.",
-  internal_limit: "Your main fuse per phase (A). The grid limiter never plans or distributes above it.",
+  internal_limit: "The rating of your main fuse or breaker, per phase (A). The plan never goes above it. How long a short overload is tolerated is set on the hub (manual, section 5.7).",
   cmd_interval: "Minimum time between two commands to the same device (setpoint or charging current). Reductions that protect the tariff step or a phase are sent at once.",
   regulated_interval: "Minimum time between setpoint changes for heaters regulated by an external room sensor (typically heat pumps). Longer than for other devices to avoid wearing the compressor with frequent up/down changes. In the first 30 minutes after a device is committed, up to 3 corrections may follow at the normal interval. Urgent reductions still go out at once.",
   ev_min_step: "The EV charging current is only changed when the new value differs by at least this many amperes (start/stop always allowed).",
@@ -150,6 +150,13 @@ const pN = (v) => (v === null || v === undefined || v === "" || isNaN(Number(v))
 const pF = (v, d = 2, fb = "–") => (pN(v) === null ? fb : Number(v).toFixed(d));
 // 2.25.4: time left, e.g. 45 min / 5 h 10 min / 3 days
 const pDur = (h) => { const m = Math.max(0, Math.round(h * 60)); return m < 60 ? `${m} min` : m < 2880 ? `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ""}` : `${Math.round(m / 1440)} days`; };
+// 2.30.3: a phase's overload state in words. "Overload reserve" = how much of the tolerance is left (100 % = full)
+const pOver = (p, rated) => {
+  const a = `${pF(rated, 0)} A`, b = pN(p?.budget_pct), pc = `overload reserve ${pF(b, 0)} %`;
+  if (p?.state === "limiting") return `being brought down to ${a} · ${pc}${b !== null && b < 10 ? ", new overloads are tolerated from 10 %" : ""}`;
+  if (p?.state === "accepting") return `above ${a}, tolerated for now · ${pc} left`;
+  return b === null ? "OK" : b >= 99.5 ? "OK · overload reserve full" : `OK · ${pc}, refilling`;
+};
 const pHH = (d) => `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 /* live power text for a device: controlled = live / granted, not controlled = measured only */
 const pEst = (x) => (["measured", "measured_current", "off", undefined].includes(x.power_source) ? "" : "*");
@@ -550,7 +557,7 @@ class PowerControllerPanel extends HTMLElement {
             <div class="chartw" id="cw-flow"><svg id="svg-flow" role="img" aria-label="Live power flow"></svg></div></div>
           <div class="row">
             <div class="card"><div class="hd"><h2>Phases · 230 V IT</h2><span id="phchip"></span></div><div id="ph"></div>
-              <div class="hint">Overload acceptance: small overloads are tolerated for a while, then the limit ramps to the rated current.</div></div>
+              <div class="hint">Overload reserve: how much more overload the phase can take before Power Controller turns devices down. It drains while the current is above the fuse size and refills when it is below. The times are set on the hub (manual, section 5.7).</div></div>
             <div class="card"><div class="hd"><h2>Distribution decisions</h2></div><div id="dtab"></div></div>
           </div>
         </section>
@@ -3059,7 +3066,7 @@ class PowerControllerPanel extends HTMLElement {
       const p = d.phases[ph] || {}; const rated = pN(p.rated_a) || 1; const pc = (pN(p.amps) ?? 0) / rated * 100;
       if (p.state === "limiting") worst = "limiting"; else if (p.state === "accepting" && worst === "ok") worst = "accepting";
       const col = pc > 100 ? "var(--error-color)" : pc > 85 ? "var(--warning-color)" : "var(--primary-color)";
-      return `<div class="ph"><div class="t"><span><b>${ph}</b> <span class="hint">· ${pE(p.state || "ok")} · budget ${pF(p.budget_pct, 0)} %</span></span><span class="num hint">${pF(p.amps, 1)} / ${pF(rated, 0)} A</span></div><div class="bar" style="height:10px"><i style="width:${Math.min(100, pc)}%;background:${col}"></i></div></div>`;
+      return `<div class="ph"><div class="t"><span><b>${ph}</b> <span class="hint">· ${pE(pOver(p, p.rated_a))}</span></span><span class="num hint">${pF(p.amps, 1)} / ${pF(rated, 0)} A</span></div><div class="bar" style="height:10px"><i style="width:${Math.min(100, pc)}%;background:${col}"></i></div></div>`;
     }).join("");
     r.getElementById("phchip").innerHTML = worst === "ok" ? `<span class="chip c-ok">All phases OK</span>` : worst === "accepting" ? `<span class="chip c-warn">Accepting overload</span>` : `<span class="chip c-bad">Limiting</span>`;
     // decisions
@@ -3083,7 +3090,7 @@ class PowerControllerPanel extends HTMLElement {
       { key: "grid", title: "Grid", lines: [`${pF(f.grid_kw)} kW`, `${pPh(d).map((ph) => `${ph} ${pF(f.phase_a?.[ph], 1)}`).join(" · ")} A`], c: "var(--pc-meas)" },
       { key: "gl", title: "Grid limiter", lines: [`${pF(rated.L1, 0)} A ${d.grid_system === "it_1ph" ? "(single-phase L1-L2)" : "per phase"}`, `internal ${pF(gl.internal_a, 0)} · external ${gl.external_a ? pF(gl.external_a, 0) : "–"} A`, `binding: ${gl.binding || "internal"}`], c: "var(--pc-c3)" },
       { key: "tl", title: "Tariff limiter", lines: [`${pF(tl.energy_this_hour_kwh)} / ${pF(tl.hour_allowance_kwh)} kWh this hour`, `limit now ${pF(tl.limit_now_kw)} kW`, tl.safe_mode ? (d.kpi.safe_mode_sensor_ok ? "SAFE MODE until the end of the hour" : "SAFE MODE (grid sensor stale)") : ""], c: tl.safe_mode ? "var(--error-color)" : "var(--pc-c3)" },
-      { key: "oa", title: "Overload acceptance", lines: pPh(d).map((ph) => `${ph} ${oa[ph]?.state || "ok"} · ${pF(oa[ph]?.budget_pct, 0)} %`), c: oaWorst },
+      { key: "oa", title: "Overload acceptance", lines: pPh(d).map((ph) => `${ph} ${{ accepting: "tolerated", limiting: "limiting" }[oa[ph]?.state] || "OK"} · reserve ${pF(oa[ph]?.budget_pct, 0)} %`), c: oaWorst },
       { key: "dist", title: "Distribution", lines: [`budget ${pF(dist.budget_kw)} · other loads ${pF(dist.uncontrolled_kw)} kW`, `reserved ${pF(dist.reserved_kw)} · lent ${pF(dist.lent_kw)} kW`, `unused ${pF(dist.unused_kw)} kW`], c: "var(--pc-c2)" },
     ];
     // 2.13.1: right half top-down = Baseload, then the devices that are NOT controlled (each fed

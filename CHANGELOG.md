@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.30.3
+
+### Changed
+- **Overload settings explained:** the manual (section 5.7) now tells how to set them up step by step, with values for each type of
+  main fuse or breaker, what every field does and an example. The fields on the hub have clearer names and a help text each.
+- **Check your values:** the default times are longer than many breakers allow for large overloads. The defaults are not changed, so
+  enter the values for your own breaker.
+- **Distribution page:** the phases say in words what is happening, and *budget %* is now called *overload reserve*.
+- The manual says where the main fuse is set (*Internal Grid Limiter*, 63 A until you change it).
+
 ## 2.30.2
 
 ### Changed

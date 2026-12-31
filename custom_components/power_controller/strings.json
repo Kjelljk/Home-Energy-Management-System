@@ -23,13 +23,13 @@
           "zone_area_m2": "Zone Floor Area [m²]",
           "insulation_class": "Building Insulation Class",
           "object_type": "Object or Zone Type",
-          "oa_delay_5_min": "Overload acceptance: time at 5 % overload [min]",
-          "oa_delay_20_min": "Overload acceptance: time at 20 % overload [min]",
-          "oa_ramp_5_min": "Ramp-down after 5 % overload [min]",
-          "oa_ramp_20_min": "Ramp-down after 20 % overload [min]",
-          "oa_recover_fast_min": "Recovery time below 80 % load [min]",
+          "oa_delay_5_min": "Acceptance time at 5 % overload [min]",
+          "oa_delay_20_min": "Acceptance time at 20 % overload [min]",
+          "oa_ramp_5_min": "Ramp-down time at 5 % overload [min]",
+          "oa_ramp_20_min": "Ramp-down time at 20 % overload [min]",
+          "oa_recover_fast_min": "Recovery time at 80 % load or less [min]",
           "oa_recover_slow_min": "Recovery time at 100 % load [min]",
-          "oa_hard_ratio": "Immediate limit at overload ratio [× rated]",
+          "oa_hard_ratio": "Immediate limit from [× fuse size]",
           "voltage_l1_l2_sensor": "Voltage L1-L2 (optional, for history)",
           "voltage_l2_l3_sensor": "Voltage L2-L3 (optional, for history)",
           "voltage_l3_l1_sensor": "Voltage L3-L1 (optional, for history)",
@@ -43,6 +43,15 @@
           "grid_system": "Grid system (230 V IT three-phase, or single-phase L1-L2)",
           "residence_type": "How the house is used: primary residence, or a cabin / part-time house",
           "other_heat": "Other heat source in the room, e.g. a fireplace (Power Controller must not mistake its heat for the heaters')"
+        },
+        "data_description": {
+          "oa_delay_5_min": "How long a phase may stay at 1.05 × your main fuse before anything is turned down (26.25 A with a 25 A fuse). Breaker type B, C or D: 8. Strict breaker (K, Z): 2. Screw fuse gG: 20. The manual, section 5.7, explains all seven fields.",
+          "oa_delay_20_min": "The same at 1.2 × your main fuse (30 A with a 25 A fuse), and for every larger overload up to the immediate limit. Breaker type B, C or D: 0.8. Strict breaker (K, Z): 0.4. Screw fuse gG: 15.",
+          "oa_ramp_5_min": "Starts when the acceptance time is used up: how long the limit takes from the overload level down to the fuse size. The fuse is still overloaded meanwhile. Breaker type B, C or D: 3. Strict breaker (K, Z): 0.5. Screw fuse gG: 10.",
+          "oa_ramp_20_min": "The same for an overload of 20 % or more. Breaker type B, C or D: 0.5. Strict breaker (K, Z): 0.5. Screw fuse gG: 5.",
+          "oa_recover_fast_min": "After an overload: how long until the full acceptance time is available again when the phase is at 80 % of the fuse size or less. 20 suits most fuses and breakers.",
+          "oa_recover_slow_min": "The same when the phase is right at the fuse size, where a fuse hardly cools. 60 suits most fuses and breakers.",
+          "oa_hard_ratio": "An overload this large is never tolerated: the limit goes straight to the fuse size. 1.25 means 31.25 A with a 25 A fuse. Breaker type B, C or D: 1.25. Strict breaker (K, Z): 1.2. Screw fuse gG: 1.25."
         }
       },
       "thermal_zone": {
@@ -294,13 +303,13 @@
           "zone_area_m2": "Zone Floor Area [m²]",
           "insulation_class": "Building Insulation Class",
           "object_type": "Object or Zone Type",
-          "oa_delay_5_min": "Overload acceptance: time at 5 % overload [min]",
-          "oa_delay_20_min": "Overload acceptance: time at 20 % overload [min]",
-          "oa_ramp_5_min": "Ramp-down after 5 % overload [min]",
-          "oa_ramp_20_min": "Ramp-down after 20 % overload [min]",
-          "oa_recover_fast_min": "Recovery time below 80 % load [min]",
+          "oa_delay_5_min": "Acceptance time at 5 % overload [min]",
+          "oa_delay_20_min": "Acceptance time at 20 % overload [min]",
+          "oa_ramp_5_min": "Ramp-down time at 5 % overload [min]",
+          "oa_ramp_20_min": "Ramp-down time at 20 % overload [min]",
+          "oa_recover_fast_min": "Recovery time at 80 % load or less [min]",
           "oa_recover_slow_min": "Recovery time at 100 % load [min]",
-          "oa_hard_ratio": "Immediate limit at overload ratio [× rated]",
+          "oa_hard_ratio": "Immediate limit from [× fuse size]",
           "voltage_l1_l2_sensor": "Voltage L1-L2 (optional, for history)",
           "voltage_l2_l3_sensor": "Voltage L2-L3 (optional, for history)",
           "voltage_l3_l1_sensor": "Voltage L3-L1 (optional, for history)",
@@ -315,7 +324,16 @@
           "residence_type": "How the house is used: primary residence, or a cabin / part-time house",
           "other_heat": "Other heat source in the room, e.g. a fireplace (Power Controller must not mistake its heat for the heaters')"
         },
-        "description": "{current}\n\nFields marked optional can be left empty."
+        "description": "{current}\n\nFields marked optional can be left empty.",
+        "data_description": {
+          "oa_delay_5_min": "How long a phase may stay at 1.05 × your main fuse before anything is turned down (26.25 A with a 25 A fuse). Breaker type B, C or D: 8. Strict breaker (K, Z): 2. Screw fuse gG: 20. The manual, section 5.7, explains all seven fields.",
+          "oa_delay_20_min": "The same at 1.2 × your main fuse (30 A with a 25 A fuse), and for every larger overload up to the immediate limit. Breaker type B, C or D: 0.8. Strict breaker (K, Z): 0.4. Screw fuse gG: 15.",
+          "oa_ramp_5_min": "Starts when the acceptance time is used up: how long the limit takes from the overload level down to the fuse size. The fuse is still overloaded meanwhile. Breaker type B, C or D: 3. Strict breaker (K, Z): 0.5. Screw fuse gG: 10.",
+          "oa_ramp_20_min": "The same for an overload of 20 % or more. Breaker type B, C or D: 0.5. Strict breaker (K, Z): 0.5. Screw fuse gG: 5.",
+          "oa_recover_fast_min": "After an overload: how long until the full acceptance time is available again when the phase is at 80 % of the fuse size or less. 20 suits most fuses and breakers.",
+          "oa_recover_slow_min": "The same when the phase is right at the fuse size, where a fuse hardly cools. 60 suits most fuses and breakers.",
+          "oa_hard_ratio": "An overload this large is never tolerated: the limit goes straight to the fuse size. 1.25 means 31.25 A with a 25 A fuse. Breaker type B, C or D: 1.25. Strict breaker (K, Z): 1.2. Screw fuse gG: 1.25."
+        }
       },
       "grid_tariff": {
         "title": "Grid tariff",
