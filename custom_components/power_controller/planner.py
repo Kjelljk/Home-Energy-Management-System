@@ -39,6 +39,7 @@ from .const import (
     HOTWATER_LEGIONELLA_HOLD_MIN,
     HOTWATER_LEGIONELLA_HOURS,
     HOTWATER_LEGIONELLA_INTERVAL_DAYS,
+    HOTWATER_LEGIONELLA_WINDOW_H,
     HOTWATER_PRIORITY_BAND_C,
     MAX_PREHEAT_C,
     FLOOR_MAX_PREHEAT_C,
@@ -944,10 +945,10 @@ class EnergyPlanner:
             hours = self.legionella_hours(dev, p_nom, volume)
             # 2.30.0: the cheapest hours of the first day after it is due. The plan is made again every hour,
             # so the time left must shrink, or the cycle could be put off again and again
-            within = 24
+            within = HOTWATER_LEGIONELLA_WINDOW_H
             if dev.get("last_legionella_ts") is not None:
                 late = now - dev["last_legionella_ts"] - timedelta(days=HOTWATER_LEGIONELLA_INTERVAL_DAYS)
-                within = max(hours, 24 - int(late.total_seconds() // 3600))
+                within = max(hours, HOTWATER_LEGIONELLA_WINDOW_H - int(late.total_seconds() // 3600))
             win = self.pick_legionella_window(prices, [not a for a in away], hours=hours, within=within, spp=spp)
             info["legionella"] = win
             for t in win:  # p[t] >= p_nom - s  (rank 0 weight)

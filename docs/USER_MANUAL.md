@@ -199,9 +199,9 @@ A green **shield** on the water heater's card (2.27.0) means the tank has been a
 last 7 days – by a planned cycle or by normal operation. Point at it to see when. Without a temperature
 sensor only the planned cycle counts, judged by the element's power.
 
-A **red shield** (2.30.0) means that this has not happened in the last 7 days. The new cycle is planned within a day after
-the 7 days, so the shield can be red until it is finished. While *Home* or *Arriving* the status text also says to wait
-with using hot water. While *Away* no cycle runs, and only the card shows it. A tank that is not committed and has no
+A **red shield** (2.30.0) means that this has not happened in the last 8 days. A new cycle is planned when 7 days have
+passed and gets day 7 to run; meanwhile there is no shield. A new tank gets a day for its first cycle. With the red shield,
+the status text also says to wait with using hot water while you are *Home* or *Arriving*. While *Away* no cycle runs, and only the card shows it. A tank that is not committed and has no
 thermometer gets no warning, as Power Controller cannot know.
 
 If the tank sensor has been silent for 30 minutes you get a warning. After 2 hours without a

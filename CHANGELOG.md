@@ -6,9 +6,9 @@
   heating device. The heat a room gets is then power × COP at the outdoor temperature, both in the plan and in the learned
   room model, so the plan books more energy in the cold. All fields are optional; without values nothing changes. When the
   table is entered or changed, what the room has already learned is converted.
-- **Legionella warning:** the water heater card shows a red shield when the last approved cycle is more than 7 days old, or
-  when there is none yet. While *Home* or *Arriving* the status text also asks you to wait with using hot water. While *Away* only the
-  card shows it.
+- **Legionella warning:** a new cycle is planned when 7 days have passed, and gets day 7 to run. If it is still not finished
+  after 8 days, the water heater card shows a red shield, and while *Home* or *Arriving* the status text also asks you to wait with
+  using hot water. While *Away* only the card shows it. A new tank gets a day for its first cycle.
 
 ### Fixed
 - **Home Assistant Activity:** the line Power Controller writes for each command now has its cause and icon, instead of *No

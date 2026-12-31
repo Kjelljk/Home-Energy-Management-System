@@ -484,7 +484,7 @@ class PowerControllerObjectCard extends HTMLElement {
     const what = `Legionella protection (${pcNum(a.legionella_temp_c) ?? 70} °C, ${pcNum(a.legionella_hold_min) ?? 120} min)`;
     // 2.30.0: red when it is overdue
     if (a.legionella_overdue) {
-      const txt = `${what} not done in the last ${a.legionella_interval_days} days${d ? `, last ${when}` : ""}`;
+      const txt = `${what} ${d ? `not done in the last ${a.legionella_warn_days ?? 8} days, last ${when}` : "not done yet"}`;
       return `<span class="leg bad" role="img" aria-label="${pcEsc(txt)}" title="${pcEsc(txt)}"><ha-icon icon="mdi:shield-alert"></ha-icon></span>`;
     }
     if (!a.legionella_ok || !d) return "";

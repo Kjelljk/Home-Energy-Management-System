@@ -156,6 +156,7 @@ from .const import (
     HOTWATER_LEGIONELLA_C,
     HOTWATER_LEGIONELLA_HOLD_MIN,
     HOTWATER_LEGIONELLA_INTERVAL_DAYS,
+    HOTWATER_LEGIONELLA_WARN_DAYS,
     InsulationClass,
     MIN_EV_PAUSE_SECONDS,
     EV_PAUSE_VERIFY_S,
@@ -3299,7 +3300,6 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         elif dtype == DeviceType.CLIMATE_HOTWATER:
             nom_t = self._read_float(d.get(CONF_NOMINAL_TEMP_ENTITY)) or 65.0
             min_t = self._read_float(d.get(CONF_MIN_TEMP_ENTITY)) or 50.0
-            leg_iso = self.store.data.get("legionella_last_ok", {}).get(eid)
             spec.update(
                 # None -> quota model; a reading older than 2 h is not the tank's temperature any more
                 current_temp=self.water_temp_c(d, HOTWATER_SAFE_MODE_S),
@@ -3311,7 +3311,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 tank_volume_l=float(d.get(CONF_TANK_VOLUME_L, 200.0)),
                 daily_quota_hours=float(d.get(CONF_DAILY_QUOTA_HOURS, 3.0)),
                 energy_done_today_kwh=0.0 if new_day else self._day_energy_kwh.get(eid, 0.0),
-                last_legionella_ts=dt_util.parse_datetime(leg_iso) if leg_iso else None,
+                last_legionella_ts=self.legionella_from(eid),
                 legionella_temp=self.legionella_cfg(d)[0], legionella_hold_min=self.legionella_cfg(d)[1],
             )
             tank = self.tanks.get(eid)
@@ -5724,6 +5724,8 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 tank.volume_l = float(d.get(CONF_TANK_VOLUME_L) or tank.volume_l)
                 tank.update(now, water, self._read_float(d.get(CONF_POWER_SENSOR)),
                             self.is_workday(now.date()))
+            if not self.store.data.get("legionella_last_ok", {}).get(eid):
+                self.store.data.setdefault("legionella_first_seen", {}).setdefault(eid, now.isoformat())
             reserved = self.plan_result.legionella_hours.get(eid) or []
             if d.get(CONF_WATER_TEMP_SENSOR):
                 hot = water is not None and water >= self.legionella_cfg(d)[0]
@@ -5761,6 +5763,15 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return num(CONF_LEGIONELLA_TEMP_C, HOTWATER_LEGIONELLA_C), max(0.0, num(CONF_LEGIONELLA_HOLD_MIN,
                                                                                 HOTWATER_LEGIONELLA_HOLD_MIN))
 
+    def legionella_from(self, eid: str) -> datetime | None:
+        """2.30.0: the time the 7 days count from: the last approved cycle, or for a tank without one 7 days
+        before it was first seen – its first cycle is due at once and gets the same day to run."""
+        iso = self.store.data.get("legionella_last_ok", {}).get(eid)
+        if iso:
+            return dt_util.parse_datetime(iso)
+        first = dt_util.parse_datetime(self.store.data.get("legionella_first_seen", {}).get(eid) or "")
+        return first - timedelta(days=HOTWATER_LEGIONELLA_INTERVAL_DAYS) if first else None
+
     def legionella_status(self, eid: str, now: datetime | None = None) -> dict[str, Any]:
         """2.27.0: has the tank been hot enough within the normal interval between two cycles – by a
         planned cycle or by normal operation (the slow loop counts both the same way)?"""
@@ -5770,8 +5781,10 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # 2.30.0: without a thermometer only cycles that Power Controller runs itself can be seen
         seen = bool(self.device_cfg(eid).get(CONF_WATER_TEMP_SENSOR) if eid in self.device_entries else False) \
             or bool(self.committed.get(eid))
+        since = self.legionella_from(eid)
+        late = since is not None and (now or dt_util.now()) - since >= timedelta(days=HOTWATER_LEGIONELLA_WARN_DAYS)
         return {"legionella_interval_days": HOTWATER_LEGIONELLA_INTERVAL_DAYS, "legionella_ok": ok,
-                "legionella_overdue": seen and not ok}
+                "legionella_warn_days": HOTWATER_LEGIONELLA_WARN_DAYS, "legionella_overdue": seen and late}
 
     def device_attributes(self, eid: str) -> dict[str, Any]:
         """Single attribute contract used by sensor.pc_<slug>_plan and the Lovelace cards.

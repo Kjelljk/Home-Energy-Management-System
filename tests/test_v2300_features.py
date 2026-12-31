@@ -96,14 +96,21 @@ def test_legionella_warning(coordinator):  # noqa: F811
 
     def says():
         return any("legionella" in x["text"] for x in c.status_lines(CNOW))
-    last[eid] = (CNOW - timedelta(days=6, hours=23)).isoformat()
-    assert not c.legionella_status(eid, CNOW)["legionella_overdue"] and not says()
-    last[eid] = (CNOW - timedelta(days=7, hours=1)).isoformat()
+    last[eid] = (CNOW - timedelta(days=7, hours=23)).isoformat()        # day 7: time to run the cycle
+    st = c.legionella_status(eid, CNOW)
+    assert not st["legionella_ok"] and not st["legionella_overdue"] and not says()
+    last[eid] = (CNOW - timedelta(days=8)).isoformat()
     for mode, text in ((GridMode.HOME, True), (GridMode.ARRIVING, True), (GridMode.AWAY, False)):
         c.mode = mode
         assert c.legionella_status(eid, CNOW)["legionella_overdue"] and says() is text
     c.mode, c.committed[eid] = GridMode.HOME, False         # nothing that could tell: no warning
     assert not c.legionella_status(eid, CNOW)["legionella_overdue"] and not says()
+    c.committed[eid] = True
+    del last[eid]                                           # a new tank: due at once, a day before the warning
+    assert not says()
+    for h, late in ((0, False), (23, False), (24, True)):
+        c.store.data["legionella_first_seen"] = {eid: (CNOW - timedelta(hours=h)).isoformat()}
+        assert c.legionella_status(eid, CNOW)["legionella_overdue"] is late and says() is late
     line = build_status({"hotwater": [{"name": "Varmtvatn", "legionella_due": True}]}, CNOW)[0]
     assert line["level"] == "alarm" and "vent med å bruke varmtvatn" in line["text"]
 
@@ -120,6 +127,10 @@ def test_due_cycle_is_not_put_off():
                        [{**tank, "last_legionella_ts": NOW - timedelta(days=days)}])
         slots = p.last_result.legionella_slots["T"]
         return slots[0] if slots else None
+    p = EnergyPlanner()                                     # done well before the warning on day 8
+    p.optimize_72h(NOW, GridMode.HOME, prices, [0.0] * 72, [0.3] * 72, 10.0, 63.0,
+                   [{**tank, "last_legionella_ts": NOW - timedelta(days=7)}])
+    assert p.last_result.legionella_slots["T"][-1] < 22 * 4
     assert start(6.9) is None and start(7) > start(7.5) > 0 and start(8) == start(30) == 0
 
 
