@@ -61,6 +61,7 @@ EVENTS: dict[str, tuple[str, str]] = {
     "room_behind": (LEVEL_WARNING, "A room does not reach its temperature"),
     "water_unmet": (LEVEL_WARNING, "Hot water below its minimum temperature"),
     "no_response": (LEVEL_ERROR, "Heater does not respond – no power"),
+    "tank_stops": (LEVEL_WARNING, "Water heater stops below its target"),               # 2.30.1
 }
 
 # 2.23.0: kinds that get a "back to normal" message when they clear -> (title, message)
@@ -126,6 +127,7 @@ EVENT_STYLE: dict[str, tuple[str, str]] = {      # kind -> (category, icon overr
     "room_behind": (CAT_IRREGULAR, "mdi:thermometer-low"),
     "water_unmet": (CAT_IRREGULAR, "mdi:water-thermometer"),
     "no_response": (CAT_ERROR, "mdi:radiator-off"),
+    "tank_stops": (CAT_IRREGULAR, "mdi:water-thermometer"),
 }
 
 
@@ -156,7 +158,7 @@ def can_ack(key: str) -> bool:
 # minimum minutes between two messages for the same key (default: settings.repeat_minutes)
 EVENT_REPEAT_MIN: dict[str, float] = {"operator_diff": 7 * 24 * 60, "norgespris_volume": 24 * 60, "step_pending": 24 * 60, "step_advice": 24 * 60, "hour_check": 24 * 60, "prices_missing": 180,
                                       "mode_changed": 24 * 60, "room_unmet": 12 * 60, "room_behind": 6 * 60, "water_unmet": 6 * 60,
-                                      "no_response": 6 * 60}
+                                      "no_response": 6 * 60, "tank_stops": 7 * 24 * 60}
 
 
 def parse_hhmm(value: str | None, default: time) -> time:

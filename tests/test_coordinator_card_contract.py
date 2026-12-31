@@ -2267,6 +2267,7 @@ def test_v2250_pipe_heating_cable(coordinator):
         states["switch.pipe"] = _State("on" if service == "turn_on" else "off")
         return True
     c._safe_call = _call
+    c.schedule_save = lambda: None
     c._pipe_switch_ts["PIPE"] = [NOW - timedelta(minutes=30), NOW - timedelta(minutes=20)]
     c.warning_active = False
     states["sensor.pipe"] = _State(3.0, {"unit_of_measurement": "°C"})

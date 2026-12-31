@@ -127,7 +127,9 @@ The hub also creates the first thermal zone (name, floor area, insulation class,
 
 ### 4.2 Thermal zones
 
-A zone is a room, or rooms heated together. Heaters in the same zone share one temperature model.
+A zone is a room, or rooms heated together. Heaters in the same zone share one temperature model: one room has one
+temperature, one heat loss and one heat storage, whatever heats it. So put **all** heaters of a room in the same zone, also
+a heat pump and a floor heater, and give them the same room thermometer (not for a floor sensor, see 4.3).
 
 | Field | Meaning |
 |---|---|
@@ -178,6 +180,15 @@ Use the floor sensor, tick *Floor heating*, and give the air sensor in its own f
 the floor (warmed by the cable, giving its heat to the air), the plan gives it part of each hour, and
 pre-heating stays within 1.5 °C. The model learns when the floor temperature actually changes (e.g. at
 the switch between eco and comfort) – a power sensor or *heating / idle* from the thermostat is needed.
+
+**Floor heating together with a heat pump or panel heater (2.30.1).** Put them in the same zone. Tick *Floor heating* on the
+floor heater only, and only if its Room Temperature Sensor really is the floor sensor. The other heater's Room Temperature Sensor
+must be the room's own thermometer. Then:
+- the model describes the **room**. It is learned from the heat of all the heaters and the room thermometer;
+- the floor sensor only controls the floor heater, which keeps the floor at its own comfort / eco temperature;
+- the floor's heat counts in the room, also when the floor heater is not committed, and the other heaters give the rest.
+How much power the floor takes is learned from its measured power, and is shown on *Settings → Learned models*. If the floor heater
+measures the room air instead, don't tick *Floor heating*: it is then an ordinary heater in the room.
 
 #### Hot water (water heater)
 
@@ -343,13 +354,19 @@ optimiser – the rest of the house is planned around it.
 | Outdoor temperature at the pipe (optional) | moves the hub's outdoor forecast by the difference (e.g. a cold crawl space); else the colder of the hub's weather entity and outdoor sensor now (2.29.3), and the weather forecast ahead |
 | Hours per day table | **without** a pipe sensor (or when it has not reported for 3 h): hours per day by outdoor temperature, as `°C:hours` pairs – default `5:0, 0:2, -5:6, -10:12, -15:24`, straight lines between them |
 | Wind factor | wind makes it colder by this many °C per m/s (default 0.3; from the hub's weather forecast) |
-| Most switchings per hour / per day | 0 = no limit (defaults 4 and 48) |
+| Most switchings per hour / per day | 0 = no limit (defaults 4 and 48). On and off count as one each. A low limit spares the relay: with 10 per day the cable heats in at most 5 longer periods |
 | Critical pipe temperature | below this with the cable off for 5 minutes: notification *Water pipe near freezing* (1 °C) |
 
 **Without a pipe sensor** the hours become **15-minute blocks spread evenly over the day**: 2 h is 8
 blocks, about one every 3 hours. Each block may move to the cheapest quarter in the middle of its own
 window. Each hour uses the forecast temperature and wind for that hour. When the switching limits do not
 allow that many blocks, the blocks get longer and fewer (8 × 15 min becomes 4 × 30 min).
+
+**The heat account (2.30.1).** The plan says when the cable heats, an account says how long. If a block is moved or held
+back, the missing hours are given later. The switching limit is not exceeded for it: the cable is only switched on when there is
+a switching left to switch it off again. If no switching is left to come back on, it stays on a little longer instead, and the next pause gets
+longer. The card shows how far behind it is when that is an hour or more. If it is held off and falls well behind for an hour, you
+get the notification *Water pipe near freezing*.
 
 **With a pipe sensor** the thermostat decides. A pipe below the critical temperature may always be
 switched **on**, even when the switching limit is used up. The capacity step is never exceeded for it.
@@ -524,6 +541,7 @@ window. The hold only lowers the setpoint to eco; it never switches a heater off
   Changing a zone's room sensor starts its model again. If a learned value gets stuck at its limit, or the
   learned response to heat is more than 8 times away from the start value (2.26.0),
   the zone shows **Unreliable** and the plan uses the start values until you fix the cause and reset.
+  A new model moves gradually from the start values to the learned ones over its first 30 samples (2.30.1).
 - **Warm-up margin:** if a living room was not warm in time, it starts earlier next time.
 - **Hot water:** standby loss and when you use hot water.
 - **Appliances:** energy and duration per program.
@@ -874,21 +892,23 @@ Power Controller draws a straight line between them:
 
 The average outdoor temperature of the last 24 hours before the arrival is used. After less than 24 hours away only
 a part of the time applies (12 hours away = half). Mode changes to *Arriving* when the warm-up starts, and to *Home*
-at the arrival. When you arrive while the house schedule says sleeping, the living rooms are kept at comfort for 3 hours.
+at the arrival. If the arrival is then removed, or moved more than a day ahead, Mode goes back to *Away* (2.30.1); an *Arriving* you
+chose yourself stays. When you arrive while the house schedule says sleeping, the living rooms are kept at comfort for 3 hours.
 
 ### 10.2 Own schedules
 On the same page you can draw **own schedules** (Awake · comfort / Sleep · eco) and assign them to
 heaters, water heaters and switches. A device with its own schedule follows it instead of the house
 schedule. A bedroom with its own schedule wakes up with its schedule. A Home Assistant *schedule*
-helper also works (device setting).
+helper also works (device setting). The schedule also goes before Occupancy: the room is lowered when its schedule says so,
+even while Occupancy says *Home and awake* (2.30.1). Only a bedroom's own *Sleeping / Awake* choice goes before its schedule.
 
 ### 10.3 Mode and Occupancy
 - **Mode** is the long-term picture: *Home*, *Away* (out-of-town temperatures), *Arriving* (heats up
-  for the **Arrival Time**).
+  for the **Arrival Time**; without an Arrival Time it works as *Away*).
 - **Occupancy** is the situation *now*. It decides the current hour until the next change in the house
   schedule; the schedule decides the later hours. While it says *Home and awake*, rooms that need
-  comfort are never lowered, even if the schedule says bedtime. *Away* after the scheduled return keeps
-  the house warm. Mode *Away* ignores it.
+  comfort are never lowered, even if the house schedule says bedtime (a room with its own schedule follows that).
+  *Away* after the scheduled return keeps the house warm. Modes *Away* and *Arriving* ignore it.
 - **Departure / Arrival Time** – set them for a trip; clear them with the *Clear* link on *Settings →
   General* (or `power_controller.clear_time`).
 - **Both times together (2.26.0):** with Mode *Home*, a Departure and a later Arrival are a trip – the plan
@@ -981,11 +1001,12 @@ have their own buttons.
 | **A room will not be warm in time** (2.29.0) | The heaters are not strong enough or the capacity step has no room. Allow more heating time, raise the priority or lower the target. |
 | **A room does not reach its temperature** (2.29.0) | Too cold for over 90 minutes. Check the heater and open windows. |
 | **Hot water below its minimum temperature** (2.29.0) | Over an hour more than 3 °C below the minimum. Much water used, limited power, or a faulty element. |
+| **Water heater stops below its target** (2.30.1) | The tank was switched on but used no power for 20 minutes below the temperature wanted. Raise the tank's own thermostat, or lower the nominal or legionella temperature in the device's settings. |
 | **Heater does not respond – no power** (2.29.0) | Told to heat for 30 minutes but its power sensor shows nothing. Check the fuse and the device's own settings. |
 | **EV will not reach its target in time** | Raise the priority, move the deadline or accept less. |
 | **Phase overload – power is being limited** | Too much on one phase; Power Controller is reducing. |
 | **Norgespris volume runs out this month** | Information: spot price applies above the volume. |
-| **Water pipe near freezing – heating cable held off** | A pipe heating cable's pipe is below its critical temperature and the cable has been off for 5 minutes: the capacity step has no room, the switching limit is used up, or the switch does not respond. Power Controller does not go over the capacity step for it. Check the cable, or switch it on by hand. |
+| **Water pipe near freezing – heating cable held off** | A pipe heating cable's pipe is below its critical temperature and the cable has been off for 5 minutes: the capacity step has no room, the switching limit is used up, or the switch does not respond. Without a pipe thermometer (2.30.1): the cable is off and has fallen well behind its hours per day for an hour. Power Controller does not go over the capacity step for it. Check the cable, or switch it on by hand. |
 
 **Back to normal.** When safe mode, water-heater safe mode, a water-heater sensor, a dead device, the
 planner fallback or a phase overload is over, a *back to normal* message follows. It goes to the same

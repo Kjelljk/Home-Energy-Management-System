@@ -86,8 +86,10 @@ records **plan vs. actual** and runs the **Norgespris vs. spot** shadow evaluati
 - **Hot water safety:** a warning when the switch or tank sensor has been silent for 30 minutes;
   after 2 hours without a temperature the heater goes into hot-water safe mode and heats.
 - **Pipe heating** (2.25.0): a frost-protection cable – a thermostat with a pipe sensor, otherwise
-  hours per day from outdoor temperature and wind as 15-minute blocks spread over the day, with
-  switching limits per hour and day.
+  hours per day from outdoor temperature and wind in blocks spread over the day, within the
+  switching limits per hour and day. Heat that was held back is given later (2.30.1).
+- **One room, one model** (2.30.1): all heaters of a room share one temperature model, also a heat pump
+  and a floor heater with a floor sensor.
 - **Primary residence or cabin** (2.26.0): the order of Departure / Arrival follows how the house is used, and
   the plan knows both ends of a trip or a stay.
 - **Warm on arrival** (2.29.0): the house reaches its target some hours before you arrive, the colder it is the earlier.

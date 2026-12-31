@@ -11,6 +11,7 @@ ALPHA_MIN, ALPHA_MAX = 0.05, 10.0    # °C per kWh  (heat capacity 20 … 0.1 kW
 BETA_MIN, BETA_MAX = 0.002, 0.50     # 1/h         (time constant 500 … 2 h)
 LIMIT_TOL = 1.02                     # within 2 % of a bound counts as "at the limit"
 PLAUSIBLE_FACTOR = 8.0               # 2.26.0: a learned heat response this far from the start value is not trusted
+YOUNG_SAMPLES = 30                   # until then the learned values are mixed with the start values
 ERR_EMA_WEIGHT = 0.05            # smoothing of the prediction error
 
 
@@ -105,17 +106,21 @@ class ThermalZoneModel:
     def at_limit(self) -> bool:
         """2.21.1: a learned value stuck at a bound – the data could not explain the room (e.g. a floor
         sensor held constant by the thermostat, or heat the model does not see). Not trusted."""
-        if self.manual or self.samples < 30:
+        if self.manual or not self.samples:          # 2.30.1: from the first sample (was: after 30)
             return False
-        return (self.alpha <= ALPHA_MIN * LIMIT_TOL or self.alpha >= ALPHA_MAX / LIMIT_TOL
-                or self.beta <= BETA_MIN * LIMIT_TOL or self.beta >= BETA_MAX / LIMIT_TOL)
+
+        def stuck(value: float, seed: float | None, low: float, high: float) -> bool:
+            at = lambda v: v <= low * LIMIT_TOL or v >= high / LIMIT_TOL  # noqa: E731
+            return at(value) and (self.samples >= YOUNG_SAMPLES or seed is None or not at(float(seed)))
+        return (stuck(self.alpha, self.seed_alpha, ALPHA_MIN, ALPHA_MAX)
+                or stuck(self.beta, self.seed_beta, BETA_MIN, BETA_MAX))
 
     @property
     def implausible(self) -> bool:
         """2.26.0: the learned response to heat (alpha) is many times weaker or stronger than the start
         value. A sensor with whole-degree steps that lags the heater teaches "heat does nothing"; the
         plan then books full power all day and still expects the room to cool. Not trusted."""
-        if self.manual or self.samples < 30 or not self.seed_alpha:
+        if self.manual or not self.samples or not self.seed_alpha:
             return False
         ratio = self.alpha / float(self.seed_alpha)
         return ratio < 1.0 / PLAUSIBLE_FACTOR or ratio > PLAUSIBLE_FACTOR
@@ -126,19 +131,23 @@ class ThermalZoneModel:
 
     @property
     def plan_params(self) -> tuple[float, float]:
-        """(alpha, beta) the planner uses: the learned values, or the start values while unreliable."""
+        """(alpha, beta) the planner uses: the learned values, or the start values while unreliable. 2.30.1: a
+        model with few samples swings a lot, so it moves from the start values to the learned ones step by step."""
         if self.unreliable:
             return float(self.seed_alpha), float(self.seed_beta)
-        return self.alpha, self.beta
+        if self.manual or self.samples >= YOUNG_SAMPLES or not self.samples or not self.seed_alpha or not self.seed_beta:
+            return self.alpha, self.beta
+        w = self.samples / YOUNG_SAMPLES
+        return (float(self.seed_alpha) ** (1 - w) * self.alpha ** w, float(self.seed_beta) ** (1 - w) * self.beta ** w)
 
     @property
     def status(self) -> str:
         if self.frozen:
             return "manual"
+        if self.samples < YOUNG_SAMPLES:
+            return "learning"
         if self.unreliable:
             return "unreliable"
-        if self.samples < 30:
-            return "learning"
         if self.samples < 200 or (self.err_ema_c is not None and self.err_ema_c > 0.3):
             return "settling"
         return "stable"
