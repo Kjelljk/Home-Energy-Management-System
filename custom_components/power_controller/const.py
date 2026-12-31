@@ -12,7 +12,7 @@ except ImportError:
 
 DOMAIN = "power_controller"
 
-VERSION = "2.29.3"  # keep in sync with manifest.json (used for frontend cache busting)
+VERSION = "2.30.0"  # keep in sync with manifest.json (used for frontend cache busting)
 
 
 PLATFORMS: list[str] = [
@@ -86,6 +86,8 @@ HOTWATER_LEGIONELLA_C = 70.0
 HOTWATER_PRIORITY_BAND_C = 5.0      # 2.29.3: profile Hot Water keeps the tank this close to its nominal temperature
 HOTWATER_LEGIONELLA_HOURS = 2
 HOTWATER_LEGIONELLA_INTERVAL_DAYS = 7      # normal time between two legionella cycles
+HOTWATER_LEGIONELLA_WARN_DAYS = 8          # 2.30.0: the cycle has day 7 to run; the warning comes after that
+HOTWATER_LEGIONELLA_WINDOW_H = 22          # a due cycle ends within this time, clear of the warning
 
 
 class GridMode(StrEnum):

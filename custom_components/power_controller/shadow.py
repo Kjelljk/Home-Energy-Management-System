@@ -252,9 +252,9 @@ class ShadowEvaluator:
             shadow_kwh = diff + max(0.0, float(actual_device_kwh.get(eid, 0.0)))
             if dtype == DeviceType.CLIMATE_HEATING:
                 zid = str(s.get("zone_id") or eid)
-                self.kwh_per_c[f"zone:{zid}"] = 1.0 / max(1e-3, float(s.get("alpha", 1.5)))
+                self.kwh_per_c[f"zone:{zid}"] = 1.0 / max(1e-3, float(s.get("alpha", 1.5)) * float(s.get("cop_now") or 1.0))
                 zone_heat[zid] = zone_heat.get(zid, 0.0) + float(s.get("alpha", 1.5)) * float(
-                    s.get("heating_coefficient", 1.0)) * diff
+                    s.get("heat_per_kw_now", s.get("heating_coefficient", 1.0))) * diff
                 zone_heat.setdefault(f"__beta__{zid}", float(s.get("beta", 0.05)))
             elif dtype == DeviceType.CLIMATE_HOTWATER:
                 self.day_energy_kwh[eid] = self.day_energy_kwh.get(eid, 0.0) + shadow_kwh

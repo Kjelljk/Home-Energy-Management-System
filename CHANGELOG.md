@@ -1,5 +1,24 @@
 # Changelog
 
+## 2.30.0
+
+- **COP table for heat pumps:** enter the COP at −15, −7, +2, +7 and +12 °C outside from the data sheet (EN 14825) on the
+  heating device. The heat a room gets is then power × COP at the outdoor temperature, both in the plan and in the learned
+  room model, so the plan books more energy in the cold. All fields are optional; without values nothing changes. When the
+  table is entered or changed, what the room has already learned is converted.
+- **Legionella shield:** the water heater card always shows a green or a red shield. Green through day 7, the day a new cycle
+  runs; red after 8 days without the criteria being met. The tooltip says how long ago they were last met. Normal operation that
+  meets them resets the count, and a tank that stays hot counts from when it cools. With the red shield the status text also
+  asks you to wait with using hot water while *Home* or *Arriving*; while *Away* only the card shows it. A new tank gets a day
+  for its first cycle.
+
+### Fixed
+- **Home Assistant Activity:** the line Power Controller writes for each command now has its cause and icon, instead of *No
+  cause was recorded for this activity*.
+- A legionella cycle that is due can no longer be put off again and again for a cheaper hour: it starts within a day, and at once
+  when you come home after a long absence.
+- Without an outdoor sensor the room models learn with the weather entity's temperature, not a fixed 5 °C.
+
 ## 2.29.3
 
 - New priority profile **Hot Water**, e.g. for a house full of guests: while you are home the tank is kept within 5 °C of its

@@ -74,7 +74,7 @@ def test_legionella_7day_override_takes_top_priority(base_timestamp):
             "committed": True,
             "current_temp": None,  # no tank sensor -> quota model
             "daily_quota_hours": 0.0,
-            "last_legionella_ts": base_timestamp - timedelta(days=8),
+            "last_legionella_ts": base_timestamp - timedelta(days=7),
         }
     ]
     plan = planner.optimize_72h(

@@ -158,11 +158,19 @@ L1-L3 on a 230 V IT grid) and its **nominal power / current**.
 | Room type | *Living room* (warm when the comfort period starts) or *Bedroom* (kept at eco while someone sleeps; gets its own Sleeping / Awake select) |
 | Comfort / Eco / Out of Town Temperature Entity | the `input_number` helpers with your temperatures |
 | Comfort temperature during | when this room needs comfort: *Home and awake*, *Home office hours*, *Night (sleeping)* |
-| Heating Coefficient | how much of the device's power warms this zone (1.0 = all) |
+| Heating Coefficient | the share of the device's heat that warms this zone (1.0 = all). With a COP table, values above 1 count as 1 |
+| Heat pump: COP at −15 / −7 / +2 / +7 / +12 °C outside (2.30.0, optional) | the COP values from the data sheet (EN 14825). See below |
 | Enable External Room PI Setpoint Governor | for heat pumps that measure the temperature at the indoor unit: Power Controller adjusts the setpoint until the *room* sensor reaches the target |
 | Heater mode / Fan speed while controlled | the mode and fan the heater is kept in while controlled (default *heat* / *auto*; empty = never changed), see section 5.11 |
 | Home Assistant Schedule Helper (optional) | a schedule helper the room follows instead of the house schedule |
 | Live Active Power Sensor (optional) | the heater's power; without it, an on/off heater's power is taken from its `hvac_action` |
+
+**COP of a heat pump (2.30.0).** A heat pump gives several kWh of heat per kWh of electricity, and less the colder it is.
+With the COP table Power Controller uses heat = power × COP at the outdoor temperature, in the plan and when it learns the
+room. Fill in the points you have: between them the COP follows a straight line, above the warmest it stays the same, and below the coldest
+it keeps falling (never below 1). EN 14825 values are measured at part load; at full power the real COP is often lower.
+What the room has learned is converted when you change the table; values you typed yourself under *Learned models* are
+left alone, so check those. Leave all fields empty for a panel heater or floor cable.
 
 **Floor heating with a floor sensor.** Don't use an air sensor as the room temperature for a floor
 thermostat: the air never reaches the floor's set temperature, so the plan would heat all the time.
@@ -187,9 +195,16 @@ when the stored heat cannot last until the next cheap hours. So the tank is ofte
 the afternoon – that is intended. A legionella cycle is planned when the tank has not been treated in the last
 7 days. Normal operation counts too: a tank that reaches the legionella temperature by itself gets no extra cycle.
 
-A green **shield** on the water heater's card (2.27.0) means the tank has been at 70 °C for two hours within the
-last 7 days – by a planned cycle or by normal operation. Point at it to see when. Without a temperature
-sensor only the planned cycle counts, judged by the element's power.
+The water heater's card always shows a **shield**. Point at it to see how long ago the legionella criteria were last met, by a
+planned cycle or by normal operation. Every time they are met, the count starts again from zero.
+
+- **Green:** day 0 to 7. When 7 days have passed a new cycle is planned, and it has day 7 to run.
+- **Red** (2.30.0): more than 8 days without the criteria being met. The status text then also says to wait with using hot water
+  while you are *Home* or *Arriving*. While *Away* no cycle runs, and only the card shows it.
+
+A new tank is green for its first day, while its first cycle is due. Without a temperature sensor only the planned cycle
+counts, judged by the element's power. If the tank is also not committed, Power Controller cannot know: the shield turns red
+after the first day, but the status text says nothing.
 
 If the tank sensor has been silent for 30 minutes you get a warning. After 2 hours without a
 temperature the heater goes into **hot-water safe mode** and heats, so you are never without hot water.
@@ -451,7 +466,7 @@ priority decides as before. Smaller = warmer mornings and more energy.
 *Night setback with a heat pump.* Letting a house cool at night saves heat loss, but the recovery
 in the morning runs the heat pump hard, often in the coldest and dearest hours, with a lower
 efficiency (COP). With a heat pump a shallow setback (eco 1–1.5 °C below comfort) is usually as cheap
-as a deep one and much more comfortable; Power Controller does not model the COP.
+as a deep one and much more comfortable. With a COP table (section 4.3) the plan takes the lower efficiency into account.
 
 ### 5.6 Warmer / colder
 

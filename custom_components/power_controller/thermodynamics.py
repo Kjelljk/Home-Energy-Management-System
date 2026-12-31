@@ -156,6 +156,17 @@ class ThermalZoneModel:
         self.history = []
         self.last_update = None
 
+    def rescale_heat(self, ratio: float) -> None:
+        """2.30.0: the same electricity now counts as ``ratio`` times as much heat (a COP table was entered,
+        changed or removed). What is learned stays valid when it is converted; start and manual values are
+        physical already."""
+        if self.manual or not self.samples or ratio <= 0:
+            return
+        self.alpha = max(ALPHA_MIN, min(ALPHA_MAX, self.alpha / ratio))
+        (p00, p01), (p10, p11) = self.cov_p
+        self.cov_p = [[p00 / ratio ** 2, p01 / ratio], [p10 / ratio, p11]]
+        self.history = [[h[0], round(h[1] / ratio, 5), *h[2:]] for h in self.history]
+
     def set_manual(self, alpha: float, beta: float, freeze: bool = True) -> None:
         self.alpha = max(0.05, min(10.0, float(alpha)))
         self.beta = max(0.002, min(0.50, float(beta)))
