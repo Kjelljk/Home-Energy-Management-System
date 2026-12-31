@@ -4,8 +4,8 @@
 without the earlier conversation. Read this first, then `README.md` (features) and
 `CHANGELOG.md` (per version).
 
-**Current version:** 2.30.0. **Repository:** https://github.com/Kjelljk/Home-Energy-Management-System (public). **Status:**
-- Pure-Python engines: unit-tested (335 tests pass, ~4 s).
+**Current version:** 2.30.1. **Repository:** https://github.com/Kjelljk/Home-Energy-Management-System (public). **Status:**
+- Pure-Python engines: unit-tested (409 tests pass, ~10 s with `pytest -n auto`).
 - HA layer: options flow and the card contract/panel feed are exercised with HA stubs. Running in
   the owner's Home Assistant since 2.13.1; 2.14.0 reviewed in HA, 2.14.2 run there (EV start still failed → 2.14.3).
 - Frontend JS: exercised in Chromium with a mock `hass` (all buttons/steppers/selects, panel tabs,
@@ -61,6 +61,8 @@ real-time loop); `plans_72h` / `plan_result` are the hourly view for UI, history
 | `energy_meter.py` | HourEnergyTracker (energy this hour, close-on-detect, rolling 60 min), rebuild_month from statistics |
 | `ev_car.py` | the car's own data: charge timer window, preheating, outdoor temperature (2.28.0) |
 | `arrival.py` | extra heating time before an arrival, start of the warm-up (2.29.0) |
+| `pipe_heating.py` | heating cables: hours per day, blocks, heat account, switching limits, thermostat (2.25.0, 2.30.1) |
+| `floor_heat.py` | a floor heater in a room with other heaters: learned heat loss up / down, power to hold the floor (2.30.1) |
 | `external_heat.py` | detects heat the controlled heaters did not give, e.g. a fireplace (2.29.0) |
 | `logbook.py` | describes `power_controller_command` for the logbook (2.29.0) |
 | `meter_watch.py` | which hours a meter outage touched (2.27.0) |
@@ -162,6 +164,17 @@ real-time loop); `plans_72h` / `plan_result` are the hourly view for UI, history
     charging, also *Priority now*. Planner: `charge_mask_15m` and `preheat_15m`; the preheating is a fixed load kept in
     `PlanResult.ev_preheat` and included in the EV's plan – use `ev_charge_plan()` for charging only.
     A preheating car sorts with *Priority now* in the distributor.
+25. **(2.30.1) One room = one model.** A zone has one temperature, one alpha / beta, learned from the heat of all its
+    heaters. `zone_is_floor` = ALL its heaters have a floor sensor; a single floor heater among others is
+    `floor_in_room`: it never describes the room (`zone_temp_devices`), holds its own floor (`floor_heat.py`), and its
+    heat goes into the room equation. The floor temperature is the CONFIGURED sensor: a thermostat's `current_temperature`
+    may be the air although it regulates on the floor. Never split a room into two models or zones (owner's decision).
+26. **(2.30.1) Cable switching limits are hard** (relay wear, owner's decision): never advise 0 or raise them to hide a
+    fault. Without a pipe sensor the plan says when and the heat account (`_pipe_owed`, persisted) says how long;
+    `may_switch(on=True)` needs room for the switching off, `may_pause` keeps the cable on when it could not come back.
+    A plan made at xx:59 starts a minute later: clamp a negative slot index to 0, never treat it as "no plan".
+27. **(2.30.1) Away → Arriving only from `PlanResult.warmup_start`.** `arriving_auto` marks an Arriving set by Power Controller;
+    only that one goes back to Away. Real-time comfort from Occupancy applies in Mode Home only, never over an own schedule.
 
 ---
 
@@ -177,7 +190,7 @@ real-time loop); `plans_72h` / `plan_result` are the hourly view for UI, history
 ## 5. Development workflow
 ```bash
 pip install pytest numpy scipy
-pytest -q                     # 128 tests
+pytest -q                     # 409 tests
 node --check custom_components/power_controller/www/*.js
 ```
 - HA-stub tests (`test_options_flow_tariff.py`, `test_coordinator_card_contract.py`) skip when real

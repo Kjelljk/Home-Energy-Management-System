@@ -16,7 +16,7 @@
  *          variables the page uses), bundled Inter font (www/fonts, SIL OFL). Left menu on wide screens,
  *          bottom menu on phones. No external dependencies.
  */
-const PCP_VERSION = "2.30.0";
+const PCP_VERSION = "2.30.1";
 const PCP_IMG = "/power_controller_frontend/img";
 const PCP_FONT = "/power_controller_frontend/fonts/InterVariable.woff2";
 // 2.25.0: series colours are theme tokens (--pc-c0 … --pc-c9, light and dark values in _css)
@@ -2919,7 +2919,7 @@ class PowerControllerPanel extends HTMLElement {
     this._tzSig = sig;
     box.innerHTML = zones.map((z, zi) => {
       const st = ST[z.status] || ST.learning;
-      const devs = z.devices.length ? z.devices.map((x) => `${pE(x.name)} <small>(${x.heater_kind === "stepless" ? "stepless" : "on/off"}, ×${pF(x.heating_coefficient, 1)}${pN(x.cop_now) !== null ? `, COP ${pF(x.cop_now, 1)} now` : ""})</small>`).join(" · ") + (z.floor ? ` · <b>floor heating</b> <small>(model of the floor; it gives its heat to the room air)</small>` : "") : `<span class="hint">no heating devices in this zone</span>`;
+      const devs = z.devices.length ? z.devices.map((x) => `${pE(x.name)} <small>(${x.heater_kind === "stepless" ? "stepless" : "on/off"}, ×${pF(x.heating_coefficient, 1)}${pN(x.cop_now) !== null ? `, COP ${pF(x.cop_now, 1)} now` : ""}${pN(x.floor_now) !== null ? `, its own floor sensor ${pF(x.floor_now, 1)} °C${pN(x.floor_hold_kw) !== null ? `, about ${pF(x.floor_hold_kw, 2)} kW to hold it` : ""}` : ""})</small>`).join(" · ") + (z.floor ? ` · <b>floor heating</b> <small>(model of the floor; it gives its heat to the room air)</small>` : "") : `<span class="hint">no heating devices in this zone</span>`;
       const seed = z.seed || {};
       const chg = (cur, base) => { const c = pN(cur), b = pN(base); if (c === null || !b) return ""; const p = (c / b - 1) * 100; return Math.abs(p) < 1 ? "= start value" : `${p > 0 ? "+" : ""}${p.toFixed(0)} % vs. start`; };
       return `<div class="card tz" data-zone="${pE(z.zone_id)}">

@@ -12,7 +12,7 @@
  * Styling: only Home Assistant theme variables – follows the active (custom) theme.
  * No external dependencies.
  */
-const PC_CARD_VERSION = "2.30.0";
+const PC_CARD_VERSION = "2.30.1";
 
 const PC_STATUS = {
   running: { label: "Running", color: "var(--success-color, #43a047)", pulse: true },
@@ -358,7 +358,10 @@ class PowerControllerObjectCard extends HTMLElement {
       const warn = a.pipe_critical ? `<b>Below ${pcNum(a.pipe_critical_c)} °C</b> · ` : a.pipe_held ? `<b>Held ${pcEsc(a.pipe_held)} – switching limit</b> · ` : "";
       if (a.pipe_mode === "thermostat") return `${warn}Thermostat: on below <b>${pcNum(a.pipe_on_c)} °C</b>, off above <b>${pcNum(a.pipe_off_c)} °C</b> · ${sw}`;
       const nc = a.pipe_next_change ? ` · ${a.pipe_want_on ? "off" : "on"} at <b>${pcHHMM(new Date(a.pipe_next_change))}</b>` : "";
-      return `${warn}On today <b>${(pcNum(a.runtime_today_h) ?? 0).toFixed(1)} h</b> · needs <b>${(pcNum(a.pipe_hours_per_day) ?? 0).toFixed(1)} h/day</b> in 15-min blocks${nc} · ${sw}`;
+      const bl = pcNum(a.pipe_block_min), owed = pcNum(a.pipe_owed_h) ?? 0;      // 2.30.1
+      const len = bl ? ` in blocks of ${bl < 100 ? `${bl} min` : `${(bl / 60).toFixed(1)} h`} or more` : "";
+      const late = owed >= 1 ? ` · <b>${owed.toFixed(1)} h behind</b> (will be made up)` : "";
+      return `${warn}On today <b>${(pcNum(a.runtime_today_h) ?? 0).toFixed(1)} h</b> · needs <b>${(pcNum(a.pipe_hours_per_day) ?? 0).toFixed(1)} h/day</b>${len}${late}${nc} · ${sw}`;
     }
     if (t === "ev_charger") {
       const fin = a.deadline_enabled !== false && a.finish_by ? ` · ready <b>${pcWhen(new Date(a.finish_by))}</b>` : " · no deadline (cheapest, as soon as sensible)";

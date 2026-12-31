@@ -1,5 +1,41 @@
 # Changelog
 
+## 2.30.1
+
+### Fixed
+- **Heating cable without a pipe thermometer:** every new plan, one minute before each hour, gave the cable a one-minute pulse.
+  With a low switching limit the pulses used up the day's switchings, and the cable was then held off, also in frost. The pulse
+  is gone. Power Controller now keeps an account of the heat the cable is owed: the plan says *when* it heats, the account says
+  *how long*. Heat that was held back is given later, in fewer and longer periods.
+- **The switching limit of a cable is kept:** it is only switched on when there is a switching left to switch it off again, and the
+  count survives a restart. The only exceptions are the old safety rules: an overload, and a pipe measured below its critical temperature.
+- **Message for a cable without a thermometer:** when it is held off and falls well behind for an hour, you get *Water
+  pipe near freezing*, with the reason.
+- **Arriving without an arrival time** no longer heats the rooms to comfort while Occupancy says *Home and awake*. The rooms follow the
+  plan, as in *Away*.
+- **Mode no longer changes to Arriving too early.** Cheap heat stored days before the arrival was taken for the warm-up. When Power
+  Controller itself changed to Arriving and the arrival is removed or moved more than a day ahead, Mode goes back to *Away*. An
+  Arriving you chose yourself stays.
+- **A room with its own schedule** (or a schedule helper) follows it, also when Occupancy says *Home and awake*. Only the
+  bedroom's own *Sleeping / Awake* choice goes first.
+- **New room models:** until 30 samples the plan moves gradually from the start values to the learned ones, and impossible values
+  are left out from the first sample.
+- **One room, one model:** a floor heater with a floor sensor in the same zone as a heat pump or panel heater turned the whole room into
+  a floor. The heat pump got the floor's 26 °C as its setpoint, and its heat was divided wrongly. The room now has one temperature,
+  one heat loss and one heat storage, learned from the heat of **all** its heaters. The floor sensor only controls the floor heater. Its
+  heat counts in the room, and the other heaters give the rest. The power it takes to hold the floor is learned, including the heat
+  lost downwards. The model of such a room starts again once after the update. A zone with
+  only floor heating (a bathroom) works as before.
+- Heaters with different comfort temperatures in the same room each keep their own setpoint.
+- *Heater does not respond* no longer looks at the air temperature for a floor thermostat that regulates on its floor sensor.
+
+### New
+- **Help text under each field** when you set up a heater: which sensor to choose, room air or floor. The floor heating choice now stands
+  right after the temperature sensor. The manual has a table for each kind of heater.
+- **Message: Water heater stops below its target.** When a tank is switched on but uses no power for 20 minutes below the temperature
+  Power Controller wants, its own thermostat probably stops it. The plan then books power that is never used, and the
+  legionella temperature may never be reached.
+
 ## 2.30.0
 
 - **COP table for heat pumps:** enter the COP at −15, −7, +2, +7 and +12 °C outside from the data sheet (EN 14825) on the

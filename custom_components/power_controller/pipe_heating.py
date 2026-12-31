@@ -9,6 +9,11 @@ A frost-protection cable on a switch. Two ways to run it:
   cheapest quarter. When a thermometer is configured but not reporting, this is the fallback.
 
 The number of switchings per hour and per day can be limited: blocks then become longer and fewer.
+
+2.30.1: the plan says *when* the cable heats, an account says *how long*. Every minute the table asks for heat
+is owed, every minute the cable is on pays it back. So a cable that was held off, or whose block was moved
+by a new plan, gets the same hours – in fewer, longer blocks – and the switching limit is never exceeded:
+the cable is only switched on when there is a switching left to switch it off again.
 """
 from __future__ import annotations
 
@@ -28,6 +33,11 @@ DEFAULT_CRITICAL_C = 1.0
 DEFAULT_MAX_SWITCH_HOUR = 4        # 0 = no limit
 DEFAULT_MAX_SWITCH_DAY = 48        # 0 = no limit
 CRITICAL_WARN_S = 300              # pipe below critical and the cable held off this long -> notification
+OWED_MAX_H = 12.0                  # 2.30.1: heat not given is made up for at most this long
+PREPAID_MAX_H = 3.0                # heat given in advance when no switching is left to come on again
+OWED_WARN_H = 1.0                  # no pipe thermometer: this much more than a normal pause is missing …
+OWED_WARN_S = 3600                 # … for this long -> notification
+MIN_BLOCK_H = 0.25
 QUARTERS_PER_DAY = 96
 
 
@@ -80,6 +90,57 @@ def min_period_quarters(max_switch_hour: int, max_switch_day: int) -> int:
     if max_switch_day and max_switch_day > 0:
         p = max(p, math.ceil(QUARTERS_PER_DAY * 2 / max_switch_day))
     return p
+
+
+def block_hours(fraction: float, max_switch_hour: int, max_switch_day: int) -> float:
+    """2.30.1: length of one heating block when the cable must be on ``fraction`` of the time. Neither the
+    block nor the pause after it is shorter than a quarter of an hour."""
+    f = max(0.0, min(1.0, float(fraction)))
+    if f <= 1e-6 or f >= 0.999:
+        return 0.0
+    period = max(min_period_quarters(max_switch_hour, max_switch_day),
+                 min(QUARTERS_PER_DAY, max(int(round(1.0 / f)), math.ceil(1.0 / (1.0 - f)))))
+    return max(MIN_BLOCK_H, f * period / 4.0)
+
+
+def owed_after(owed_h: float, fraction: float, is_on: bool, hours: float) -> float:
+    """2.30.1: the heat account (h of cable time) after ``hours``. Nothing is owed when no heat is needed."""
+    f = max(0.0, min(1.0, float(fraction)))
+    if f <= 1e-6:
+        return 0.0
+    owed = float(owed_h) + (f - (1.0 if is_on else 0.0)) * max(0.0, float(hours))
+    return max(-OWED_MAX_H, min(OWED_MAX_H, owed))
+
+
+def overdue_h(fraction: float, block_h: float) -> float:
+    """The account is never above this when the blocks come on time."""
+    return block_h * (1.0 - max(0.0, min(1.0, float(fraction)))) / 2.0 + MIN_BLOCK_H
+
+
+def wants_heat(fraction: float, owed_h: float, planned_on: bool, block_h: float, on_h: float | None) -> bool:
+    """2.30.1: a cable without a pipe thermometer. ``on_h``: hours since it was switched on, None = off.
+    Off -> on in its planned block when heat is owed, or as soon as heat is overdue. On -> off when a whole
+    block is done and nothing is owed any more (short blocks would use up the switchings)."""
+    f = float(fraction)
+    if f <= 1e-6:
+        return False
+    if f >= 0.999:
+        return True
+    if on_h is not None:
+        return owed_h > 0.0 or on_h < block_h - 1e-6
+    return (planned_on and owed_h > 0.0) or owed_h >= overdue_h(f, block_h)
+
+
+def may_pause(times: Sequence[datetime], now: datetime, pause_h: float, max_hour: int, max_day: int) -> bool:
+    """2.30.1: is there a switching left to come on again after a pause of ``pause_h``? If not, the cable stays
+    on a little longer: the heat is paid in advance, and the next pause becomes longer."""
+    back = now + timedelta(hours=max(0.0, float(pause_h)))
+    for limit, seconds in ((max_hour, 3600), (max_day, 86400)):
+        if limit and limit > 0:
+            used = switches_within([*times, now], back, seconds)          # with this switching off
+            if used + 2 > max(3, limit):                                  # on and off again
+                return False
+    return True
 
 
 def plan_quarters(fraction_q: Sequence[float], prices_q: Sequence[float] | None = None,
@@ -147,12 +208,12 @@ def switches_within(times: Sequence[datetime], now: datetime, seconds: float) ->
     return sum(1 for t in times if (now - t).total_seconds() < seconds)
 
 
-def may_switch(times: Sequence[datetime], now: datetime, max_hour: int, max_day: int) -> bool:
-    """True while the switching limits leave room for one more switching."""
-    if max_hour and max_hour > 0 and switches_within(times, now, 3600) >= max_hour:
-        return False
-    if max_day and max_day > 0 and switches_within(times, now, 86400) >= max_day:
-        return False
+def may_switch(times: Sequence[datetime], now: datetime, max_hour: int, max_day: int, on: bool = False) -> bool:
+    """True while the switching limits leave room for one more switching. 2.30.1: switching ``on`` also needs
+    room for the switching off that follows, so a cable is never left on, or off in the frost, by the limit."""
+    for limit, seconds in ((max_hour, 3600), (max_day, 86400)):
+        if limit and limit > 0 and switches_within(times, now, seconds) + min(2 if on else 1, limit) > limit:
+            return False
     return True
 
 

@@ -29,7 +29,7 @@ import numpy as np
 from scipy.optimize import linprog
 from scipy.sparse import coo_matrix
 
-from . import arrival
+from . import arrival, floor_heat
 from .const import (
     DeviceType,
     READ_ONLY_TYPES,
@@ -69,6 +69,7 @@ EV_FREE_WAIT_H = 24.0               # no delay cost for the first 24 hours (EV w
 # small part of the delay cost counts (sooner is still better), the full cost after that
 EV_SOFT_WAIT_H = 48.0
 EV_SOFT_WAIT_SHARE = 0.2
+LOWER_TARGET_NOK = 0.05            # 2.30.1: per kWh, for a heater whose target is below another one's in the same room
 WARMUP_LOOKAHEAD_H = 3.0           # 2.26.0: see _heating_setpoints
 DEFAULT_EV_DELAY_PENALTY = 0.02     # NOK per kWh per hour of delay when the EV has no deadline
 
@@ -280,6 +281,7 @@ class EnergyPlanner:
 
         committed: list[dict] = []
         uncontrolled = [0.0] * H
+        known_heat: dict[str, list[float]] = {}      # 2.30.1: zone -> heat from floors that are not controlled
         for dev in devices:
             if DeviceType(dev["device_type"]) == DeviceType.PIPE_HEATING:
                 # 2.25.0: frost protection is not shifted by the optimiser – a fixed load the others
@@ -304,6 +306,10 @@ class EnergyPlanner:
                 if any(pre):
                     result.ev_preheat[dev["entry_id"]] = pre
                     prof = [min(float(dev.get("nominal_power_kw", 1.0)), a + b) for a, b in zip(prof, pre)]
+                if dev.get("floor_in_room"):
+                    hpk = self.heat_series(dev, t_out, H)
+                    known = known_heat.setdefault(str(dev.get("zone_id")), [0.0] * H)
+                    known_heat[str(dev.get("zone_id"))] = [k + p * h for k, p, h in zip(known, prof, hpk)]
                 result.plans[dev["entry_id"]] = prof
                 result.forecast_only.append(dev["entry_id"])
                 uncontrolled = [u + p for u, p in zip(uncontrolled, prof)]
@@ -337,6 +343,7 @@ class EnergyPlanner:
             past=self.past_slots(elapsed_min, spp),
             # 2.23.3: fewer EV charging blocks (each start of a cold battery costs energy and wear)
             ev_blocks=(max(0.0, float(ev_pause_penalty)), max(0.0, float(ev_min_block_h))),
+            known_heat=known_heat,
         )
         t0 = time.perf_counter()
         try:
@@ -427,6 +434,10 @@ class EnergyPlanner:
             hold = dev.get("hold_setpoint")
             tgt = self._hourly_series(dev.get("target_temps_72h"), H, spp, 20.0)
             t_ref = self._ref_series([dev], t_out, H)
+            if dev.get("floor_in_room"):                   # 2.30.1: what it takes to hold the floor
+                want = [float(dev.get("oot_temp", 10.0)) if away[t] else (float(hold) if hold is not None else tgt[t])
+                        for t in range(H)]
+                return self._floor_hold(dev, want, [float(dev.get("current_temp", 20.0))] * H, t_out, dt)[0]
             for t in range(H):
                 sp = float(dev.get("oot_temp", 10.0)) if away[t] else (float(hold) if hold is not None else tgt[t])
                 out[t] = min(p_nom, max(0.0, beta * (sp - t_ref[t]) / max(1e-3, alpha * hpk[t])))
@@ -628,6 +639,18 @@ class EnergyPlanner:
         return [heat_per_kw(dev.get("heating_coefficient", 1.0), dev.get("cop_curve"), t_out[t]) for t in range(H)]
 
     @staticmethod
+    def _floor_hold(dev: dict, targets: list[float], room: list[float], t_out: list[float],
+                    dt: float) -> tuple[list[float], list[float]]:
+        """2.30.1: (power, floor temperature) of a floor heater that shares the room with other heaters."""
+        return floor_heat.hold_floor(targets, EnergyPlanner._floor_start(dev, targets), room, t_out,
+                                     float(dev.get("nominal_power_kw", 1.0)), *dev["floor_loss"], dt)
+
+    @staticmethod
+    def _floor_start(dev: dict, targets: list[float]) -> float:
+        now = dev.get("floor_temp")
+        return float(now if now is not None else targets[0])
+
+    @staticmethod
     def _ref_series(devs: list[dict], t_out: list[float], H: int) -> list[float]:
         """The temperature a zone loses heat to: the room air for a floor sensor zone (2.22.0), else outdoors."""
         refs = [float(d["ref_temp_c"]) for d in devs if d.get("ref_temp_c") is not None]
@@ -645,7 +668,7 @@ class EnergyPlanner:
     # LP model
     # ------------------------------------------------------------------
     def _solve_lp(self, result: PlanResult, now, mode, prices, t_out, base, caps, phase_limit_a, devices,
-                  away, spp, profile, ev_delay_penalty, past: int = 0, ev_blocks=(0.0, 0.0)) -> None:
+                  away, spp, profile, ev_delay_penalty, past: int = 0, ev_blocks=(0.0, 0.0), known_heat=None) -> None:
         H = len(prices)
         dt = 1.0 / spp
         NH = (H + spp - 1) // spp
@@ -682,14 +705,41 @@ class EnergyPlanner:
                 if coeffs:
                     R.add(coeffs, max(0.0, phase_limit_a - base_amps[t]))
 
-        # --- thermal zones (heaters sharing a room share ONE temperature state)
+        # --- thermal zones (heaters sharing a room share ONE temperature state). 2.30.1: a floor heater whose
+        # thermostat measures the floor gives its heat to the room but does not describe it: it holds its floor
+        # at its own temperature, and the room's other heaters give the rest.
         zones: dict[str, list[dict]] = {}
         for dev in devices:
             if DeviceType(dev["device_type"]) == DeviceType.CLIMATE_HEATING:
                 zones.setdefault(str(dev.get("zone_id") or dev["entry_id"]), []).append(dev)
 
         zone_meta: dict[str, dict] = {}
-        for zid, zdevs in zones.items():
+        floors: dict[str, dict] = {}
+        for zid, all_devs in zones.items():
+            zdevs = [d for d in all_devs if not d.get("floor_in_room")]
+            room_req = None
+            if zdevs:
+                rows = [self._heating_targets(d, away, t_out, H, spp)[0] for d in zdevs]
+                room_req = [max(r[t] for r in rows) for t in range(H)]
+            for d in all_devs:
+                if not d.get("floor_in_room"):
+                    continue
+                eid = d["entry_id"]
+                tg, starts, _a = self._heating_targets(d, away, t_out, H, spp)
+                room = room_req or [float(d.get("current_temp", 20.0))] * H
+                hold, _temps = self._floor_hold(d, tg, room, t_out, dt)
+                # the thermostat takes what the floor needs, no more; less only when capacity is short
+                short = V.add(H, cost=max(self._weight(d, profile), 3.0 * max(prices)) * dt)
+                for t in range(H):
+                    V.ub[p_idx[eid] + t] = hold[t]
+                    R.add({p_idx[eid] + t: -1.0, short + t: -1.0}, -hold[t])
+                result.targets[eid] = [round(v, 2) for v in tg]
+                result.comfort_starts[eid] = starts
+                floors[eid] = dict(dev=d, targets=tg, room=room)
+            if not zdevs:
+                continue
+            given = (known_heat or {}).get(zid) or [0.0] * H
+            fdevs = [d for d in all_devs if d.get("floor_in_room")]
             ref = zdevs[0]
             # 2.22.0: a floor measured by its floor sensor loses heat to the room air, not outdoors
             t_ref = self._ref_series(zdevs, t_out, H)
@@ -697,10 +747,17 @@ class EnergyPlanner:
             alpha = float(ref.get("alpha", 1.5))
             beta = float(ref.get("beta", 0.05))
             decay, gain, cout = thermal_coeffs(alpha, beta, dt)
-            hpk = {d["entry_id"]: self.heat_series(d, t_out, H) for d in zdevs}      # 2.30.0: COP per slot
+            hpk = {d["entry_id"]: self.heat_series(d, t_out, H) for d in all_devs}   # 2.30.0: COP per slot
             temp0 = float(ref.get("current_temp", 20.0))
             tgts = [self._heating_targets(d, away, t_out, H, spp) for d in zdevs]
             req = [max(tg[0][t] for tg in tgts) for t in range(H)]
+            if len(zdevs) > 1:
+                # 2.30.1: heaters with different targets: the one that wants the room warmest heats it first
+                # (the others' own thermostats stop earlier)
+                for d, tg in zip(zdevs, tgts):
+                    for t in range(H):
+                        if tg[0][t] < req[t] - 0.25:
+                            V.cost[p_idx[d["entry_id"]] + t] += LOWER_TARGET_NOK * dt
             for d, (tg, starts, _a) in zip(zdevs, tgts):
                 result.targets[d["entry_id"]] = [round(v, 2) for v in tg]
                 result.comfort_starts[d["entry_id"]] = starts
@@ -745,9 +802,9 @@ class EnergyPlanner:
                 eq = {T + t: 1.0}
                 if t > 0:
                     eq[T + t - 1] = -decay
-                for d in zdevs:
+                for d in (*zdevs, *fdevs):
                     eq[p_idx[d["entry_id"]] + t] = -gain * hpk[d["entry_id"]][t]
-                E.add(eq, cout * t_ref[t] + (decay * temp0 if t == 0 else 0.0))
+                E.add(eq, cout * t_ref[t] + gain * given[t] + (decay * temp0 if t == 0 else 0.0))
                 lo = {T + t: -1.0, s_lo + t: -1.0}
                 if s_firm is not None:
                     lo[s_firm + t] = -1.0
@@ -758,8 +815,9 @@ class EnergyPlanner:
                     R.add({s_hi + t: 1.0}, 0.0)
                 else:
                     R.add({T + t: 1.0, s_hi + t: -1.0}, max(req_end[t] + preheat, ref[t]))
-            zone_meta[zid] = dict(hpk=hpk, decay=decay, gain=gain, cout=cout, temp0=temp0, req=req, s_lo=s_lo, t_ref=t_ref,
-                                  s_firm=s_firm, arrival=next((a for _r, _s, a in tgts), None))
+            zone_meta[zid] = dict(hpk=hpk, decay=decay, gain=gain, cout=cout, temp0=temp0, s_lo=s_lo, t_ref=t_ref,
+                                  s_firm=s_firm, arrival=next((a for _r, _s, a in tgts), None), given=given, devs=zdevs,
+                                  heaters=[*zdevs, *fdevs], req={d["entry_id"]: tg[0] for d, tg in zip(zdevs, tgts)})
 
         # --- device specific constraints
         ev_info: dict[str, dict] = {}
@@ -896,9 +954,9 @@ class EnergyPlanner:
             result.plans[eid] = [round(v, 3) for v in plan]
 
         for zid, meta in zone_meta.items():
-            zdevs = zones[zid]
-            heat = [sum(result.plans[d["entry_id"]][t] * meta["hpk"][d["entry_id"]][t] for d in zdevs)
-                    for t in range(H)]
+            zdevs = meta["devs"]
+            heat = [meta["given"][t] + sum(result.plans[d["entry_id"]][t] * meta["hpk"][d["entry_id"]][t]
+                                           for d in meta["heaters"]) for t in range(H)]
             temps = self._simulate(meta["temp0"], meta["decay"], meta["gain"], meta["cout"], heat, meta["t_ref"])
             for d in zdevs:
                 eid = d["entry_id"]
@@ -912,10 +970,19 @@ class EnergyPlanner:
                     if first:
                         result.warmup_start[eid] = min(first)
                 result.setpoints[eid] = self._heating_setpoints(
-                    result.plans[eid], meta["req"], temps, float(d.get("nominal_power_kw", 1.0)), spp)
+                    result.plans[eid], meta["req"][eid], temps, float(d.get("nominal_power_kw", 1.0)), spp)
+            for d in meta["heaters"]:
+                if d["entry_id"] in floors:
+                    floors[d["entry_id"]]["room"] = temps
             miss = sum(x[meta["s_lo"] + t] + (x[meta["s_firm"] + t] if meta.get("s_firm") is not None else 0.0)
                        for t in range(H))
             result.unmet[f"zone:{zid}"] = round(float(miss) * dt, 3)
+
+        for eid, f in floors.items():                 # 2.30.1: its own setpoint, and the floor's temperature
+            result.setpoints[eid] = [round(v * 2.0) / 2.0 for v in f["targets"]]
+            result.predicted_temps[eid] = [round(v, 2) for v in floor_heat.floor_temps(
+                result.plans[eid], self._floor_start(f["dev"], f["targets"]), f["room"], t_out,
+                float(f["dev"].get("nominal_power_kw", 1.0)), *f["dev"]["floor_loss"], dt)]
 
         for eid, info in hw_info.items():
             dev = next(d for d in devices if d["entry_id"] == eid)
@@ -1376,7 +1443,8 @@ class EnergyPlanner:
     # Fallback (no solver / solver error)
     # ------------------------------------------------------------------
     def _solve_greedy_fallback(self, result: PlanResult, now, mode, prices, t_out, base, caps, phase_limit_a,
-                               devices, away, spp, profile, ev_delay_penalty, past: int = 0, ev_blocks=(0.0, 0.0)) -> None:
+                               devices, away, spp, profile, ev_delay_penalty, past: int = 0, ev_blocks=(0.0, 0.0),
+                               known_heat=None) -> None:
         """Deterministic cheapest-slots heuristic covering every device type."""
         H = len(prices)
         dt = 1.0 / spp
@@ -1384,6 +1452,9 @@ class EnergyPlanner:
         rem_h = [max(0.0, caps[h] - sum(base[t] * dt for t in range(h * spp, min(H, (h + 1) * spp)))) for h in range(NH)]
         rem_a = {ph: [phase_limit_a] * H for ph in ("L1", "L2", "L3")}
         order = sorted(range(H), key=lambda t: prices[t])
+        # 2.30.1: heat each room already gets – every heater used to be planned for the whole heat loss
+        given = {z: list(v) for z, v in (known_heat or {}).items()}
+        devices = sorted(devices, key=lambda d: 0 if d.get("floor_in_room") else 1)
 
         def place(dev, plan, slots, energy, min_kw=0.0):
             p_nom = float(dev.get("nominal_power_kw", 1.0))
@@ -1433,10 +1504,15 @@ class EnergyPlanner:
                 beta = float(dev.get("beta", 0.05))
                 t_ref = self._ref_series([dev], t_out, H)
                 req, _starts, _arr = self._heating_targets(dev, away, t_out, H, spp)
+                got = given.setdefault(str(dev.get("zone_id") or eid), [0.0] * H)
+                hold = self._floor_hold(dev, req, [float(dev.get("current_temp", 20.0))] * H, t_out, dt)[0] \
+                    if dev.get("floor_in_room") else None
                 for t in range(H):
-                    need = max(0.0, beta * (req[t] - t_ref[t]) / max(alpha * hpk[t], 1e-3))
+                    need = hold[t] if hold is not None else \
+                        max(0.0, beta * (req[t] - t_ref[t]) / max(alpha, 1e-3) - got[t]) / max(hpk[t], 1e-3)
                     plan[t] = min(p_nom, need, rem_h[t // spp] / dt)
                     rem_h[t // spp] -= plan[t] * dt
+                    got[t] += plan[t] * hpk[t]
                 result.setpoints[eid] = [round(r * 2) / 2 for r in req]
                 result.targets[eid] = [round(r, 2) for r in req]
             result.plans[eid] = [round(v, 3) for v in plan]
