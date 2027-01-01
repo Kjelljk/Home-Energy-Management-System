@@ -112,7 +112,8 @@ real-time loop); `plans_72h` / `plan_result` are the hourly view for UI, history
 7. **Grid tariff is data** (versions per year, editable in UI); BKK 2026 only a preset.
 8. **Overload acceptance** inverse-time per phase; planner uses rated limits. The user sees the budget as *overload reserve*; recommended
    values per type of fuse are in manual section 5.7 and the form's help texts (keep them the same).
-9. **Departure time is for planning only** (since 2.26.0 a later arrival / departure ends the trip / stay); Away→Arriving when pre-heat starts, Arriving→Home at arrival.
+9. **Departure time is for planning only** (since 2.26.0 a later arrival / departure ends the trip / stay); Away→Arriving when pre-heat starts, Arriving→Home at arrival. Mode Home ends the trip (`_end_trip`): a departure that has passed is cleared (2.30.3), or the plan
+   stays out of town.
 10. **Shadow evaluation never actuates** and carries its own state (no "saving" by being colder).
 11. **Occupancy drives comfort** when not out of town; a device's own schedule (or HA schedule
     helper) wins. Two separate inputs: **Mode** (Home/Away/Arriving = days ahead) and the **Occupancy

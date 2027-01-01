@@ -1032,6 +1032,10 @@ even while Occupancy says *Home and awake* (2.30.1). Only a bedroom's own *Sleep
   *Away* after the scheduled return keeps the house warm. Modes *Away* and *Arriving* ignore it.
 - **Departure / Arrival Time** – set them for a trip; clear them with the *Clear* link on *Settings →
   General* (or `power_controller.clear_time`).
+- **At the Arrival Time** Mode turns *Home* and both times of the trip are cleared (2.30.3); a Departure that
+  is still to come is kept. Nobody has to be home yet: for the first 3 hours the rooms are kept at comfort
+  (not the bedrooms) whatever Occupancy and the house schedule say. After that the schedule decides. If you
+  are more delayed than that, move the Arrival Time.
 - **Both times together (2.26.0):** with Mode *Home*, a Departure and a later Arrival are a trip – the plan
   is Away between them and the house is warm again at the arrival. With Mode *Away*, an Arrival and a later
   Departure are a stay – the plan is Away again after it. Mode itself still turns Home at the arrival only.

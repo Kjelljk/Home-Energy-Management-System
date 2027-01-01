@@ -2,6 +2,13 @@
 
 ## 2.30.3
 
+### Fixed
+- **The house went back to out-of-town temperatures at the arrival time.** Mode turned *Home*, but the Departure Time of the same trip
+  was left behind, and the plan read it as "left, and not coming back". A departure that has passed is now cleared when Mode turns
+  Home – at the arrival time, by hand or from the presence input. A later departure is kept.
+- **The plan made one minute before the arrival** no longer lowers the rooms when the house schedule says *Away* or *Sleeping*: the
+  3 hours of comfort after an arrival now count in that plan too.
+
 ### Changed
 - **Overload settings explained:** the manual (section 5.7) now tells how to set them up step by step, with values for each type of
   main fuse or breaker, what every field does and an example. The fields on the hub have clearer names and a help text each.

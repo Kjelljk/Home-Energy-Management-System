@@ -64,7 +64,7 @@ const PCP_HELP = {
   occupancy_select: "The situation right now. Set it yourself or from an automation; it stays until changed. It decides the current hour until the next change in the house schedule (e.g. wake-up time); the house schedule (Settings → Schedules) decides later hours.",
   priority_profile: "Temporarily shifts the weights of the plan priority list for groups of devices, without rearranging the list. Only affects planning, not real-time distribution.",
   arrival_time: "When you expect to be home again (with Mode Away/Arriving). Heating starts in time to be warm at arrival.",
-  departure_time: "When you plan to leave (with Mode Home). Used for planning only – it never switches anything by itself.",
+  departure_time: "When you plan to leave (with Mode Home). Used for planning only – it never switches anything by itself. Cleared when Mode turns Home after the trip.",
   baseload_24h: "Consumption that Power Controller does not control and that runs all day (fridge, network, standby), kW.",
   baseload_daytime: "Extra uncontrolled consumption while someone is home and awake (cooking, lights, TV), kW.",
   capacity_buffer: "Margin below the capacity step, kWh per hour. With a 5 kW step and 0.15, Power Controller aims for at most 4.85 kWh in an hour and keeps the average of the month's three highest days at or below 4.85. A larger buffer is safer against meter differences and loads that react slowly; a smaller one gives a little more room.",

@@ -69,7 +69,7 @@ def test_prices_entered_incl_vat_are_normalised():
 
 
 def test_new_year_version_switch_inside_72h_horizon():
-    old = preset("bkk_2026")
+    old = preset("bkk_2026", "2026-01-01")
     new = old.copy_as("BKK 2027", "2027-01-01")
     new.periods[0].price = 0.40
     new.default_price = 0.20

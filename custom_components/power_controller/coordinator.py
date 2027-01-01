@@ -2201,7 +2201,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self.booking_manual_change()
             self._auto_mode_change(GridMode(mode), f"your presence input says {value!r}")
             if self.mode == GridMode.HOME:
-                self.arrival_time = None
+                self._end_trip(dt_util.now())
             changed["mode"] = mode
         occ = hits.get("occupancy")
         if occ and occ in OCC_SELECT_OPTIONS and occ != self.occupancy_selected:
@@ -3423,10 +3423,12 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 # while the bedroom sleeps it is never heated above eco – not even for a comfort period
                 # that an own / HA schedule starts at the same time (owner: heat only once awake)
                 mask = [m and not (i < len(sleep_72h) and sleep_72h[i]) for i, m in enumerate(mask)]
-            if self.room_type(eid) != ROOM_BEDROOM and self.mode == GridMode.HOME and self.arrived_at is not None:
-                # 2.29.0: just arrived while the schedule says sleeping: comfort for the first hours
-                base, until = self.occ_start or dt_util.now(), self.arrived_at + timedelta(hours=NIGHT_COMFORT_H)
-                mask = [m or base + timedelta(hours=i) < until for i, m in enumerate(mask)]
+            came = self.arrived_at if self.mode == GridMode.HOME else self.arrival_time
+            if self.room_type(eid) != ROOM_BEDROOM and came is not None:
+                # 2.29.0: just arrived while the schedule says sleeping (or away): comfort for the first hours.
+                # 2.30.3: also in the plans made before the arrival – the one a minute before lowered the rooms
+                base, until = self.occ_start or dt_util.now(), came + timedelta(hours=NIGHT_COMFORT_H)
+                mask = [m or came - timedelta(hours=1) < base + timedelta(hours=i) < until for i, m in enumerate(mask)]
             self._comfort_series[eid] = (self.occ_start or dt_util.now(), list(mask))
             spec.update(
                 room_type=self.room_type(eid),
@@ -4005,7 +4007,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if now >= self.arrival_time:
             self._auto_mode_change(GridMode.HOME, "the arrival time is reached")
             self.arrived_at = now
-            self.arrival_time = None
+            self._end_trip(now)
             self.schedule_save()
             self.hass.async_create_task(self._async_reprice_and_replan())
             return
@@ -4014,6 +4016,22 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                                    f"{dt_util.as_local(self.arrival_time):%a %d %b %H:%M} has started")
             self.arriving_auto = True
             self.schedule_save()
+
+    def _end_trip(self, now: datetime) -> None:
+        """Mode becomes Home: the arrival is over, and so is the departure the trip began with. 2.30.3: a departure
+        left behind told the plan (Mode Home, departure passed, no arrival) that everybody had left for good, so the
+        rooms went to their out-of-town temperature at the arrival. A departure still to come is kept."""
+        self.arrival_time = None
+        if self.departure_time is not None and self.departure_time <= now:
+            self.departure_time = None
+
+    async def async_set_mode(self, mode: GridMode) -> None:
+        """Mode changed by hand (the Mode select)."""
+        self.booking_manual_change()                   # 2.25.0: until the next booking boundary
+        self.mode = mode
+        if mode == GridMode.HOME:
+            self._end_trip(dt_util.now())
+        await self.async_settings_changed(immediate=True)
 
     def _warmup_begun(self, now: datetime, ahead_h: float = 0.0) -> bool:
         """The plan heats a room for the arrival now (or within ``ahead_h``). 2.30.1: only the plan's own start of

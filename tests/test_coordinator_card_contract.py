@@ -5,7 +5,7 @@ Skipped when real Home Assistant is installed (use pytest-homeassistant-custom-c
 """
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 import importlib
 import json
 import sys
@@ -731,7 +731,7 @@ def test_v2140_tariff_actions_reload_only_when_entities_change(coordinator):
     assert te["versions"][0]["status"] == "in_use" and "capacity_steps" in te["versions"][0]
     assert te["next_holidays"] and all(h >= NOW.date().isoformat() for h in te["next_holidays"])
     res = asyncio.run(c.async_tariff_action("add_version", {"version_id": active, "name": "Next year",
-                                                            "valid_from": "2027-01-01"}))
+                                                            "valid_from": f"{date.today().year + 1}-01-01"}))
     new_id = res["new_id"]
     assert any(v["id"] == new_id and v["status"] == "upcoming" for v in res["versions"])
     assert reloads == [] and changed == [1]             # an upcoming list changes no entity today
