@@ -44,6 +44,7 @@ from .const import (
     CONF_EV_CURRENT_SENSOR,
     CONF_APPLIANCE_DEVICE,
     CONF_APPL_DEFAULT_KWH,
+    CONF_APPL_MAY_PAUSE,
     CONF_APPL_DEFAULT_H,
     CONF_SA_RUN_KWH,
     CONF_SA_RUNS_PER_DAY,
@@ -574,6 +575,7 @@ def _device_schema(
                 vol.Required(CONF_NOMINAL_POWER_KW, default=_dv(d, CONF_NOMINAL_POWER_KW, 2.0, float)): vol.Coerce(float),
                 vol.Required(CONF_APPL_DEFAULT_KWH, default=_dv(d, CONF_APPL_DEFAULT_KWH, 1.0, float)): vol.Coerce(float),
                 vol.Required(CONF_APPL_DEFAULT_H, default=_dv(d, CONF_APPL_DEFAULT_H, 2.0, float)): vol.Coerce(float),
+                vol.Required(CONF_APPL_MAY_PAUSE, default=bool(d.get(CONF_APPL_MAY_PAUSE))): bool,      # 2.31.0
                 # 2.31.0: only for machines Power Controller does not know
                 vol.Required("other_machine"): section(vol.Schema({
                     **roles,

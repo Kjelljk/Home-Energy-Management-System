@@ -781,16 +781,7 @@ class PowerControllerObjectCard extends HTMLElement {
         <button type="button" class="sec red" data-act="ap" data-v="cancel" ${dis}>Cancel</button></div>` : `<div class="hint">Cancel or change the start on the machine.</div>`}`;
   }
 
-  /* the limiters may pause this program, in the order of the distribution priority */
-  _apLimiter(c) {
-    const l = c.limiter;
-    if (!l?.can || !this._ents().committed) return "";
-    const note = !l.on ? "Off: the limiter never pauses this machine."
-      : `Distribution priority ${l.priority}. Devices with a higher number are turned off first.${l.not_now ? ` Not now: ${l.not_now[0].toLowerCase()}${l.not_now.slice(1)}` : ""}`;
-    return `<div class="lim"><button type="button" class="chip2 big" aria-pressed="${l.on}" data-act="commit"><ha-icon icon="mdi:pause-circle-outline"></ha-icon>May be paused by the limiter</button>
-      <div class="hint">${pcEsc(note)}</div></div>`;
-  }
-
+  /* the limiter has paused the program (turned on in the machine's settings) */
   _apHeld(c) {
     const h = c.limiter?.held;
     if (c.limiter?.leave === "door" && c.paused) return `<div class="hint">The door was opened during the pause. Press Resume when the machine is ready.</div>`;
@@ -824,7 +815,6 @@ class PowerControllerObjectCard extends HTMLElement {
     return `<div class="feat">${msg ? say("mdi:alert-outline", msg, "alert") : ""}${ready && c.blocked ? say("mdi:hand-back-right-outline", c.blocked) : ""}${
       c.attention ? say("mdi:alert-outline", "The machine needs you: look at its display.") : ""}${
       ready ? this._apReady(a, c, m) : cls === "delayed" ? this._apWaiting(a, c, m) : this._apRunning(a, c, m)}${
-      ready && m.manage ? "" : this._apLimiter(c)}${
       c.needs.length ? `<div class="hint needs"><ha-icon icon="mdi:alert-circle-outline"></ha-icon>Needs attention soon: ${pcEsc(c.needs.join(", "))}</div>` : ""}</div>`;
   }
 
@@ -856,7 +846,7 @@ class PowerControllerObjectCard extends HTMLElement {
     return `${c ? this._applianceControls(a, c) : ""}${c && ["idle", "finished"].includes(cls) ? "" : this._stripHtml({ ...a, committed: false })}${c ? "" : prog}<div class="feat">
       <details class="evd" ${this._detailsOpen() ? "open" : ""}><summary><span>Details</span><em>${pcEsc(sum.join(" · "))}</em></summary>
       <div class="gv evi" style="margin-top:8px">${rows.map(([k, v, id]) => `<span>${pcEsc(k)}</span><b${this._mi(id)}>${pcEsc(v)}</b>`).join("")}</div>
-      <div class="hint" style="margin-top:6px">${a.control ? `Power Controller plans around the program. It never starts the machine by itself.${c && !c.limiter?.can ? ` ${pcEsc(c.limiter?.missing || "")}` : ""}` : "Read only – Power Controller plans around it but never controls it."} Program names, energy and time are set in the panel: Settings → Appliance program registers.</div>
+      <div class="hint" style="margin-top:6px">${a.control ? `Power Controller plans around the program. It never starts the machine by itself.${c?.limiter?.missing ? ` ${pcEsc(c.limiter.missing)}` : ""}` : "Read only – Power Controller plans around it but never controls it."} Program names, energy and time are set in the panel: Settings → Appliance program registers.</div>
       </details></div>`;
   }
 
@@ -1326,7 +1316,7 @@ class PowerControllerObjectCard extends HTMLElement {
       .go{min-height:50px;font-size:16px}.go,.pri{background:var(--c);color:var(--text-primary-color, #fff)}.sec{background:var(--soft);color:var(--ink)}
       .sec.red{background:color-mix(in srgb, var(--error-color, #db4437) 13%, transparent);color:color-mix(in srgb, var(--error-color, #db4437) 72%, var(--ink))}
       .go:disabled{background:var(--soft2);color:var(--mut);cursor:default}.pri:disabled,.sec:disabled,.qb button:disabled{opacity:.5;cursor:default}
-      .lim{border-top:1px solid var(--divider-color,#e0e0e0);padding-top:12px}.lim .hint{margin-top:6px}.lim .chip2{justify-content:flex-start}.held .bad{color:var(--error-color,#db4437);font-weight:500}
+      .held .bad{color:var(--error-color,#db4437);font-weight:500}
       .bts{display:flex;gap:8px}.bts button{flex:1 1 0;min-width:0}
       .qb{display:flex;flex-wrap:wrap;gap:8px}
       .qb button{flex:1 1 auto;display:flex;align-items:center;justify-content:center;gap:8px;min-height:46px;padding:6px 14px;font:inherit;font-size:14.5px;font-weight:600;color:var(--ink);cursor:pointer;

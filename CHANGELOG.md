@@ -17,13 +17,13 @@
 - Power Controller never starts a machine by itself.
 
 ### New: the limiters can pause a program
-- **Off until you turn it on:** *May be paused by the limiter* on the machine's card (the *Committed* switch).
+- **Off until you turn it on:** *May be paused by the limiter* in the machine's settings.
 - **In the order of the distribution priority.** The lowest priority is paused first and the highest last, for the main fuse
   and for the hour's energy. Programs go on by themselves when there is room, highest priority first.
 - **Your own choice wins:** a program you resume is not paused again, and one you pause is not resumed for you.
 - It is only paused when it can be resumed (remote start / Smart Control on). A notification tells you if it cannot go on.
 - **Needs a pause button in Home Assistant.** Samsung machines in LocalThings have one. Home Connect has it only for machines that offer
-  it; the card's details say so when it is missing.
+  it; the card's details say so if you have allowed it and it is missing.
 - Works without a power sensor, but is more exact with one.
 
 ### Changed

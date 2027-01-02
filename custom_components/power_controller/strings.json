@@ -129,6 +129,7 @@
           "simple_runs_per_day": "Expected runs per day",
           "simple_state_entity": "On while it runs – only used without a power sensor (binary sensor or switch, optional)",
           "appliance_default_duration_h": "Duration per run until learned [h]",
+          "appliance_may_pause": "May be paused by the limiter",
           "pipe_temp_sensor": "Pipe heating: pipe temperature sensor (optional – then a thermostat switches the cable)",
           "pipe_outdoor_sensor": "Pipe heating: outdoor temperature at the pipe (optional – else the hub's weather entity or outdoor sensor, the colder one)",
           "pipe_on_c": "Pipe heating: switch on below [°C] (with a pipe sensor)",
@@ -153,7 +154,8 @@
           "enable_pi_governor": "For a heat pump that measures at the indoor unit, where the reading is often wrong, e.g. while defrosting. Power Controller adjusts the setpoint until the temperature sensor above reaches the target. Not for floor heating with a floor sensor.",
           "pipe_max_switch_hour": "Spares the relay. Counts switchings by the plan or the thermostat, on and off as one each. When the grid limiter (capacity step, fuse) switches the cable off and on again, that is not counted.",
           "pipe_max_switch_day": "As above, for the last 24 hours. With 10 the cable heats in at most 5 planned periods a day.",
-          "appliance_device": "A dishwasher, washer or dryer from Home Assistant's own Home Connect integration, or a Samsung washer or dryer from LocalThings, can also be started from its card. Other machines are only read."
+          "appliance_device": "A dishwasher, washer or dryer from Home Assistant's own Home Connect integration, or a Samsung washer or dryer from LocalThings, can also be started from its card. Other machines are only read.",
+          "appliance_may_pause": "When the main fuse is overloaded or the hour's energy runs short, a running program is paused, and it goes on when there is room. The order is the distribution priority: lowest first, highest last. Only for a machine chosen above that has a pause in Home Assistant, with remote start or Smart Control on."
         },
         "sections": {
           "other_machine": {
@@ -254,6 +256,7 @@
           "simple_runs_per_day": "Expected runs per day",
           "simple_state_entity": "On while it runs – only used without a power sensor (binary sensor or switch, optional)",
           "appliance_default_duration_h": "Duration per run until learned [h]",
+          "appliance_may_pause": "May be paused by the limiter",
           "pipe_temp_sensor": "Pipe heating: pipe temperature sensor (optional – then a thermostat switches the cable)",
           "pipe_outdoor_sensor": "Pipe heating: outdoor temperature at the pipe (optional – else the hub's weather entity or outdoor sensor, the colder one)",
           "pipe_on_c": "Pipe heating: switch on below [°C] (with a pipe sensor)",
@@ -279,7 +282,8 @@
           "enable_pi_governor": "For a heat pump that measures at the indoor unit, where the reading is often wrong, e.g. while defrosting. Power Controller adjusts the setpoint until the temperature sensor above reaches the target. Not for floor heating with a floor sensor.",
           "pipe_max_switch_hour": "Spares the relay. Counts switchings by the plan or the thermostat, on and off as one each. When the grid limiter (capacity step, fuse) switches the cable off and on again, that is not counted.",
           "pipe_max_switch_day": "As above, for the last 24 hours. With 10 the cable heats in at most 5 planned periods a day.",
-          "appliance_device": "A dishwasher, washer or dryer from Home Assistant's own Home Connect integration, or a Samsung washer or dryer from LocalThings, can also be started from its card. Other machines are only read."
+          "appliance_device": "A dishwasher, washer or dryer from Home Assistant's own Home Connect integration, or a Samsung washer or dryer from LocalThings, can also be started from its card. Other machines are only read.",
+          "appliance_may_pause": "When the main fuse is overloaded or the hour's energy runs short, a running program is paused, and it goes on when there is room. The order is the distribution priority: lowest first, highest last. Only for a machine chosen above that has a pause in Home Assistant, with remote start or Smart Control on."
         },
         "sections": {
           "other_machine": {

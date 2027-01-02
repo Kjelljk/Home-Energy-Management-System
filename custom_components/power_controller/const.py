@@ -349,6 +349,7 @@ SERVICE_APPLIANCE_BUTTON = "appliance_button"      # save | delete a start butto
 
 # Config keys - household appliance (read only)
 CONF_APPLIANCE_DEVICE = "appliance_device"          # HA device (e.g. Home Connect Alt) – roles auto-detected
+CONF_APPL_MAY_PAUSE = "appliance_may_pause"           # 2.31.0: the limiters may pause a running program
 CONF_APPL_DEFAULT_KWH = "appliance_default_kwh"
 CONF_APPL_DEFAULT_H = "appliance_default_duration_h"
 CONF_SA_RUN_KWH = "simple_run_kwh"                   # simple appliance: energy per run

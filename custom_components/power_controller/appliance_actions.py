@@ -282,7 +282,7 @@ class ApplianceActions:
             "error": model.start_error["text"] if model.start_error else None,
             "kwh_known": bool(st.runs or st.manual) and not st.kwh_guess, "cost": None if cost is None else round(cost, 2),
             "run_kwh": round(sum(model.run_buckets), 2) if model.run_start and model.run_measured else None,
-            "limiter": self._limiter_view(eid, ctl, model, s_),
+            "limiter": self._limiter_view(eid, model),
         }
 
     def _appl_blocked(self, ctl: Control) -> str | None:

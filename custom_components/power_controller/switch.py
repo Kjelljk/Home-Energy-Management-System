@@ -14,7 +14,7 @@ from datetime import timedelta
 
 from homeassistant.util import dt as dt_util
 
-from .const import CONF_APPLIANCE_DEVICE, CONF_DEVICE_TYPE, DOMAIN, READ_ONLY_TYPES, DeviceType, ENTRY_TYPE_DEVICE, ENTRY_TYPE_HUB
+from .const import CONF_DEVICE_TYPE, DOMAIN, READ_ONLY_TYPES, DeviceType, ENTRY_TYPE_DEVICE, ENTRY_TYPE_HUB
 from .coordinator import PowerControllerCoordinator, get_hub_coordinator
 
 
@@ -32,10 +32,7 @@ async def async_setup_entry(
     if entry.data.get("entry_type") != ENTRY_TYPE_DEVICE:
         return
     if entry.data.get(CONF_DEVICE_TYPE) in {t.value for t in READ_ONLY_TYPES}:
-        # read only. 2.31.0: the limiters may pause the program of a dishwasher, washer or dryer when the user says so
-        if entry.data.get(CONF_DEVICE_TYPE) == DeviceType.APPLIANCE.value and {**entry.data, **entry.options}.get(CONF_APPLIANCE_DEVICE):
-            async_add_entities([ApplianceCommittedSwitch(coordinator, entry)])
-        return
+        return   # read only: Power Controller never controls an appliance
     entities: list[SwitchEntity] = [
         DeviceCommittedSwitch(coordinator, entry),
         DevicePriorityNowSwitch(coordinator, entry),
@@ -79,14 +76,6 @@ class DeviceCommittedSwitch(_DeviceBaseSwitch):
         self.coordinator.committed[self._eid] = False
         await self.coordinator.async_release_device(self._eid)  # hand back in a sane state
         await self.coordinator.async_settings_changed(reprice=False)
-
-
-class ApplianceCommittedSwitch(DeviceCommittedSwitch):
-    """2.31.0: the limiters may pause the program and let it go on. Not available for a machine without a pause."""
-
-    @property
-    def available(self) -> bool:
-        return super().available and self.coordinator.appliance_can_pause(self._eid)
 
 
 class DevicePriorityNowSwitch(_DeviceBaseSwitch):

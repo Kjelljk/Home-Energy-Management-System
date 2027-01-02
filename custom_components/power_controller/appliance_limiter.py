@@ -315,14 +315,10 @@ class ApplianceLimiter:
             return None
         return {"state": hold["state"], "since": hold["since"], "why": WHY[hold["why"]], "error": hold.get("error")}
 
-    def _limiter_view(self, eid: str, ctl: Control, model: ApplianceModel, s_: dict) -> dict[str, Any]:
+    def _limiter_view(self, eid: str, model: ApplianceModel) -> dict[str, Any]:
         """For the machine's card."""
-        can, on, held = self.appliance_can_pause(eid), bool(self.committed.get(eid)), self.appliance_held(eid)
-        now = self._local_now()
-        not_now = self._limiter_why_not(eid, ctl, model, s_, now) if can and on and not held and s_["state_class"] == "running" \
-            and not s_["paused"] else None
-        return {"can": can, "on": on and can, "missing": None if can else NO_PAUSE, "held": held, "leave": model.leave, "not_now": not_now,
-                "priority": self.dist_priority.get(eid, 5)}
+        on, can = bool(self.committed.get(eid)), self.appliance_can_pause(eid)
+        return {"on": on and can, "missing": NO_PAUSE if on and not can else None, "held": self.appliance_held(eid), "leave": model.leave}
 
     def _limiter_status(self, eid: str, s_: dict) -> tuple[str, str]:
         """(status, reason) of a committed machine on the Distribution page."""

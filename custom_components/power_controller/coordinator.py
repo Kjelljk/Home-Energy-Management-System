@@ -69,6 +69,7 @@ from .const import (
     CONF_EV_CURRENT_SENSOR,
     CONF_APPLIANCE_DEVICE,
     CONF_APPL_DEFAULT_KWH,
+    CONF_APPL_MAY_PAUSE,
     CONF_APPL_DEFAULT_H,
     CONF_SA_RUN_KWH,
     CONF_SA_RUNS_PER_DAY,
@@ -1189,11 +1190,12 @@ class PowerControllerCoordinator(ApplianceActions, ApplianceLimiter, DataUpdateC
             self.ev_deadline_enabled.setdefault(eid, True)
             self.ev_min_soc_enabled.setdefault(eid, True)
             self.ev_min_soc.setdefault(eid, 30.0)
-            # read only – never controlled. 2.31.0: a dishwasher, washer or dryer can be committed, which lets the limiters
-            # pause its program (appliance_limiter.py)
-            if data.get(CONF_DEVICE_TYPE) in READ_ONLY_TYPES and not (
-                    data.get(CONF_DEVICE_TYPE) == DeviceType.APPLIANCE and self.device_cfg(eid).get(CONF_APPLIANCE_DEVICE)):
-                self.committed[eid] = False
+            # read only – never controlled. 2.31.0: except that the limiters may pause the program of a dishwasher, washer or
+            # dryer (appliance_limiter.py), when that is turned on in its settings
+            if data.get(CONF_DEVICE_TYPE) in READ_ONLY_TYPES:
+                cfg = self.device_cfg(eid)
+                self.committed[eid] = data.get(CONF_DEVICE_TYPE) == DeviceType.APPLIANCE and bool(
+                    cfg.get(CONF_APPL_MAY_PAUSE) and cfg.get(CONF_APPLIANCE_DEVICE))
             if data.get(CONF_DEVICE_TYPE) == DeviceType.APPLIANCE:
                 self._appl_roles.pop(eid, None)      # re-detect after a configuration change
                 self._appl_controls.pop(eid, None)
@@ -6126,7 +6128,7 @@ class PowerControllerCoordinator(ApplianceActions, ApplianceLimiter, DataUpdateC
                      if dtype == DeviceType.PIPE_HEATING else self.command_interval_s(eid))
             hold_s = max(0, int(min_s - (dt_util.now() - last).total_seconds()))
         now = dt_util.now()
-        committed = self.committed.get(eid, False)
+        committed = self.committed.get(eid, False) and (dtype != DeviceType.APPLIANCE or self.appliance_can_pause(eid))
         pnow = self.priority_now.get(eid, False)
         plan = self.plans_72h.get(eid, [None] * PLANNING_HORIZON_HOURS)
         setpoints = self.plan_result.setpoints.get(eid)
@@ -6256,10 +6258,10 @@ class PowerControllerCoordinator(ApplianceActions, ApplianceLimiter, DataUpdateC
             if ctl is not None:
                 extra["control"] = self.appliance_control_view(eid, ctl, s_)
                 extra["program_base"] = split_key(s_["program"])[0]
-                if extra["control"]["limiter"]["can"]:
-                    entities["committed"] = self.own_entity_id("switch", f"{eid}_committed")
                 if committed:
                     appl_ui, extra["dist_note"] = self._limiter_status(eid, s_)
+                elif self.committed.get(eid):
+                    extra["dist_note"] = "no pause button in Home Assistant, so the limiter cannot pause it"
             elif (missing := self.appliance_device_missing(eid)):
                 extra["device_warnings"] = [missing]
         elif dtype == DeviceType.SWITCH:

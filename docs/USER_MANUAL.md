@@ -414,6 +414,8 @@ per temperature) and adds a delayed start or a running program to the plan as a 
 - **Power sensor** (optional): measures the energy of each program. It may belong to another device, such as a smart plug.
   Without one, a Samsung machine's own energy counter is used. For other machines only the time of each program is learned, and the
   energy stays at *Energy per run until learned*.
+- **May be paused by the limiter** (off until you tick it): a running program is paused when power is short, and goes on when there
+  is room. Section 5.1 tells how. It has no effect for a machine without a pause in Home Assistant.
 - **Only for machines Power Controller does not know** (closed at the bottom of the form): here you choose the entities
   yourself. The fields are not used for the machines that can be started from the card.
 
@@ -443,7 +445,7 @@ an *on while it runs* entity. A short run does not trigger the capacity protecti
 
 ### 5.1 Committed or not
 
-Each device has a **Committed** switch (`switch.pc_<device>_committed`):
+Each device that Power Controller controls has a **Committed** switch (`switch.pc_<device>_committed`):
 
 - **Committed** – Power Controller controls the device.
 - **Not committed** (manual) – you control it yourself. Power Controller still counts its expected
@@ -452,8 +454,9 @@ Each device has a **Committed** switch (`switch.pc_<device>_committed`):
 When you set a device to not committed, it is handed back in a sane state (heater at comfort,
 water heater and switches on, the EV charger at its manual current).
 
-**Dishwasher, washer and dryer (2.31.0).** *Committed* here means one thing: the limiters may **pause** a running program and let it
-**go on** again. Turn it on with *May be paused by the limiter* on the machine's card, or with the switch. It is off until you do.
+**Dishwasher, washer and dryer (2.31.0).** These have no such switch. Instead the limiters may **pause** a running program and let it
+**go on** again, if you tick *May be paused by the limiter* in the machine's settings (section 4.3). It is off until you do. If
+you turn it off during a pause, the program goes on.
 
 - **The order is the distribution priority**, as for everything else (section 5.2). With the lowest priority the machine is the first
   to be paused. With the highest it is the last, after all heaters and the car. Programs go on in the same order, highest first.
@@ -470,7 +473,7 @@ water heater and switches on, the EV charger at its manual current).
   how much the grid meter falls. A pause that gave nothing is ended within about a minute, and it waits half an hour before the next try.
 - **The machine must have a pause in Home Assistant.** A Samsung washer in *LocalThings* has one. *Home Connect* only makes the button
   *Pause program* for machines that offer it, when Home Assistant connects to them. If yours only has *Stop program*, it cannot be
-  paused and the switch is unavailable. Try this once: start a program, reload the *Home Connect* integration while it runs, and look for
+  paused. The machine's card says so under *Details* if you have allowed it. Try this once: start a program, reload the *Home Connect* integration while it runs, and look for
   the button. If it appears, Power Controller uses it. A program is never stopped, since that would end it.
 
 An uncommitted **EV charger** can be controlled on its card: **Start**, **Pause / Resume**, **Stop**
@@ -985,8 +988,8 @@ machine at once, and the machine keeps the time itself: it also starts when Home
 
 **Running** – when it is done, what it does now, and *Stop program* (press twice). *Pause* is shown when the machine has it.
 
-**May be paused by the limiter** – shown for a machine that can be paused. On: the program gives way when power is short, in the order
-of the distribution priority (section 5.1). The card then says why it is paused and that it goes on by itself.
+**Paused by the limiter** – if you have allowed it in the machine's settings (section 5.1), the card says since when and why, and that
+the program goes on by itself. *Resume now* starts it again at once.
 
 - **"Done at" depends on how long the program takes.** Power Controller uses the time it has learned. Before the first run it is
   the default from the settings (Super 60: 2 h 25 min). You can enter the time yourself: *Settings → Learned models →

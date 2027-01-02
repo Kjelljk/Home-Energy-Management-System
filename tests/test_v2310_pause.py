@@ -45,7 +45,7 @@ class Loop:
         if sensor:
             c.device_entries["M"].data["power_sensor"] = "sensor.wash_kw"
         self.sensor = sensor
-        c.committed["M"] = True
+        self.may_pause(True)
         c.dist_priority["M"] = prio
         self.on = {}
         for e, p, kw in (("A", 2, 1.5), ("B", 4, 1.5)):
@@ -56,6 +56,12 @@ class Loop:
             c.committed[e], c.dist_priority[e], self.on[e] = True, p, (ent, kw)
             c.plans_15m[e] = c.plans_72h[e] = [kw] * 72
         self.measure()
+
+    def may_pause(self, on):
+        """The choice in the machine's settings, saved while everything runs."""
+        entry = self.c.device_entries["M"]
+        entry.data["appliance_may_pause"] = on
+        self.c.register_subentry(entry)
 
     def kw(self):
         on = self.h.look()["state_class"] == "running" and not self.h.look()["paused"]
@@ -171,9 +177,9 @@ def test_the_next_hour_lets_it_go_on(loop):
     assert x.h.now.hour == 12 and x.h.now.minute < 2 and x.pressed(PAUSE) == 1
 
 
-def test_an_uncommitted_machine_is_never_paused(loop):
+def test_never_paused_unless_it_is_allowed(loop):
     x = loop(fuse=25.0)
-    x.c.committed["M"] = False
+    x.may_pause(False)
     x.base = 2.0
     x.run(30)
     assert x.pressed(PAUSE) == 0 and x.relays == {"A": "on", "B": "off"}      # the others make room, as before
@@ -208,7 +214,7 @@ def test_a_machine_that_draws_little_is_left_alone(loop):
     x.base = 4.5
     x.run(30)
     assert x.pressed(PAUSE) == 0 and x.relays["B"] == "off"
-    assert x.h.view()["limiter"]["not_now"] == "It uses little power."
+    assert x.c.device_attributes("M")["dist_note"] == "cannot be paused now: it uses little power"
 
 
 def test_without_a_power_sensor_the_phase_tells(loop):
@@ -330,10 +336,10 @@ def test_a_stopped_program_is_forgotten(loop):
     assert x.pressed(START) == 0 and x.h.model.hold is None and x.h.look()["state_class"] == "idle"
 
 
-def test_uncommitted_during_the_pause_lets_it_go_on(loop):
+def test_not_allowed_any_more_during_the_pause_lets_it_go_on(loop):
     x = loop(fuse=25.0)
     _hold(x)
-    x.c.committed["M"] = False                         # no room yet, but it is the user's own now
+    x.may_pause(False)                                 # no room yet, but it is the user's own now
     x.run(1)
     assert not x.paused and x.pressed(START) == 1
 
@@ -345,14 +351,14 @@ def test_never_paused_without_a_way_back(loop):
     x.base = 2.0
     x.run(30)
     assert x.pressed(PAUSE) == 0 and x.relays["B"] == "off"
-    assert x.h.view()["limiter"]["not_now"] == "Turn on Smart Control on the washer."
+    assert x.c.device_attributes("M")["dist_note"] == "cannot be paused now: turn on Smart Control on the washer"
 
 
 def test_a_machine_without_a_start_button_cannot_be_paused(wash, monkeypatch):  # noqa: F811
     ents = [e for e in wash.c._appliance_entities("ha-device") if e.entity_id != START]
     monkeypatch.setattr(type(wash.c), "_appliance_entities", lambda s, dev: ents)
     wash.now += timedelta(minutes=2)
-    assert not wash.c.appliance_can_pause("M") and not wash.view()["limiter"]["can"]
+    assert not wash.c.appliance_can_pause("M") and not wash.view()["limiter"]["on"]
 
 
 def test_a_resume_that_fails_is_tried_again_and_reported(loop):
@@ -438,8 +444,8 @@ def test_the_time_stands_still_and_the_pause_is_not_learned(loop):
     assert x.h.model.run_hours(x.h.now) == pytest.approx(ran, abs=0.01)
     a = x.c.device_attributes("M")
     assert a["committed"] and a["ui_status"] == "paused" and a["dist_note"].endswith("no room on the main fuse")
-    assert a["entities"]["committed"] == "switch.uid_M_committed" and a["entities"]["priority_now"] is None
-    assert a["control"]["paused"] and a["control"]["limiter"]["on"] and a["control"]["limiter"]["priority"] == 9
+    assert a["entities"]["committed"] is None and a["entities"]["priority_now"] is None      # no switch: it is a setting
+    assert a["control"]["paused"] and a["control"]["limiter"]["on"] and a["control"]["limiter"]["held"]
     # the next hour is planned with room for it: what it needs to go on, not the average of the program
     load = x.c.appliance_expected_15m("M")
     i = next(k for k, v in enumerate(load) if v)
@@ -471,9 +477,11 @@ def test_the_dishwasher_has_no_pause_as_it_is_listed(dish, monkeypatch):  # noqa
     x.run(1)
     x.base = 2.0
     x.run(30)
-    lim = dish.view()["limiter"]
-    assert not lim["can"] and "no pause button" in lim["missing"] and not x.h.model.hold
-    assert x.relays["B"] == "off" and x.c.device_attributes("M")["entities"]["committed"] is None
+    lim, a = dish.view()["limiter"], x.c.device_attributes("M")
+    assert not lim["on"] and "no pause button" in lim["missing"] and not x.h.model.hold and x.relays["B"] == "off"
+    assert not a["committed"] and a["dist_note"].startswith("no pause button in Home Assistant")      # allowed, but not possible
+    x.may_pause(False)
+    assert dish.view()["limiter"]["missing"] is None and "dist_note" not in x.c.device_attributes("M")  # nothing to tell
 
 
 def test_a_dishwasher_with_a_pause_button(dish, monkeypatch):  # noqa: F811
@@ -518,15 +526,17 @@ def test_a_dishwasher_with_a_pause_button(dish, monkeypatch):  # noqa: F811
     assert "door was opened" in x.c._notification_conditions(dish.now)["appliance_stuck:M"]["message"]
 
 
-# ---------------------------------------------------------------------- the switch
-def test_committed_is_kept_for_a_machine_with_a_device_only(wash):  # noqa: F811
-    c = wash.c
-    assert c.committed["M"] is False and c.appliance_can_pause("M")               # off until the user turns it on
-    entry = c.device_entries["M"]
-    c.committed["M"] = True
+# ---------------------------------------------------------------------- the setting
+def test_the_setting_is_the_machines_own_and_off_at_first(wash):  # noqa: F811
+    c, entry = wash.c, wash.c.device_entries["M"]
+    assert c.committed["M"] is False and c.appliance_can_pause("M")
+    c.committed["M"] = True                            # left in the storage: the settings decide
     c.register_subentry(entry)
-    assert c.committed["M"] is True
-    entry.data.pop("appliance_device")
+    assert c.committed["M"] is False
+    entry.data["appliance_may_pause"] = True
+    c.register_subentry(entry)
+    assert c.committed["M"] is True and c.device_attributes("M")["committed"]
+    entry.data.pop("appliance_device")                 # a machine Power Controller does not know has no pause
     c.register_subentry(entry)
     assert c.committed["M"] is False and not c.appliance_can_pause("M")
 

@@ -197,7 +197,8 @@ real-time loop); `plans_72h` / `plan_result` are the hourly view for UI, history
     time, minutes), then the start button. `ApplianceModel.sent` is the start that was sent: it gives the times while the machine
     waits, and becomes an error when the machine has not answered in 180 s. Program keys differ only in `norm()` between
     Home Connect and Home Connect Alt; `adopt()` renames the register. Tested against simulated machines and Home Connect's real service schema only.
-29. **(2.31.0) Limiters may pause and resume a running program** (owner's decision), only when the machine is *Committed* (default off) and
+29. **(2.31.0) Limiters may pause and resume a running program** (owner's decision), only when `appliance_may_pause` is ticked in the machine's settings (default off; not on
+    the card and no switch – owner's decision; `register_subentry` copies it to `committed`) and
     has a pause **and** a way to resume. Never stop, start or move one. Order = distribution priority. In `distribute()` a running program is an
     on/off device charged with its planned rate (`_by_rate`); it neither lends capacity nor resumes on lent capacity. Without a power sensor its
     draw is hidden in the house load, so `_limiter_trial` asks "would it have to go if it used its nominal power?", and `_limiter_gain`
