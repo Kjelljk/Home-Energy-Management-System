@@ -3917,7 +3917,11 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self.uncontrolled_kw = round(self.ev_house_avg_kw(
                 "_uncontrolled", now, self.grid_power_kw - self.short_run_kw - live), 3)
         self.allocations = self.distributor.distribute(dist_inputs, budget_kw, phase_limits, self.phase_currents,
-                                                       uncontrolled_kw=self.uncontrolled_kw)
+                                                       uncontrolled_kw=self.uncontrolled_kw,
+                                                       # 2.30.3: a tolerated overload turns nothing off
+                                                       oa_state={ph: self.limiters.oa.state(ph) for ph in phase_limits}
+                                                       if grid_valid else None,
+                                                       rated_a=self.limiters.effective_phase_limits_a())
         if self.startup_wait:
             # waiting for the first grid reading after start-up: send nothing
             return self._build_state_snapshot()
@@ -4944,6 +4948,9 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 ramp=False,   # command patience limits how often the current changes
                 # 2.24.0: after a pause only resume with some margin (else it pauses again at once)
                 resume_margin_a=EV_RESUME_MARGIN_A if self._last_ev_target_a.get(eid) == 0 else 0,
+                # 2.30.3: nothing is turned down while an overload is tolerated
+                hold_a=int(self._last_ev_target_a.get(eid) or 0)
+                if self.distributor.tolerates(phase_pair_conductors(self.device_phase_pair(d))) else 0,
             )
             if 0 < target_a < min_a:
                 target_a = 0  # the charger cannot run below its minimum current

@@ -13,9 +13,15 @@ from .const import (
     phase_pair_conductors,
     power_kw_to_it_phase_amps,
 )
+from .overload import STATE_ACCEPTING, STATE_LIMITING
 
 
 PI_OFFSET_HYSTERESIS_C = 0.75
+PHASES = ("L1", "L2", "L3")
+# 2.30.3: a heater / switch that draws at least this share of its nominal power is running
+RUNNING_ON_OFF = 0.15             # below it an on/off device counts as idle (the same limit as for lending)
+RUNNING_STEPLESS = 0.05
+PHASE_TOLERANCE_A = 0.1           # rounding of the measured current and of the limit
 
 
 @dataclass
@@ -52,10 +58,14 @@ class PowerDistributor:
         pi_ki: float = 0.002,
     ) -> None:
         self.ev_ramp_up_step_a = float(ev_ramp_up_step_a)
-        self.ev_safety_margin_a = float(ev_safety_margin_a)
+        self.ev_safety_margin_a = float(ev_safety_margin_a)      # kept free on each phase before something starts
         self.pi_kp = float(pi_kp)
         self.pi_ki = float(pi_ki)
         self._pi_states: dict[str, _PIZoneState] = {}
+        # 2.30.3: the controlled devices' current while the phase was OK: (all of them, the on/off ones)
+        self._calm_phase_a: dict[str, tuple[float, float]] = {}
+        self._oa_state: dict[str, str] = {}
+        self._own_overload: set[str] = set()          # tolerated phases where the controlled devices made (part of) it
         # diagnostics for the dashboards
         self.pi_diag: dict[str, dict] = {}
         self.last_edges: list[dict] = []        # lending: {"from", "to", "kw"} ("from": None = free headroom)
@@ -69,6 +79,8 @@ class PowerDistributor:
         phase_limits_a: dict[str, float],
         grid_phase_currents_a: dict[str, float],
         uncontrolled_kw: float = 0.0,
+        oa_state: dict[str, str] | None = None,
+        rated_a: dict[str, float] | None = None,
     ) -> dict[str, DeviceAllocation]:
         """Allocate instantaneous power budget across committed devices with unused-power lending.
 
@@ -76,7 +88,14 @@ class PowerDistributor:
         controlled and the baseload). It comes out of the hour budget first: a washing machine and a
         dishwasher leave less for the heaters, which then wait instead of running on top of them. The
         EV grant is not reduced by it here – compute_ev_feedforward_amps already takes the measured
-        house load off the EV's current."""
+        house load off the EV's current.
+
+        2.30.3: a heater or switch that is RUNNING needs room on the phases for what it draws, no more: the
+        margin (``ev_safety_margin_a``) is only kept before something starts. ``oa_state`` (ok / accepting /
+        limiting per phase, see overload.py) and ``rated_a``: while an overload is tolerated the running devices
+        (an EV charger too) keep their place, and nothing starts there. Not when the controlled devices have
+        made the overload themselves since the phase was last OK (a lender that needs its power back): that is
+        corrected at once, lowest priority first, as before."""
         allocations: dict[str, DeviceAllocation] = {}
         committed: list[dict] = []
 
@@ -100,6 +119,7 @@ class PowerDistributor:
 
         # Estimate uncontrolled non-committed house load on each phase
         committed_phase_a = {"L1": 0.0, "L2": 0.0, "L3": 0.0}
+        on_off_phase_a = {"L1": 0.0, "L2": 0.0, "L3": 0.0}
         committed_live_kw = 0.0
         for dev in ordered:
             live_kw = max(0.0, float(dev.get("live_power_kw", 0.0)))
@@ -108,16 +128,38 @@ class PowerDistributor:
             a = power_kw_to_it_phase_amps(live_kw)
             committed_phase_a[p1] += a
             committed_phase_a[p2] += a
+            if not self._modulating(dev, DeviceType(dev["device_type"])):
+                on_off_phase_a[p1] += a
+                on_off_phase_a[p2] += a
 
         uncontrolled_phase_a = {
             ph: max(0.0, float(grid_phase_currents_a.get(ph, 0.0)) - committed_phase_a[ph])
-            for ph in ("L1", "L2", "L3")
+            for ph in PHASES
         }
-
-        avail_phase_a = {
-            ph: max(0.0, float(phase_limits_a.get(ph, 63.0)) - uncontrolled_phase_a[ph] - self.ev_safety_margin_a)
-            for ph in ("L1", "L2", "L3")
-        }
+        margin_a = self.ev_safety_margin_a
+        self._oa_state = oa_state = dict(oa_state or {})
+        self._own_overload = set()
+        tolerated = {ph for ph in PHASES if oa_state.get(ph) == STATE_ACCEPTING}
+        limits = {ph: float(phase_limits_a.get(ph, 63.0)) for ph in PHASES}
+        for ph in PHASES:
+            now_a = (committed_phase_a[ph], on_off_phase_a[ph])
+            if ph not in tolerated:
+                self._calm_phase_a[ph] = now_a
+                continue
+            own, own_on_off = (a - b for a, b in zip(now_a, self._calm_phase_a.get(ph, now_a)))
+            rated = float((rated_a or {}).get(ph, 0.0))
+            if own > margin_a and limits[ph] - own <= rated:      # no overload without what they have added
+                limits[ph] = rated
+            elif own_on_off > margin_a:                           # one of them has come on in the meantime
+                limits[ph] = max(rated, limits[ph] - own_on_off)
+            else:                                                 # a heat pump that rises a little is tolerated too
+                continue
+            self._own_overload.add(ph)
+        # powers are turned into current at 230 V: when they add up to a little more than the phase really
+        # carries, the devices need that much less (not further down: without a current sensor it reads 0)
+        scale = {ph: max(0.9, min(1.0, float(grid_phase_currents_a.get(ph, 0.0)) / committed_phase_a[ph]))
+                 if committed_phase_a[ph] > 0.0 else 1.0 for ph in PHASES}
+        avail_phase_a = {ph: max(0.0, limits[ph] - uncontrolled_phase_a[ph]) for ph in PHASES}
         avail_tariff_kw = max(0.0, float(tariff_limit_now_kw))
 
         budget_in = avail_tariff_kw
@@ -129,7 +171,26 @@ class PowerDistributor:
         # Pass 1: reservations for devices the plan wants running now (or Priority Now)
         lent_pool_kw = 0.0
         lent_pool_a = {"L1": 0.0, "L2": 0.0, "L3": 0.0}
+        unused_a = {"L1": 0.0, "L2": 0.0, "L3": 0.0}      # kept for a stepless heater to rise; a running device may use it
         waiting: list[dict] = []
+        running = {dev["entry_id"]: a for dev in ordered if (a := self._running_a(dev, scale)) is not None}
+
+        def fits(eid: str, pool: dict[str, float], extra: dict[str, float] | None = None) -> bool:
+            """A running device: is there room for what it draws?"""
+            return eid in running and all(a <= pool[ph] + (extra[ph] if extra else 0.0) + PHASE_TOLERANCE_A
+                                          for ph, a in running[eid].items())
+
+        # while an overload is tolerated: the running devices on that phase get their place first
+        kept: set[str] = set()
+        for dev in ordered:
+            eid = dev["entry_id"]
+            pair = phase_pair_conductors(dev.get("phase_pair", PhasePair.L1_L2))
+            held = self.tolerates(pair) if DeviceType(dev["device_type"]) == DeviceType.EV_CHARGER \
+                else tolerated.intersection(pair) and all(oa_state.get(ph) != STATE_LIMITING for ph in pair)
+            if self._wants_power(dev) and held and fits(eid, avail_phase_a):
+                kept.add(eid)
+                for ph, a in running[eid].items():
+                    avail_phase_a[ph] -= a
 
         for dev in ordered:
             eid = dev["entry_id"]
@@ -139,15 +200,20 @@ class PowerDistributor:
             live_kw = max(0.0, float(dev.get("live_power_kw", 0.0)))
             p1, p2 = phase_pair_conductors(dev.get("phase_pair", PhasePair.L1_L2))
 
-            wants_power = dev.get("priority_now", False) or planned_kw > 0.05
-            if not wants_power:
+            if not self._wants_power(dev):
                 waiting.append(dev)
                 continue
 
             min_kw = self._min_kw(dev, dtype, p_nom)
             modulating = self._modulating(dev, dtype)
             want_kw = p_nom if (not modulating or dev.get("priority_now")) else max(min_kw, min(p_nom, planned_kw))
-            phase_headroom_kw = it_phase_amps_to_power_kw(min(avail_phase_a[p1], avail_phase_a[p2]))
+            phase_headroom_kw = it_phase_amps_to_power_kw(max(0.0, min(avail_phase_a[p1], avail_phase_a[p2]) - margin_a))
+            if eid not in running and tolerated.intersection((p1, p2)):
+                phase_headroom_kw = 0.0               # nothing starts on a phase with an overload
+            elif eid in kept and dtype == DeviceType.EV_CHARGER:
+                phase_headroom_kw = p_nom             # compute_ev_feedforward_amps holds its current
+            elif eid in kept or (dtype != DeviceType.EV_CHARGER and fits(eid, avail_phase_a)):
+                phase_headroom_kw = max(phase_headroom_kw, live_kw if modulating else p_nom, min_kw)
             on_off_heat = dtype == DeviceType.CLIMATE_HEATING and not modulating and not dev.get("priority_now")
             budget_kw = avail_tariff_kw + (taken_kw if dtype == DeviceType.EV_CHARGER else 0.0)
             # on/off heater: the budget must hold its planned energy rate, the phases its full power
@@ -163,8 +229,7 @@ class PowerDistributor:
                 # thermostat cycles. The hour's energy budget is charged with that, not with p_nom.
                 on_off_heater = dtype == DeviceType.CLIMATE_HEATING and not modulating and not dev.get("priority_now")
                 avail_tariff_kw = max(0.0, avail_tariff_kw - (min(grant_kw, planned_kw) if on_off_heater else grant_kw))
-                avail_phase_a[p1] -= grant_a
-                avail_phase_a[p2] -= grant_a
+                self._take(avail_phase_a, dev, grant_a, running.get(eid), kept)
 
                 # Lending: the unused part of the reservation (on/off: all of it while idle;
                 # stepless: grant − live − margin). EV chargers do not lend (they ramp).
@@ -175,8 +240,13 @@ class PowerDistributor:
                     lend_a = power_kw_to_it_phase_amps(lend)
                     lenders.append([eid, lend, lend])
                     lent_pool_kw += lend
-                    lent_pool_a[p1] += lend_a
-                    lent_pool_a[p2] += lend_a
+                    if eid not in kept:
+                        lent_pool_a[p1] += lend_a
+                        lent_pool_a[p2] += lend_a
+                if modulating and dtype != DeviceType.EV_CHARGER and eid not in kept:
+                    rest_a = max(0.0, grant_a - power_kw_to_it_phase_amps(live_kw + lend))
+                    unused_a[p1] += rest_a
+                    unused_a[p2] += rest_a
                 # "Redistributing" = the whole reservation is idle; partial lenders stay "Prioritized"
                 status = DistStatus.REDISTRIBUTING if lend >= 0.85 * grant_kw else DistStatus.PRIORITIZED
                 allocations[eid] = DeviceAllocation(
@@ -207,7 +277,14 @@ class PowerDistributor:
             min_kw = self._min_kw(dev, dtype, p_nom)
             eligible = dev.get("_was_planned") or bool(dev.get("opportunistic_need", False))
             room_kw = total_kw + (taken_kw if dtype == DeviceType.EV_CHARGER else 0.0)
-            headroom_kw = min(p_nom, room_kw, it_phase_amps_to_power_kw(min(total_a[p1], total_a[p2])))
+            phase_kw = it_phase_amps_to_power_kw(max(0.0, min(total_a[p1], total_a[p2]) - margin_a))
+            if eid not in running and tolerated.intersection((p1, p2)):
+                phase_kw = 0.0
+            elif eid in kept and dtype == DeviceType.EV_CHARGER:
+                phase_kw = p_nom
+            elif eid in kept or (dtype != DeviceType.EV_CHARGER and fits(eid, total_a, unused_a)):
+                phase_kw = max(phase_kw, float(dev.get("live_power_kw", 0.0)) if self._modulating(dev, dtype) else p_nom, min_kw)
+            headroom_kw = min(p_nom, room_kw, phase_kw)
             if eligible and headroom_kw >= min_kw:
                 grant_kw = headroom_kw if self._modulating(dev, dtype) else p_nom
                 grant_a = power_kw_to_it_phase_amps(grant_kw)
@@ -227,8 +304,7 @@ class PowerDistributor:
                         lender[1] -= take
                         need -= take
                 total_kw = max(0.0, total_kw - grant_kw)
-                total_a[p1] -= grant_a
-                total_a[p2] -= grant_a
+                self._take(total_a, dev, grant_a, running.get(eid), kept)
                 allocations[eid] = DeviceAllocation(
                     entry_id=eid,
                     allowed_kw=round(grant_kw, 3),
@@ -257,7 +333,7 @@ class PowerDistributor:
                 continue
             p1, p2 = phase_pair_conductors(dev.get("phase_pair", PhasePair.L1_L2))
             extra = min(opt_kw - al.allowed_kw, max(0.0, total_kw + taken_kw),
-                        it_phase_amps_to_power_kw(max(0.0, min(total_a[p1], total_a[p2]))),
+                        it_phase_amps_to_power_kw(max(0.0, min(total_a[p1], total_a[p2]) - margin_a)),
                         float(dev.get("nominal_power_kw", opt_kw)) - al.allowed_kw)
             if extra > 0.05:
                 ea = power_kw_to_it_phase_amps(extra)
@@ -283,6 +359,36 @@ class PowerDistributor:
             "committed_live_kw": round(committed_live_kw, 3),
         }
         return allocations
+
+    @staticmethod
+    def _wants_power(dev: dict) -> bool:
+        return bool(dev.get("priority_now", False)) or float(dev.get("planned_kw", 0.0)) > 0.05
+
+    def tolerates(self, phases: tuple[str, str]) -> bool:
+        """An overload that other loads made is tolerated on (one of) these phases now: an EV charger there
+        keeps its current. Not when the other phase is being brought down."""
+        return (any(self._oa_state.get(ph) == STATE_ACCEPTING for ph in phases)
+                and not any(self._oa_state.get(ph) == STATE_LIMITING or ph in self._own_overload for ph in phases))
+
+    def _running_a(self, dev: dict, scale: dict[str, float]) -> dict[str, float] | None:
+        """The current per phase of a device that is running, else None."""
+        dtype = DeviceType(dev["device_type"])
+        live_kw = max(0.0, float(dev.get("live_power_kw", 0.0)))
+        share = RUNNING_STEPLESS if self._modulating(dev, dtype) else RUNNING_ON_OFF
+        if live_kw <= 0.0 or live_kw < share * float(dev.get("nominal_power_kw", 1.0)):
+            return None
+        return {ph: power_kw_to_it_phase_amps(live_kw) * scale[ph]
+                for ph in phase_pair_conductors(dev.get("phase_pair", PhasePair.L1_L2))}
+
+    def _take(self, pool: dict[str, float], dev: dict, grant_a: float, running_a: dict[str, float] | None,
+              kept: set[str]) -> None:
+        """Take a granted device's current out of the phases: a running on/off device needs what it draws, others
+        what they were granted. A kept one has its place already."""
+        if dev["entry_id"] in kept:
+            return
+        modulating = self._modulating(dev, DeviceType(dev["device_type"]))
+        for ph in phase_pair_conductors(dev.get("phase_pair", PhasePair.L1_L2)):
+            pool[ph] -= grant_a if modulating or running_a is None else running_a[ph]
 
     @staticmethod
     def _modulating(dev: dict, dtype: DeviceType) -> bool:
@@ -311,8 +417,12 @@ class PowerDistributor:
         max_ev_a: int = 32,
         ramp: bool = True,
         resume_margin_a: int = 0,
+        hold_a: int = 0,
     ) -> int:
-        """Direct feed-forward EV current calculation with instant drop and slewed upward ramp."""
+        """Direct feed-forward EV current calculation with instant drop and slewed upward ramp.
+
+        ``hold_a`` (2.30.3): the phases do not take the current below this – the present current while an
+        overload is tolerated. The hour budget and the grant still do."""
         ev_amps_now = power_kw_to_it_phase_amps(ev_live_power_kw)
         p1, p2 = phase_pair_conductors(ev_phase_pair)
 
@@ -321,7 +431,7 @@ class PowerDistributor:
 
         safe_a_p1 = float(phase_limits_a.get(p1, 32.0)) - house_p1 - self.ev_safety_margin_a
         safe_a_p2 = float(phase_limits_a.get(p2, 32.0)) - house_p2 - self.ev_safety_margin_a
-        phase_safe_a = min(safe_a_p1, safe_a_p2)
+        phase_safe_a = max(min(safe_a_p1, safe_a_p2), float(hold_a))
 
         tariff_rem_kw = max(0.0, float(tariff_limit_now_kw) - max(0.0, float(house_non_ev_kw)))
         tariff_safe_a = power_kw_to_it_phase_amps(tariff_rem_kw)

@@ -8,8 +8,12 @@ from pathlib import Path
 
 import pytest
 
-from custom_components.power_controller.const import GridMode
-from custom_components.power_controller.overload import OAParams
+from custom_components.power_controller.const import (
+    DeviceType, DistStatus, GridMode, PhasePair, it_phase_amps_to_power_kw, phase_pair_conductors,
+    power_kw_to_it_phase_amps,
+)
+from custom_components.power_controller.distributor import DeviceAllocation, PowerDistributor
+from custom_components.power_controller.overload import STATE_ACCEPTING, STATE_LIMITING, OAParams, OverloadAcceptance
 from test_coordinator_card_contract import NOW as CNOW, _State, coordinator  # noqa: F401
 from test_v2290_features import _quiet
 
@@ -206,3 +210,138 @@ def test_the_status_lines_keep_their_own_style():
     assert re.findall(r"^\s*(\S*\s?)\.stl\{", js, re.M) == [".ovst "]
     card = (PC / "www" / "power-controller-object-card.js").read_text(encoding="utf-8")
     assert "Setpoint sent to device" not in card and "Setpoint on the device" in card
+
+
+# ---- running devices keep running while an overload is tolerated ----
+FUSE = 25.0
+
+
+def _dev(name, amps, prio, kind="switch", **kw):
+    """A committed device the plan wants on; ``amps`` = nominal current on L1 and L2."""
+    dtype = {"switch": DeviceType.SWITCH, "ev": DeviceType.EV_CHARGER}.get(kind, DeviceType.CLIMATE_HEATING)
+    p = it_phase_amps_to_power_kw(amps)
+    return {"entry_id": name, "device_type": dtype, "heater_kind": kind, "phase_pair": PhasePair.L1_L2, "nominal_power_kw": p,
+            "planned_kw": p, "dist_priority": prio, "committed": True, "min_current_a": 6, **kw}
+
+
+class _House:
+    """Real overload acceptance and distributor, one step per 10 s, other loads on L1 and L2."""
+
+    def __init__(self, *devs, off=()):
+        self.oa, self.dist = OverloadAcceptance(OAParams()), PowerDistributor()
+        self.devs, self.on, self.idle = devs, {d["entry_id"]: d["entry_id"] not in off for d in devs}, set()
+
+    def step(self, other, seconds=10):
+        for _ in range(seconds // 10):
+            live = {d["entry_id"]: d["nominal_power_kw"] if self.on[d["entry_id"]] and d["entry_id"] not in self.idle else 0.0
+                    for d in self.devs}
+            amps = other + sum(power_kw_to_it_phase_amps(v) for v in live.values())
+            ph = {"L1": amps, "L2": amps, "L3": 0.0}
+            lim = {p: self.oa.update(p, a, FUSE, 10) for p, a in ph.items()}
+            al = self.dist.distribute([{**d, "live_power_kw": live[d["entry_id"]]} for d in self.devs], 50.0, lim, ph,
+                                      oa_state={p: self.oa.state(p) for p in ph}, rated_a=dict.fromkeys(ph, FUSE))
+            self.on = {k: a.allowed_kw > 0 for k, a in al.items()}
+        return self.on
+
+
+@pytest.mark.parametrize("amps, accepted_s", [(26.25, 600), (30.0, 120)])
+def test_running_devices_keep_running_through_the_acceptance_time(amps, accepted_s):
+    h = _House(_dev("A", 8, 1), _dev("B", 8, 2))
+    assert h.step(5, 60) == {"A": True, "B": True}
+    assert h.step(amps - 16, accepted_s - 10) == {"A": True, "B": True} and h.oa.state("L1") == STATE_ACCEPTING
+    assert h.step(amps - 16, 300) == {"A": True, "B": False}        # the ramp-down takes the lowest priority first
+
+
+def test_a_short_overload_switches_nothing_off():
+    h = _House(_dev("A", 8, 1), _dev("B", 8, 2))
+    for other in (5, 14, 5):
+        assert h.step(other, 90) == {"A": True, "B": True}
+
+
+def test_the_last_ampere_is_only_kept_before_a_start():
+    h = _House(_dev("A", 8, 1), _dev("B", 8, 2))
+    assert h.step(8.6, 1200) == {"A": True, "B": True}              # 24.6 A: running devices stay on
+    h = _House(_dev("A", 8, 1), _dev("B", 8, 2), off=("B",))
+    assert h.step(8.6, 60) == {"A": True, "B": False}               # it would be 24.6 A: not started
+    assert h.step(7.9, 60) == {"A": True, "B": True}
+
+
+def test_nothing_starts_while_an_overload_is_tolerated():
+    h = _House(_dev("A", 8, 1), _dev("B", 8, 2), off=("A",))
+    assert h.step(18, 60) == {"A": False, "B": True} and h.oa.state("L1") == STATE_ACCEPTING
+
+
+def test_a_very_large_overload_is_not_tolerated():
+    h = _House(_dev("A", 8, 1), _dev("B", 8, 2))
+    h.step(5, 60)
+    assert h.step(23, 10) == {"A": False, "B": False} and h.oa.state("L1") == STATE_LIMITING
+
+
+def test_an_overload_by_our_own_devices_is_corrected_at_once():
+    """B runs on the power A has reserved. A's thermostat switches it on: 29 A, and no other load has risen."""
+    h = _House(_dev("A", 8, 1, "on_off"), _dev("B", 8, 2))
+    h.idle = {"A"}
+    assert h.step(13, 60) == {"A": True, "B": True}
+    h.idle = set()
+    assert h.step(13, 10) == {"A": True, "B": False}
+
+
+def test_a_heat_pump_below_its_plan_does_not_push_a_running_device_out():
+    """The heat pump keeps room to rise, but a device that runs already may use it: 24.6 A is below the fuse size."""
+    hp = _dev("HP", 6.5, 1, "stepless", planned_kw=it_phase_amps_to_power_kw(4.5), live_power_kw=it_phase_amps_to_power_kw(2))
+    b = _dev("B", 8, 2, live_power_kw=it_phase_amps_to_power_kw(8))
+    al = PowerDistributor().distribute([hp, b], 50.0, dict.fromkeys(("L1", "L2", "L3"), FUSE), {"L1": 24.6, "L2": 24.6, "L3": 0.0})
+    assert al["HP"].allowed_kw > 0 and al["B"].allowed_kw > 0
+
+
+def test_the_charger_holds_its_current_while_an_overload_is_tolerated():
+    dist, ph = PowerDistributor(), {"L1": 27.0, "L2": 27.0, "L3": 0.0}
+    ev = _dev("EV", 12, 1, "ev", live_power_kw=it_phase_amps_to_power_kw(12))
+    b = _dev("B", 8, 2, live_power_kw=it_phase_amps_to_power_kw(8))
+
+    def run(state, limit):
+        lim = {"L1": limit, "L2": limit, "L3": FUSE}
+        al = dist.distribute([ev, b], 50.0, lim, ph, oa_state={"L1": state, "L2": state, "L3": "ok"}, rated_a=dict.fromkeys(ph, FUSE))
+        hold = 12 if dist.tolerates(("L1", "L2")) else 0
+        amps = dist.compute_ev_feedforward_amps(12, ev["live_power_kw"], PhasePair.L1_L2, ph, lim, 50.0, 0.0, ramp=False, hold_a=hold)
+        return al["EV"].allowed_kw > 0, al["B"].allowed_kw > 0, amps
+    assert run(STATE_ACCEPTING, 27.0) == (True, True, 12)
+    assert run(STATE_LIMITING, 25.0)[2] == 9                        # 25 − 15 A house − 1 A margin
+    assert dist.compute_ev_feedforward_amps(12, 2.76, PhasePair.L1_L2, ph, ph, 1.5, 0.0, ramp=False, hold_a=12) == 6   # hour budget
+
+
+def test_the_control_loop_tells_the_distributor_about_the_overload(coordinator, monkeypatch):  # noqa: F811
+    import custom_components.power_controller.coordinator as cmod
+    c = coordinator
+    _quiet(c)
+    c.hass.services = type("Sv", (), {"has_service": lambda *a: False})()
+    monkeypatch.setattr(cmod.dt_util, "now", lambda: CNOW)
+    monkeypatch.setattr(cmod.dt_util, "utcnow", lambda: CNOW)
+    c._started_at = CNOW - timedelta(hours=2)
+    grid, old_get = _State(3.0), c.hass.states.get
+    grid.last_updated = CNOW
+    c.hub_entry.data["active_power_sensor"] = "sensor.grid"
+    c.hass.states = type("S", (), {"get": staticmethod(lambda e: grid if e == "sensor.grid" else old_get(e))})()
+    seen, real = {}, c.distributor.distribute
+    monkeypatch.setattr(c.distributor, "distribute", lambda *a, **k: seen.update(k) or real(*a, **k))
+    asyncio.run(c._async_update_data())
+    assert seen["rated_a"] == c.limiters.effective_phase_limits_a() and set(seen["rated_a"]) == {"L1", "L2", "L3"}
+    assert seen["oa_state"] == {ph: c.limiters.oa.state(ph) for ph in ("L1", "L2", "L3")}
+
+
+@pytest.mark.parametrize("state, hold", [(STATE_ACCEPTING, 10), (STATE_LIMITING, 0)])
+def test_the_charger_holds_its_current_in_the_control_loop(coordinator, monkeypatch, state, hold):  # noqa: F811
+    c, seen = coordinator, {}
+    _quiet(c)
+    d = c.device_cfg("EV")
+    pair = phase_pair_conductors(c.device_phase_pair(d))
+    c.phase_currents = {ph: 27.0 if ph in pair else 3.0 for ph in ("L1", "L2", "L3")}
+    monkeypatch.setattr(c, "get_device_live_power_kw", lambda eid: it_phase_amps_to_power_kw(10))
+    c._last_ev_target_a["EV"] = 10
+    c.allocations["EV"] = DeviceAllocation("EV", it_phase_amps_to_power_kw(16), 16.0, DistStatus.PRIORITIZED)
+    c.distributor._oa_state = dict.fromkeys(pair, state)
+    real = c.distributor.compute_ev_feedforward_amps
+    monkeypatch.setattr(c.distributor, "compute_ev_feedforward_amps",
+                        lambda **k: seen.update(k, result=real(**k)) or seen["result"])
+    asyncio.run(c._actuate_ev_charger(CNOW, "EV", d, dict.fromkeys(c.phase_currents, FUSE), 20.0))
+    assert seen["hold_a"] == hold and seen["result"] == (hold or 7)      # 25 − 17 A house − 1 A margin

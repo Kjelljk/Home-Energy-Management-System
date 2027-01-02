@@ -527,9 +527,8 @@ for how long. **They must fit your main fuse or breaker**, so go through them on
 
 Each phase is followed by itself. "Fuse size" is the current limit per phase that you have set (step 2 below).
 
-1. **Acceptance.** The current is above the fuse size. Nothing is turned down yet (on/off devices are an
-   exception, see *What Power Controller can turn down*), but nothing new is started on that phase. The phase's
-   **overload reserve** drains from 100 % towards 0 %.
+1. **Acceptance.** The current is above the fuse size. Nothing is turned down yet, but nothing new is started
+   on that phase. The phase's **overload reserve** drains from 100 % towards 0 %.
 2. **Ramp-down.** The reserve is used up. The limit is lowered evenly from the overload level to the fuse
    size, and the devices follow it, lowest *distribution priority* first.
 3. **Recovery.** The current is at or below the fuse size. The reserve fills up again.
@@ -538,6 +537,8 @@ Each phase is followed by itself. "Fuse size" is the current limit per phase tha
 - The acceptance time counts from a full reserve. With a reserve of 50 % you get half the time.
 - After a ramp-down, the next overload is tolerated when the reserve is back at 10 %.
 - A very large overload (*immediate limit*) skips steps 1 and 2: the limit goes straight to the fuse size.
+- An overload that Power Controller's own devices make is not tolerated. Example: a water heater is idle, and a floor
+  heater runs on its power meanwhile. When the water heater comes on, the floor heater is switched off at once.
 
 Example with a 25 A fuse, the default values, and a house that wants 30 A (20 % too much):
 
@@ -597,12 +598,19 @@ data sheet of your own breaker or fuse goes first. A breaker in a warm cabinet t
 
 #### What Power Controller can turn down
 
-- **EV charger:** follows the ramp-down step by step.
-- **On/off devices** (switches, water heater, heaters with a thermostat): cannot be turned down gradually, only off or to
-  their lower setpoint. Power Controller also keeps 1 A free on each phase. A device that does not fit
-  within that can be held back before the acceptance time is over, and even just below the fuse size.
+- **EV charger:** keeps its current through the acceptance time, and then follows the ramp-down step by step.
+- **On/off devices** (switches, water heater, heaters with a thermostat): keep running through the acceptance time. They
+  cannot be turned down gradually, so in the ramp-down they go off, or to their lower setpoint, one at a time when there is
+  no longer room for them.
+- **Heat pumps and other stepless heaters:** keep running too. Power Controller cannot lower their power step by step. They
+  go to their lower setpoint only when there is room for less than about a quarter of their nominal power, so a small
+  overload can last while a heat pump runs.
 - **Everything else** – oven, washing machine, devices that are not committed: cannot be turned down. If they
   overload the phase by themselves, it stays overloaded.
+
+Power Controller keeps 1 A free on each phase before it **starts** something. A device that is already running is not
+switched off for that last 1 A. The EV charger is the exception: when there is no overload, its current is set so that 1 A stays
+free, and it pauses if that leaves less than its minimum current.
 
 #### On the Distribution page
 

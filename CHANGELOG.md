@@ -8,6 +8,11 @@
   Home – at the arrival time, by hand or from the presence input. A later departure is kept.
 - **The plan made one minute before the arrival** no longer lowers the rooms when the house schedule says *Away* or *Sleeping*: the
   3 hours of comfort after an arrival now count in that plan too.
+- **Running devices were switched off before the acceptance time was over.** An on/off device went off within 10 seconds of an
+  overload, and even at 24.6 A on a 25 A fuse, because Power Controller kept 1 A free for running devices too. Now they keep running
+  through the acceptance time and go off in the ramp-down, lowest distribution priority first. The 1 A is only kept free before
+  something starts. An EV charger also keeps its current through the acceptance time; otherwise it still stays 1 A below the fuse size.
+- Not changed: an overload above the *immediate limit*, and one that Power Controller's own devices make, is corrected at once.
 - **Status on the Overview:** the icon and the text are on the same line again.
 - **Regulator box on the heater card:** *Setpoint sent to device* was the value the regulator had just calculated, not the one the device had.
   The box now shows *Calculated setpoint* and *Setpoint on the device* (with the time it was sent), and says why a new value waits:
