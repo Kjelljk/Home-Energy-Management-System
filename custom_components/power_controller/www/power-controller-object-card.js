@@ -12,7 +12,7 @@
  * Styling: only Home Assistant theme variables – follows the active (custom) theme.
  * No external dependencies.
  */
-const PC_CARD_VERSION = "2.30.3";
+const PC_CARD_VERSION = "2.31.0";
 
 const PC_STATUS = {
   running: { label: "Running", color: "var(--success-color, #43a047)", pulse: true },
@@ -33,6 +33,7 @@ const PC_TYPE_ICON = {
   appliance: "mdi:dishwasher",
   pipe_heating: "mdi:pipe",
 };
+const PC_KIND_ICON = { washer: "mdi:washing-machine", washer_dryer: "mdi:washing-machine", dryer: "mdi:tumble-dryer" };
 // what a control entity really offers: [[feature, label]] and its modes (hvac modes / water-heater operations)
 function pcEntityFeatures(st) {
   if (!st) return { features: [], modes: [] };
@@ -87,12 +88,12 @@ class PowerControllerObjectCard extends HTMLElement {
   static getStubConfig(hass) {
     const ent = Object.keys(hass.states).find((e) => e.startsWith("sensor.") && hass.states[e].attributes?.entry_id
       && hass.states[e].attributes?.entities);
-    return { entity: ent || "", show_plan: true, show_distribution: true, show_targets: true, show_room_state: true, show_correction: false };
+    return { entity: ent || "", show_plan: true, show_distribution: true, show_targets: true, show_room_state: true, show_correction: false, show_controls: true };
   }
 
   setConfig(config) {
     if (!config || !config.entity) throw new Error("Choose the device's plan sensor (sensor.pc_<device>_plan)");
-    this._config = { show_plan: true, show_distribution: true, show_targets: true, show_room_state: true, show_correction: false, ...config };
+    this._config = { show_plan: true, show_distribution: true, show_targets: true, show_room_state: true, show_correction: false, show_controls: true, ...config };
     this._sig = "";
     if (this._hass) this._render();
   }
@@ -108,7 +109,7 @@ class PowerControllerObjectCard extends HTMLElement {
   _picking() {
     const el = this.shadowRoot?.activeElement;
     return Date.now() < (this._pickUntil || 0)
-      || !!(el && (el.tagName === "SELECT" || (el.tagName === "INPUT" && el.type === "datetime-local")));
+      || !!(el && (el.tagName === "SELECT" || (el.tagName === "INPUT" && ["datetime-local", "time", "text"].includes(el.type))));
   }
 
   _guardPicker(el) {
@@ -133,7 +134,9 @@ class PowerControllerObjectCard extends HTMLElement {
 
   _signature() {
     if (!this._hass || !this._config) return "";
-    const ids = new Set([this._config.entity, this._controlId(), ...Object.values(this._ents())]);
+    const c = this._attrs()?.control;
+    const ids = new Set([this._config.entity, this._controlId(), ...Object.values(this._ents()),
+      ...(c ? [...c.dials, ...c.toggles].map((x) => x.entity) : [])]);
     let s = JSON.stringify(this._pending);
     ids.forEach((id) => { const st = id && this._hass.states[id]; if (st) s += `|${id}:${st.last_updated}:${st.state}`; });
     return s + (this._hass.themes?.darkMode ? "d" : "l");
@@ -274,7 +277,12 @@ class PowerControllerObjectCard extends HTMLElement {
       return `${a.connector_status_text ? `${a.connector_status_text} · ` : ""}${soc === null ? "–" : soc.toFixed(0)} % · target ${pcNum(this._val("target_soc", a.target_soc)) ?? "–"} %${fin ? ` by ${fin}` : " · no deadline"}${a.connected === false && !a.connector_status_text ? " · unplugged" : ""}`;
     }
     if (t === "appliance") {
-      const p = a.program ? ` · ${a.program_name || a.program}` : "";
+      const p = a.program ? ` · ${a.program_name || a.program}` : "", c = this._ctl(a);
+      if (c) {       // 2.31.0: the card itself shows the times and the program
+        const kw = this._live(a);
+        const t = [c.door ? `door ${c.door}` : "", a.appliance_state_class === "running" ? "" : c.remote, kw.src === "measured" ? `${kw.kw.toFixed(2)} kW` : ""].filter(Boolean).join(" · ");
+        return pcTitle(t) || PC_APPL_STATE[a.appliance_state_class] || "";
+      }
       if (a.appliance_state_class === "delayed" && a.start_at) return `Starts ${this._when(a.start_at)}${p}`;
       if (a.appliance_state_class === "running") return `Running${p}${a.finish_at ? ` · done ${pcHHMM(new Date(a.finish_at))}` : ""}`;
       return this._applState(a);
@@ -352,7 +360,7 @@ class PowerControllerObjectCard extends HTMLElement {
   }
 
   _distHtml(a) {
-    if (!this._config.show_distribution) return "";
+    if (!this._config.show_distribution || this._ctl(a)) return "";
     const key = a.committed ? (a.ui_status || "waiting") : "manual";
     let st = PC_STATUS[key] || PC_STATUS.waiting;
     if (a.device_type === "simple_appliance") {
@@ -579,7 +587,7 @@ class PowerControllerObjectCard extends HTMLElement {
     const base = PC_APPL_STATE[a.appliance_state_class] || "–";
     const own = a.appliance_state;
     if (!own || /\.|EnumType/.test(own)) return base;
-    const same = base.toLowerCase().includes(own.toLowerCase()) || ["ready", "inactive", "run", "finished"].includes(own.toLowerCase());
+    const same = base.toLowerCase().replace(/ /g, "").includes(own.toLowerCase().replace(/ /g, "")) || ["ready", "inactive", "run", "finished"].includes(own.toLowerCase());
     return same ? base : `${base} · ${own}`;
   }
 
@@ -589,7 +597,219 @@ class PowerControllerObjectCard extends HTMLElement {
     return `${day}${pcHHMM(d)}`;
   }
 
+  // ------------------------------------------------------------------ dishwasher / washer controls (2.31.0)
+  /* what the machine offers, when Power Controller can start it and the card shows the controls */
+  _ctl(a = this._attrs()) { return a?.device_type === "appliance" && this._config.show_controls !== false ? a.control : null; }
+
+  /* the household's choices on this card until the program is started; the program follows the machine again
+     when another one is chosen there */
+  _ap(c) {
+    const m = this._apSt || (this._apSt = { program: null, base: null, when: c.delay ? "cheapest" : "now", time: "06:00", pick: "finish_at",
+      done_by: "", awake_only: true, options: {}, edit: false, manage: false, bname: "", err: "", busy: false });
+    if (m.program && c.selected !== m.base) { m.program = null; m.base = null; }
+    return m;
+  }
+
+  _apRequest(a, c) {
+    const m = this._ap(c), when = m.when === "pick" ? m.pick : m.when;
+    return { device_id: a.entry_id, when, options: { ...m.options }, ...(m.program || c.selected ? { program: m.program || c.selected } : {}),
+      ...(when === "start_at" || when === "finish_at" ? { time: m.time } : {}),
+      ...(when === "cheapest" ? { awake_only: m.awake_only, ...(m.done_by ? { done_by: m.done_by } : {}) } : {}) };
+  }
+
+  /* start, finish and cost from Power Controller: again when something is changed, and every minute */
+  _apPreview(a, c) {
+    const req = this._apRequest(a, c);
+    if (!req.program || !this._hass.callWS) return;
+    const key = JSON.stringify([req, c.dials.map((d) => this._st(d.entity)?.state), Math.floor(Date.now() / 60000)]);
+    if (key === this._pvKey) return;
+    this._pvKey = key;
+    this._hass.callWS({ type: "power_controller/appliance_preview", ...req })
+      .then((res) => res, (err) => ({ bars: [], error: err?.message || String(err) }))
+      .then((res) => { if (this._pvKey !== key) return; this._pv = res; this._redraw(); });
+  }
+
+  _redraw() { this._sig = ""; if (this._hass) this.hass = this._hass; }
+
+  async _apCall(service, data, after) {
+    const m = this._apSt;
+    if (!m || m.busy) return;
+    m.busy = true; m.err = ""; m.stop = 0; this._redraw();
+    try { await this._hass.callService("power_controller", service, { device_id: this._attrs().entry_id, ...data }); if (after) after(m); }
+    catch (err) { m.err = err?.message || String(err); }
+    m.busy = false; this._pvKey = null; this._redraw();
+  }
+
+  _apAct(v, id) {
+    const a = this._attrs(), c = this._ctl(a); if (!c) return;
+    const m = this._ap(c);
+    const reset = (x) => { x.edit = false; x.manage = false; x.options = {}; x.program = null; };
+    if (v === "start") { const { device_id: _d, ...req } = this._apRequest(a, c); this._apCall("appliance_start", req, reset); }
+    else if (v === "button") this._apCall("appliance_start", { button: id }, reset);
+    else if (v === "startnow") this._apCall("appliance_start", { program: a.program_base || c.selected, when: "now" }, reset);
+    else if (v === "cancel" || v === "pause" || v === "resume") this._apCall("appliance_command", { action: v === "cancel" ? "stop" : v }, reset);
+    else if (v === "stop") {
+      // stopping a running program is not undone: the button asks once
+      if (m.stop && Date.now() - m.stop < 6000) { this._apCall("appliance_command", { action: "stop" }, reset); return; }
+      m.stop = Date.now(); setTimeout(() => this._redraw(), 6100); this._redraw();
+    } else if (v === "save") {
+      const name = (m.bname || "").trim() || this._apName(a, c);
+      const { device_id: _d, ...req } = this._apRequest(a, c);
+      this._apCall("appliance_button", { action: "save", name, ...req }, (x) => { x.manage = false; x.bname = ""; });
+    } else if (v === "delete") this._apCall("appliance_button", { action: "delete", name: id });
+    else {
+      if (v === "when") m.when = id;
+      else if (v === "pick") m.pick = id;
+      else if (v === "edit") { m.edit = true; m.program = a.program_base || null; m.base = c.selected; }
+      else if (v === "back") m.edit = false;
+      else if (v === "manage") m.manage = !m.manage;
+      else if (v === "opt") m.options = { ...m.options, [id]: !(id in m.options ? m.options[id] : this._st(id)?.state === "on") };
+      else if (v === "live") { this._toggle(id); return; }
+      m.err = ""; this._redraw();
+    }
+  }
+
+  _apChange(key, el) {
+    const a = this._attrs(), c = this._ctl(a); if (!c) return;
+    const m = this._ap(c);
+    if (key === "program") {
+      m.program = el.value; m.base = c.selected; m.options = {};
+      // the machine then tells which temperatures and options belong to the program
+      if (c.live_choices && !c.blocked && !m.edit) {
+        Promise.resolve(this._hass.callService("select", "select_option", { entity_id: c.program_entity, option: el.value })).catch(() => { /* sent with the start instead */ });
+      }
+    } else if (key === "awake") m.awake_only = el.checked;
+    else if (key === "time" || key === "done_by") m[key] = el.value;
+    else m.options = { ...m.options, [key]: el.value };
+    m.err = ""; this._redraw();
+  }
+
+  _apName(a, c) {
+    const req = this._apRequest(a, c), prog = (c.programs.find(([k]) => k === req.program) || [])[1] || "Program";
+    return `${prog} · ${{ now: "now", cheapest: req.done_by ? `cheapest before ${req.done_by}` : "cheapest", start_at: `start ${req.time}`, finish_at: `done ${req.time}` }[req.when]}`.slice(0, 40);
+  }
+
+  _hm(h) { const t = Math.round(h * 60); return `${t >= 60 ? `${Math.floor(t / 60)} h ` : ""}${t % 60 || t < 60 ? `${t % 60} min` : ""}`.trim(); }
+
+  _apBadge(a) {
+    const c = a.control, cls = a.appliance_state_class;
+    if (!c) return `<span class="badge ro">${pcEsc(PC_APPL_STATE[cls] || "Read only")}</span>`;
+    const [text, k] = c.offline ? ["No contact", "amb"] : c.pending ? ["Sending", "inf"] : c.attention ? ["Needs you", "amb"] : c.paused ? ["Paused", "amb"]
+      : cls === "running" ? ["Running", "inf"] : cls === "delayed" ? ["Waiting", ""] : c.blocked ? ["Not ready", "amb"] : cls === "finished" ? ["Finished", "ok"] : ["Ready", "ok"];
+    return `<span class="badge ro st ${k}">${text}</span>`;
+  }
+
+  _apTiles(list) {
+    return `<div class="temps tiles">${list.filter(Boolean).map(([l, v, id]) => `<div class="tc"${this._mi(id)}><span class="tl">${l}</span><b>${v}</b></div>`).join("")}</div>`;
+  }
+
+  _apSelect(key, label, value, options, dis = "") {
+    return `<label class="fld"><span>${pcEsc(label)}</span><select data-act="apf" data-key="${pcEsc(key)}" ${dis}>${options.map(([v, n]) => `<option value="${pcEsc(v)}" ${v === value ? "selected" : ""}>${pcEsc(n)}</option>`).join("")}</select></label>`;
+  }
+
+  _apBars(m, pv) {
+    const bars = pv.bars || []; if (!bars.some((b) => b.price !== null)) return "";
+    const max = Math.max(0.01, ...bars.map((b) => b.price || 0));
+    const from = pv.start_at ? new Date(pv.start_at).getTime() : null, to = pv.finish_at ? new Date(pv.finish_at).getTime() : null;
+    const cells = bars.map((b) => {
+      const t = new Date(b.t).getTime(), run = from !== null && t + 3600e3 > from && t < to;
+      const quiet = m.when === "cheapest" && m.awake_only && !b.awake;
+      return `<i class="${run ? "run" : quiet ? "qt" : ""}" style="height:${Math.max(4, ((b.price || 0) / max) * 100).toFixed(0)}%" title="${pcHHMM(new Date(t))} · ${b.price === null ? "no price" : `${b.price.toFixed(2)} kr/kWh`}"></i>`;
+    }).join("");
+    const ticks = [0, 6, 12, 18, 24].map((i) => new Date(new Date(bars[0].t).getTime() + i * 3600e3).getHours());
+    return `<div class="pb" role="img" aria-label="Price per hour for the next 24 hours, with the run marked">${cells}</div>
+      <div class="pbt">${ticks.map((h) => `<span>${String(h).padStart(2, "0")}</span>`).join("")}</div>`;
+  }
+
+  _apReady(a, c, m) {
+    const pv = this._pv || {}, req = this._apRequest(a, c), dis = m.busy ? "disabled" : "", f = [];
+    const blocked = !!c.blocked, when = m.when;
+    if (!m.edit && (c.buttons.length || m.manage)) {
+      f.push(`<div class="qb">${c.buttons.map((b) => (m.manage
+        ? `<button type="button" class="del" data-act="ap" data-v="delete" data-id="${pcEsc(b.id)}" ${dis} aria-label="Delete ${pcEsc(b.name)}"><span>${pcEsc(b.name)}</span><ha-icon icon="mdi:delete-outline"></ha-icon></button>`
+        : `<button type="button" data-act="ap" data-v="button" data-id="${pcEsc(b.id)}" ${dis || (blocked ? "disabled" : "")}><ha-icon icon="mdi:play-circle-outline"></ha-icon><span>${pcEsc(b.name)}</span></button>`)).join("")}</div>`);
+    }
+    f.push(this._apSelect("program", c.kind === "dishwasher" ? "Program" : "Program / cycle", req.program, req.program ? c.programs : [["", "Choose a program"], ...c.programs], dis));
+    const dials = c.dials.map((d) => {
+      const st = this._st(d.entity), opts = st?.attributes?.options || d.options.map(([v]) => v);
+      const name = (v) => (d.options.find(([x]) => x === v) || [])[1] || this._hass.formatEntityState?.(st, v) || v;
+      const val = d.key in m.options ? m.options[d.key] : st?.state ?? d.value;
+      return opts.length ? this._apSelect(d.key, d.name, val, opts.map((v) => [v, name(v)]), dis) : "";
+    }).filter(Boolean);
+    if (dials.length) f.push(`<div class="dials">${dials.join("")}</div>`);
+    const tog = c.toggles.filter((t) => !t.now);
+    if (tog.length) {
+      f.push(`<div class="chips">${tog.map((t) => { const on = t.entity in m.options ? m.options[t.entity] : this._st(t.entity)?.state === "on";
+        return `<button type="button" class="chip2 big" aria-pressed="${on}" data-act="ap" data-v="opt" data-id="${pcEsc(t.entity)}" ${dis}>${pcEsc(t.name)}</button>`; }).join("")}</div>`);
+    }
+    const ca = pv.kwh_known ? "" : "≈ ", ha = pv.hours_known ? "" : "≈ ";
+    if (pcNum(pv.kwh) !== null) f.push(this._apTiles([["Energy", `${ca}${pv.kwh.toFixed(2)} kWh`], ["Time", `${ha}${this._hm(pv.hours)}`], pcNum(pv.cost) !== null ? ["Cost", `${ca}${pv.cost.toFixed(2)} kr`] : null]));
+    if (c.delay) {
+      f.push(`<div class="seg" role="group" aria-label="When to start">${[["now", "Now"], ["cheapest", "Cheapest"], ["pick", "Pick time"]].map(([k, t]) => `<button type="button" class="txt" aria-pressed="${when === k}" data-act="ap" data-v="when" data-id="${k}" ${dis}>${t}</button>`).join("")}</div>`);
+      if (when === "cheapest") {
+        f.push(`<div class="row2"><label class="fld"><span>Done by (optional)</span><input type="time" data-act="apf" data-key="done_by" value="${pcEsc(m.done_by)}" ${dis}></label>
+          <label class="chk"><input type="checkbox" data-act="apf" data-key="awake" ${m.awake_only ? "checked" : ""} ${dis}><span>Only while someone is home and awake</span></label></div>`);
+      } else if (when === "pick") {
+        f.push(`<div class="row2"><div class="seg" role="group" aria-label="The time is">${[["start_at", "Start at"], ["finish_at", "Done at"]].map(([k, t]) => `<button type="button" class="txt" aria-pressed="${m.pick === k}" data-act="ap" data-v="pick" data-id="${k}" ${dis}>${t}</button>`).join("")}</div>
+          <label class="fld"><span>${m.pick === "start_at" ? "Start at" : "Done at"}</span><input type="time" data-act="apf" data-key="time" value="${pcEsc(m.time)}" ${dis}></label></div>`);
+      }
+    }
+    const start = pv.start_at && !pv.error ? new Date(pv.start_at) : null, save = pcNum(pv.saving);
+    const line = pv.error ? `<span class="bad">${pcEsc(pv.error)}</span>` : start ? `Runs <b>${pv.now ? "now" : this._when(pv.start_at)}–${pcHHMM(new Date(pv.finish_at))}</b>${save !== null && save >= 0.05 ? ` · saves ${save.toFixed(2)} kr` : ""}` : "";
+    if (c.delay || line) f.push(`<div>${c.delay ? this._apBars(m, pv) : ""}<div class="pl">${line}</div></div>`);
+    if (pcNum(pv.kwh) !== null && (!pv.kwh_known || !pv.hours_known)) f.push(`<div class="hint">≈ = a standard value until this program has been measured${pv.hours_known ? " (energy needs a power sensor)" : ""}.</div>`);
+    const off = blocked || !start || m.busy;
+    f.push(`<button type="button" class="go" data-act="ap" data-v="start" ${off ? "disabled" : ""}>${m.busy ? "Sending to the machine …" : !start || pv.now ? "Start now" : `Start at ${pcHHMM(start)}`}</button>`);
+    if (m.edit) f.push(`<button type="button" class="lnk" data-act="ap" data-v="back" ${dis}>Keep the start as it is</button>`);
+    else if (m.manage) {
+      f.push(`<div class="mng"><label class="fld"><span>Name of the new button</span><input type="text" maxlength="40" data-act="apf" data-key="bname" value="${pcEsc(m.bname)}" placeholder="${pcEsc(this._apName(a, c))}" ${dis}></label>
+        <button type="button" class="sec" data-act="ap" data-v="save" ${m.busy || !start ? "disabled" : ""}>Save</button></div>
+        <button type="button" class="lnk" data-act="ap" data-v="manage">Done</button>`);
+    } else f.push(`<button type="button" class="lnk" data-act="ap" data-v="manage" ${dis}>${c.buttons.length ? "Add or remove start buttons" : "Save these choices as a button"}</button>`);
+    return f.join("");
+  }
+
+  _apWaiting(a, c, m) {
+    const dis = m.busy ? "disabled" : "", at = a.start_at, stop = c.can.includes("stop");
+    return `<div><div class="bigt"${this._mi(this._ents().appl_start_in)}>${at ? `Starts ${this._when(at)}` : "Waiting to start"}</div>
+        <div class="sub2">${a.finish_at ? `Done ${this._when(a.finish_at)} · ` : ""}${pcEsc(a.program_name || a.program || "")}</div></div>
+      ${this._apTiles([["Energy", `${c.kwh_known ? "" : "≈ "}${(pcNum(a.expected_kwh) ?? 0).toFixed(2)} kWh`], ["Time", this._hm(pcNum(a.expected_duration_h) ?? 0)], pcNum(c.cost) !== null ? ["Cost", `${c.kwh_known ? "" : "≈ "}${c.cost.toFixed(2)} kr`] : null])}
+      ${c.pending ? `<div class="hint">Sent. Waiting for the machine to confirm it.</div>` : c.offline ? `<div class="hint">No contact with the machine now. The times are the ones it was given.</div>` : ""}
+      ${stop ? `<div class="bts"><button type="button" class="pri" data-act="ap" data-v="startnow" ${dis || (c.pending || c.offline ? "disabled" : "")}>Start now</button>
+        <button type="button" class="sec" data-act="ap" data-v="edit" ${dis || (c.pending || c.offline ? "disabled" : "")}>Change</button>
+        <button type="button" class="sec red" data-act="ap" data-v="cancel" ${dis}>Cancel</button></div>` : `<div class="hint">Cancel or change the start on the machine.</div>`}`;
+  }
+
+  _apRunning(a, c, m) {
+    const e = this._ents(), dis = m.busy ? "disabled" : "", pr = pcNum(a.progress), left = pcNum(a.remaining_h);
+    const sub = [a.program_name || a.program, c.paused ? "Paused" : c.phase].filter(Boolean).map(pcEsc).join(" · ");
+    const now = c.toggles.filter((t) => t.now), ask = m.stop && Date.now() - m.stop < 6000, b = [];
+    if (c.paused && c.can.includes("resume")) b.push(`<button type="button" class="pri" data-act="ap" data-v="resume" ${dis}>Resume</button>`);
+    else if (!c.paused && c.can.includes("pause")) b.push(`<button type="button" class="sec" data-act="ap" data-v="pause" ${dis}>Pause</button>`);
+    if (c.can.includes("stop")) b.push(`<button type="button" class="sec red" data-act="ap" data-v="stop" ${dis}>${ask ? "Tap again to stop" : "Stop program"}</button>`);
+    return `<div><div class="bigt"${this._mi(e.appl_finish_at || e.appl_remaining)}>${a.finish_at ? `Done ${this._when(a.finish_at)}` : "Running"}</div><div class="sub2">${sub}</div></div>
+      ${pr !== null ? `<div class="socb" role="img" aria-label="${pr.toFixed(0)} % done"><i style="width:${Math.min(100, Math.max(0, pr))}%"></i></div>` : ""}
+      ${this._apTiles([left !== null ? ["Time left", this._hm(left)] : null, pr !== null ? ["Progress", `${pr.toFixed(0)} %`, e.appl_progress] : null,
+        pcNum(c.run_kwh) !== null ? ["Used so far", `${c.run_kwh.toFixed(2)} kWh`, e.power] : ["Expected", `${c.kwh_known ? "" : "≈ "}${(pcNum(a.expected_kwh) ?? 0).toFixed(2)} kWh`]])}
+      ${now.length ? `<div class="chips">${now.map((t) => `<button type="button" class="chip2 big" aria-pressed="${this._st(t.entity)?.state === "on"}" data-act="ap" data-v="live" data-id="${pcEsc(t.entity)}">${pcEsc(t.name)}</button>`).join("")}</div>` : ""}
+      ${b.length ? `<div class="bts">${b.join("")}</div>` : ""}`;
+  }
+
+  _applianceControls(a, c) {
+    const m = this._ap(c), cls = a.appliance_state_class;
+    if (cls !== "delayed") m.edit = false;
+    const ready = cls !== "running" && (cls !== "delayed" || m.edit);
+    if (ready) this._apPreview(a, c);
+    const say = (icon, text, role) => `<div class="evwarn"${role ? ` role="${role}"` : ""}><ha-icon icon="${icon}"></ha-icon><div>${pcEsc(text)}</div></div>`;
+    const msg = m.err || (cls !== "running" ? c.error : "");
+    return `<div class="feat">${msg ? say("mdi:alert-outline", msg, "alert") : ""}${ready && c.blocked ? say("mdi:hand-back-right-outline", c.blocked) : ""}${
+      c.attention ? say("mdi:alert-outline", "The machine needs you: look at its display.") : ""}${
+      ready ? this._apReady(a, c, m) : cls === "delayed" ? this._apWaiting(a, c, m) : this._apRunning(a, c, m)}${
+      c.needs.length ? `<div class="hint needs"><ha-icon icon="mdi:alert-circle-outline"></ha-icon>Needs attention soon: ${pcEsc(c.needs.join(", "))}</div>` : ""}</div>`;
+  }
+
   _applianceBody(a) {
+    const c = this._ctl(a);
     const rows = [];
     const cls = a.appliance_state_class;
     const pname = a.program_name || a.program;
@@ -612,10 +832,10 @@ class PowerControllerObjectCard extends HTMLElement {
     if (a.program && cls !== "idle") sum.push(pname);
     if (exp) sum.push(`${pcNum(a.expected_kwh).toFixed(2)} kWh`);
     sum.push(`${L.kw.toFixed(2)} kW`);
-    return `${this._stripHtml(a)}${prog}<div class="feat">
+    return `${c ? this._applianceControls(a, c) : ""}${c && ["idle", "finished"].includes(cls) ? "" : this._stripHtml(a)}${c ? "" : prog}<div class="feat">
       <details class="evd" ${this._detailsOpen() ? "open" : ""}><summary><span>Details</span><em>${pcEsc(sum.join(" · "))}</em></summary>
       <div class="gv evi" style="margin-top:8px">${rows.map(([k, v, id]) => `<span>${pcEsc(k)}</span><b${this._mi(id)}>${pcEsc(v)}</b>`).join("")}</div>
-      <div class="hint" style="margin-top:6px">Read only – Power Controller plans around it but never controls it. Program names are set in the panel: Settings → Appliance program registers.</div>
+      <div class="hint" style="margin-top:6px">${a.control ? "Power Controller plans around the program. It never starts the machine by itself." : "Read only – Power Controller plans around it but never controls it."} Program names, energy and time are set in the panel: Settings → Appliance program registers.</div>
       </details></div>`;
   }
 
@@ -815,9 +1035,9 @@ class PowerControllerObjectCard extends HTMLElement {
     }
     const ctrl = this._st(this._controlId());
     const name = this._config.name || a.name || ctrl?.attributes?.friendly_name || this._config.entity;
-    const icon = this._config.icon || ctrl?.attributes?.icon || PC_TYPE_ICON[a.device_type] || "mdi:flash";
+    const icon = this._config.icon || ctrl?.attributes?.icon || PC_KIND_ICON[a.control?.kind] || PC_TYPE_ICON[a.device_type] || "mdi:flash";
     const active = (pcNum(a.live_kw) ?? 0) > 0.05 || (ctrl && !["off", "unavailable", "unknown"].includes(ctrl.state));
-    const color = a.device_type === "ev_charger" ? "var(--success-color, #43a047)" :
+    const color = a.device_type === "ev_charger" ? "var(--success-color, #43a047)" : a.device_type === "appliance" ? "var(--primary-color, #03a9f4)" :
       ["switch", "pipe_heating"].includes(a.device_type) ? "var(--warning-color, #ffa600)" : "var(--state-climate-heat-color, #ff8100)";
     const committed = !!a.committed;
     root.innerHTML = `${this._css()}
@@ -826,7 +1046,7 @@ class PowerControllerObjectCard extends HTMLElement {
           <button type="button" class="ico${active ? " act" : ""}" data-act="more" aria-label="Details for ${pcEsc(name)}"><ha-icon icon="${pcEsc(icon)}"></ha-icon></button>
           <div class="nm" data-act="more"><b>${pcEsc(name)}</b><span${this._mi(this._stateId(a), true)}>${pcEsc(this._stateLine(a, ctrl))}</span></div>
           ${this._legionellaHtml(a)}
-          ${["appliance", "simple_appliance"].includes(a.device_type) ? `<span class="badge ro">Read only</span>` : `<button type="button" class="badge" data-act="commit" aria-pressed="${committed}" aria-label="${committed ? "Committed" : "Uncommitted"}"
+          ${a.device_type === "appliance" ? this._apBadge(a) : a.device_type === "simple_appliance" ? `<span class="badge ro">Read only</span>` : `<button type="button" class="badge" data-act="commit" aria-pressed="${committed}" aria-label="${committed ? "Committed" : "Uncommitted"}"
             title="${committed ? "Controlled by Power Controller – tap to release" : "Not controlled – tap to let Power Controller manage it"}" ${this._ents().committed ? "" : "disabled"}>
             <ha-icon icon="mdi:chart-timeline-variant-shimmer"></ha-icon><span class="bt">${committed ? "Committed" : "Uncommitted"}</span></button>`}
         </div>
@@ -853,6 +1073,12 @@ class PowerControllerObjectCard extends HTMLElement {
     const ctrl = this._st(this._controlId());
     root.querySelectorAll("[data-act]").forEach((el) => {
       const act = el.dataset.act;
+      if (act === "apf") {
+        el.addEventListener("change", () => { if (el.dataset.key !== "bname") this._apChange(el.dataset.key, el); });
+        if (el.dataset.key === "bname") el.addEventListener("input", () => { this._apSt.bname = el.value; });
+        if (el.type !== "checkbox") this._guardPicker(el);
+        return;
+      }
       if (el.tagName === "SELECT") {
         el.addEventListener("change", () => this._onSelect(el.dataset.key, el.value, ctrl));
         this._guardPicker(el);
@@ -882,6 +1108,7 @@ class PowerControllerObjectCard extends HTMLElement {
         else if (act === "room" && e.room_state) this._call("select", "select_option", { entity_id: e.room_state, option: el.dataset.l });
         else if (act === "seg") this._onSegment(el.dataset.key, el.dataset.v, ctrl);
         else if (act === "evm") this._evManual(el.dataset.v);
+        else if (act === "ap") this._apAct(el.dataset.v, el.dataset.id);
         else if (act === "step") this._onStep(el.dataset.key, Number(el.dataset.d), a, ctrl);
       });
     });
@@ -1004,7 +1231,7 @@ class PowerControllerObjectCard extends HTMLElement {
       details.gov{margin-top:10px;background:var(--soft);border-radius:calc(var(--r) * .7);padding:8px 10px;font-size:12.5px}
       details.gov summary{cursor:pointer;font-weight:600;color:var(--ink)}
       .gv{display:grid;grid-template-columns:1fr auto;gap:4px 12px;margin:8px 0 6px;font-variant-numeric:tabular-nums}
-      .gv span{color:var(--mut)}.gv b{justify-self:end}
+      .gv span{color:var(--mut)}.gv b{justify-self:end;text-align:right;overflow-wrap:anywhere}
       .gn{margin:0 0 6px;color:var(--ink)}
       .gv.evlog{font-size:13px;border-top:1px solid var(--divider-color,rgba(127,127,127,.2));padding-top:6px}
       .gv.evlog b{font-weight:500;text-align:right}
@@ -1057,6 +1284,37 @@ class PowerControllerObjectCard extends HTMLElement {
       .chip2:disabled{opacity:.45;cursor:default}
       .chip2[aria-pressed=true]{color:var(--c);border-color:color-mix(in srgb, var(--c) 50%, transparent);background:color-mix(in srgb, var(--c) 12%, transparent);font-weight:600}
       .sel.dim{opacity:.5}
+      .badge.st{color:var(--ink)}.badge.st.ok{background:color-mix(in srgb, var(--success-color, #43a047) 16%, transparent)}
+      .badge.st.inf{background:color-mix(in srgb, var(--primary-color, #03a9f4) 18%, transparent)}.badge.st.amb{background:color-mix(in srgb, var(--warning-color, #ffa600) 22%, transparent)}
+      .fld{position:relative;display:block;min-width:0;height:52px;border-radius:calc(var(--r) * .9);background:var(--soft)}
+      .fld>span{position:absolute;left:12px;top:7px;font-size:12px;color:var(--mut);pointer-events:none;white-space:nowrap}
+      .fld select,.fld input{appearance:none;width:100%;height:100%;box-sizing:border-box;border:0;border-radius:inherit;background:transparent;font:inherit;font-size:14.5px;color:var(--ink);padding:21px 12px 5px;color-scheme:inherit}
+      .fld select{cursor:pointer;padding-right:28px;text-overflow:ellipsis}.fld select option{background:var(--card-background-color);color:var(--ink)}
+      .fld:has(select)::after{content:'';position:absolute;right:12px;bottom:14px;border:5px solid transparent;border-top-color:var(--mut);pointer-events:none}
+      .fld input::placeholder{color:var(--mut);opacity:1}
+      .dials{display:grid;grid-template-columns:repeat(auto-fit,minmax(96px,1fr));gap:8px}
+      .chip2.big{min-height:40px;padding:6px 14px;color:var(--ink)}.chip2.big[aria-pressed=true]{color:var(--ink);border-color:var(--c);background:color-mix(in srgb, var(--c) 16%, transparent)}
+      .seg button.txt{height:auto;min-height:44px;font-size:14px;font-weight:600;padding:4px 6px}
+      .chk{display:flex;align-items:center;gap:9px;font-size:13px;line-height:1.3;cursor:pointer;color:var(--ink);min-width:0}.chk input{width:20px;height:20px;flex:none;margin:0;accent-color:var(--c)}
+      .pb{display:flex;align-items:flex-end;gap:2px;height:52px;border-bottom:1px solid var(--divider-color)}
+      .pb i{flex:1;border-radius:2px 2px 0 0;background:color-mix(in srgb, var(--ink) 34%, transparent)}.pb i.qt{background:color-mix(in srgb, var(--ink) 13%, transparent)}.pb i.run{background:var(--c)}
+      .pbt{display:flex;justify-content:space-between;font-size:12px;color:var(--mut);padding-top:3px;font-variant-numeric:tabular-nums}
+      .pl{font-size:14px;color:var(--ink);margin-top:6px;min-height:19px}.pl .bad{color:var(--error-color, #db4437)}
+      .go,.pri,.sec{min-height:46px;border:0;border-radius:calc(var(--r) * .9);font:inherit;font-size:14.5px;font-weight:600;cursor:pointer;padding:6px 10px}
+      .go{min-height:50px;font-size:16px}.go,.pri{background:var(--c);color:var(--text-primary-color, #fff)}.sec{background:var(--soft);color:var(--ink)}
+      .sec.red{background:color-mix(in srgb, var(--error-color, #db4437) 13%, transparent);color:color-mix(in srgb, var(--error-color, #db4437) 72%, var(--ink))}
+      .go:disabled{background:var(--soft2);color:var(--mut);cursor:default}.pri:disabled,.sec:disabled,.qb button:disabled{opacity:.5;cursor:default}
+      .bts{display:flex;gap:8px}.bts button{flex:1 1 0;min-width:0}
+      .qb{display:flex;flex-wrap:wrap;gap:8px}
+      .qb button{flex:1 1 auto;display:flex;align-items:center;justify-content:center;gap:8px;min-height:46px;padding:6px 14px;font:inherit;font-size:14.5px;font-weight:600;color:var(--ink);cursor:pointer;
+        border:1px solid color-mix(in srgb, var(--c) 55%, transparent);border-radius:calc(var(--r) * .9);background:color-mix(in srgb, var(--c) 10%, transparent);--mdc-icon-size:20px}
+      .qb button ha-icon{color:var(--c);flex:none}.qb button span{min-width:0;overflow-wrap:anywhere}
+      .qb button.del{border-color:color-mix(in srgb, var(--error-color, #db4437) 50%, transparent);background:transparent}.qb button.del ha-icon{color:var(--error-color, #db4437)}
+      .lnk{align-self:center;min-height:36px;border:0;background:transparent;font:inherit;font-size:13px;color:var(--mut);text-decoration:underline;text-underline-offset:3px;cursor:pointer;padding:4px 10px}
+      .mng{display:flex;gap:8px}.mng .fld{flex:1}.mng .sec{min-width:76px}
+      .bigt{font-size:25px;font-weight:500;line-height:1.2;color:var(--ink);font-variant-numeric:tabular-nums}.sub2{font-size:14px;color:var(--mut);margin-top:3px;overflow-wrap:anywhere}
+      .tiles{margin:0}@container (max-width:340px){.tiles{gap:5px}.tiles .tc{padding:7px 6px}.tiles .tc b{font-size:14px}}
+      .needs{display:flex;align-items:center;gap:7px;--mdc-icon-size:18px}.needs ha-icon{color:var(--warning-color, #ffa600)}
       .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
       @container (max-width:370px){.badge .bt{display:none}.badge{padding:6px}}
     </style>`;
@@ -1084,6 +1342,7 @@ class PowerControllerObjectCardEditor extends HTMLElement {
         show_distribution: "Show distribution status", show_targets: "Show target controls when committed",
         show_correction: "Show warmer / colder (± 2.5 °C correction, reset at bedtime)",
         show_room_state: "Show bedroom sleep buttons (Follow the house / Sleeping / Awake)",
+        show_controls: "Show program and start controls (dishwasher, washer, dryer)",
         manual_features: "Controls shown when not controlled by Power Controller (manual)",
         manual_modes: "Modes offered on the card",
       }[s.name] || s.name);
@@ -1111,6 +1370,7 @@ class PowerControllerObjectCardEditor extends HTMLElement {
       { name: "show_targets", selector: { boolean: {} } },
       { name: "show_room_state", selector: { boolean: {} } },
       { name: "show_correction", selector: { boolean: {} } },
+      { name: "show_controls", selector: { boolean: {} } },
     ];
     if (features.length) schema.push({ name: "manual_features", selector: { select: { multiple: true, mode: "list", options: features.map(([value, label]) => ({ value, label })) } } });
     if (modes.length && chosen.includes("modes")) {
@@ -1118,7 +1378,7 @@ class PowerControllerObjectCardEditor extends HTMLElement {
     }
     const sig = JSON.stringify([ctrl?.entity_id, features, modes, chosen.includes("modes")]);
     if (sig !== this._schemaSig) { this._schemaSig = sig; this._form.schema = schema; }
-    const data = { show_plan: true, show_distribution: true, show_targets: true, show_room_state: true, show_correction: false,
+    const data = { show_plan: true, show_distribution: true, show_targets: true, show_room_state: true, show_correction: false, show_controls: true,
       manual_features: features.map(([k]) => k), manual_modes: [...modes], ...this._config };
     const dsig = JSON.stringify(data);
     if (dsig !== this._dataSig) { this._dataSig = dsig; this._form.data = data; }

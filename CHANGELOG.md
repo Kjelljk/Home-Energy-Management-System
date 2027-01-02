@@ -1,5 +1,31 @@
 # Changelog
 
+## 2.31.0
+
+### New: start the dishwasher and the washer from the card
+- **Works with** dishwashers, washers and dryers in Home Assistant's own *Home Connect* integration, and Samsung washers and dryers in
+  *LocalThings*. Other machines are followed as before.
+- **Choose only the device.** Power Controller finds the entities, also when they have been renamed. The fields for single
+  entities have moved to a closed section for machines it does not know.
+- **The card** has program, options, energy, time and cost, and starts the machine *now*, in the *cheapest* hours or at a *picked
+  time* (start at / done at). *Cheapest* can keep to the hours when someone is home and awake. A waiting start can be changed, started
+  at once or cancelled, and a running program can be stopped (and paused, if the machine has that).
+- **Start buttons:** one tap starts a saved choice. A dishwasher with Super 60 gets *Super 60 · done 06:00*. You can add
+  your own and remove them.
+- **The card says what is missing** (remote start, Smart Control, an open door) and shows the machine's own reason when a start is refused.
+- **Actions for automations:** `appliance_start`, `appliance_command` and `appliance_button`.
+- Power Controller never starts a machine by itself.
+
+### Changed
+- **From Home Connect Alt to Home Connect:** choose the new device in the machine's settings. Learned programs and your own
+  program names come along.
+- **The time of each program is learned without a power sensor** for the machines above, and a Samsung machine's own counter gives
+  the energy.
+- A pause, or a short loss of contact with the machine, no longer splits a run in two.
+- Programs have readable names from the integration, e.g. *Super 60 ºC*.
+- **Setting only the time of a new program** on the panel no longer gives it an energy of 0 kWh.
+- A machine whose device has no entities in use any more says so on its card.
+
 ## 2.30.3
 
 ### Fixed

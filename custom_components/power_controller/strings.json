@@ -123,22 +123,12 @@
           "ev_climate_time_left_sensor": "Car's climate: time remaining [min] (sensor, optional)",
           "ev_car_current_limit_entity": "Car's current limiter [A] (number entity, optional)",
           "ev_current_sensor": "Measured charging current [A] (optional – used when there is no power sensor)",
-          "appliance_device": "Device (e.g. from Home Connect Alt) – entities are found automatically",
+          "appliance_device": "Device – Power Controller finds its entities",
           "appliance_default_kwh": "Energy per run until learned [kWh]",
           "simple_run_kwh": "Energy per run [kWh]",
           "simple_runs_per_day": "Expected runs per day",
           "simple_state_entity": "On while it runs – only used without a power sensor (binary sensor or switch, optional)",
           "appliance_default_duration_h": "Duration per run until learned [h]",
-          "appl_operation_state": "Operation state sensor (override)",
-          "appl_active_program": "Active program (override)",
-          "appl_temperature": "Washing temperature, select or sensor (override)",
-          "appl_selected_program": "Selected program (override)",
-          "appl_start_in": "Start in / start time – relative, e.g. 17:42 = in 17 h 42 min (override)",
-          "appl_finish_at": "Finish at – timestamp (override)",
-          "appl_remaining": "Remaining program time (override)",
-          "appl_progress": "Program progress, percent (override)",
-          "appliance_running_states": "Extra state values meaning running (comma separated, optional)",
-          "appliance_delayed_states": "Extra state values meaning delayed start (comma separated, optional)",
           "pipe_temp_sensor": "Pipe heating: pipe temperature sensor (optional – then a thermostat switches the cable)",
           "pipe_outdoor_sensor": "Pipe heating: outdoor temperature at the pipe (optional – else the hub's weather entity or outdoor sensor, the colder one)",
           "pipe_on_c": "Pipe heating: switch on below [°C] (with a pipe sensor)",
@@ -162,7 +152,26 @@
           "eco_temp_entity": "The lowered temperature, measured by the same sensor as comfort.",
           "enable_pi_governor": "For a heat pump that measures at the indoor unit, where the reading is often wrong, e.g. while defrosting. Power Controller adjusts the setpoint until the temperature sensor above reaches the target. Not for floor heating with a floor sensor.",
           "pipe_max_switch_hour": "Spares the relay. Counts switchings by the plan or the thermostat, on and off as one each. When the grid limiter (capacity step, fuse) switches the cable off and on again, that is not counted.",
-          "pipe_max_switch_day": "As above, for the last 24 hours. With 10 the cable heats in at most 5 planned periods a day."
+          "pipe_max_switch_day": "As above, for the last 24 hours. With 10 the cable heats in at most 5 planned periods a day.",
+          "appliance_device": "A dishwasher, washer or dryer from Home Assistant's own Home Connect integration, or a Samsung washer or dryer from LocalThings, can also be started from its card. Other machines are only read."
+        },
+        "sections": {
+          "other_machine": {
+            "name": "Only for machines Power Controller does not know",
+            "description": "Leave this empty for Home Connect machines and for Samsung machines in LocalThings: the device above is enough, and these fields are not used. For other machines, choose the entities that were not found by themselves.",
+            "data": {
+              "appl_operation_state": "Operation state sensor",
+              "appl_active_program": "Active program",
+              "appl_temperature": "Washing temperature, select or sensor",
+              "appl_selected_program": "Selected program",
+              "appl_start_in": "Start in / start time – relative, e.g. 17:42 = in 17 h 42 min",
+              "appl_finish_at": "Finish at – timestamp",
+              "appl_remaining": "Remaining program time",
+              "appl_progress": "Program progress, percent",
+              "appliance_running_states": "Extra state values meaning running (comma separated, optional)",
+              "appliance_delayed_states": "Extra state values meaning delayed start (comma separated, optional)"
+            }
+          }
         }
       }
     },
@@ -239,22 +248,12 @@
           "ev_climate_time_left_sensor": "Car's climate: time remaining [min] (sensor, optional)",
           "ev_car_current_limit_entity": "Car's current limiter [A] (number entity, optional)",
           "ev_current_sensor": "Measured charging current [A] (optional – used when there is no power sensor)",
-          "appliance_device": "Device (e.g. from Home Connect Alt) – entities are found automatically",
+          "appliance_device": "Device – Power Controller finds its entities",
           "appliance_default_kwh": "Energy per run until learned [kWh]",
           "simple_run_kwh": "Energy per run [kWh]",
           "simple_runs_per_day": "Expected runs per day",
           "simple_state_entity": "On while it runs – only used without a power sensor (binary sensor or switch, optional)",
           "appliance_default_duration_h": "Duration per run until learned [h]",
-          "appl_operation_state": "Operation state sensor (override)",
-          "appl_active_program": "Active program (override)",
-          "appl_temperature": "Washing temperature, select or sensor (override)",
-          "appl_selected_program": "Selected program (override)",
-          "appl_start_in": "Start in / start time – relative, e.g. 17:42 = in 17 h 42 min (override)",
-          "appl_finish_at": "Finish at – timestamp (override)",
-          "appl_remaining": "Remaining program time (override)",
-          "appl_progress": "Program progress, percent (override)",
-          "appliance_running_states": "Extra state values meaning running (comma separated, optional)",
-          "appliance_delayed_states": "Extra state values meaning delayed start (comma separated, optional)",
           "pipe_temp_sensor": "Pipe heating: pipe temperature sensor (optional – then a thermostat switches the cable)",
           "pipe_outdoor_sensor": "Pipe heating: outdoor temperature at the pipe (optional – else the hub's weather entity or outdoor sensor, the colder one)",
           "pipe_on_c": "Pipe heating: switch on below [°C] (with a pipe sensor)",
@@ -279,7 +278,26 @@
           "eco_temp_entity": "The lowered temperature, measured by the same sensor as comfort.",
           "enable_pi_governor": "For a heat pump that measures at the indoor unit, where the reading is often wrong, e.g. while defrosting. Power Controller adjusts the setpoint until the temperature sensor above reaches the target. Not for floor heating with a floor sensor.",
           "pipe_max_switch_hour": "Spares the relay. Counts switchings by the plan or the thermostat, on and off as one each. When the grid limiter (capacity step, fuse) switches the cable off and on again, that is not counted.",
-          "pipe_max_switch_day": "As above, for the last 24 hours. With 10 the cable heats in at most 5 planned periods a day."
+          "pipe_max_switch_day": "As above, for the last 24 hours. With 10 the cable heats in at most 5 planned periods a day.",
+          "appliance_device": "A dishwasher, washer or dryer from Home Assistant's own Home Connect integration, or a Samsung washer or dryer from LocalThings, can also be started from its card. Other machines are only read."
+        },
+        "sections": {
+          "other_machine": {
+            "name": "Only for machines Power Controller does not know",
+            "description": "Leave this empty for Home Connect machines and for Samsung machines in LocalThings: the device above is enough, and these fields are not used. For other machines, choose the entities that were not found by themselves.",
+            "data": {
+              "appl_operation_state": "Operation state sensor",
+              "appl_active_program": "Active program",
+              "appl_temperature": "Washing temperature, select or sensor",
+              "appl_selected_program": "Selected program",
+              "appl_start_in": "Start in / start time – relative, e.g. 17:42 = in 17 h 42 min",
+              "appl_finish_at": "Finish at – timestamp",
+              "appl_remaining": "Remaining program time",
+              "appl_progress": "Program progress, percent",
+              "appliance_running_states": "Extra state values meaning running (comma separated, optional)",
+              "appliance_delayed_states": "Extra state values meaning delayed start (comma separated, optional)"
+            }
+          }
         }
       },
       "hub_settings": {

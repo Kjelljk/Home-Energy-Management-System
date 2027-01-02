@@ -4,8 +4,8 @@
 without the earlier conversation. Read this first, then `README.md` (features) and
 `CHANGELOG.md` (per version).
 
-**Current version:** 2.30.3. **Repository:** https://github.com/Kjelljk/Home-Energy-Management-System (public). **Status:**
-- Pure-Python engines: unit-tested (418 tests pass, ~10 s with `pytest -n auto`).
+**Current version:** 2.31.0. **Repository:** https://github.com/Kjelljk/Home-Energy-Management-System (public). **Status:**
+- Pure-Python engines: unit-tested (491 tests pass, ~10 s with `pytest -n auto`).
 - HA layer: options flow and the card contract/panel feed are exercised with HA stubs. Running in
   the owner's Home Assistant since 2.13.1; 2.14.0 reviewed in HA, 2.14.2 run there (EV start still failed → 2.14.3).
 - Frontend JS: exercised in Chromium with a mock `hass` (all buttons/steppers/selects, panel tabs,
@@ -68,7 +68,9 @@ real-time loop); `plans_72h` / `plan_result` are the hourly view for UI, history
 | `meter_watch.py` | which hours a meter outage touched (2.27.0) |
 | `notifier.py` | notification rules: dedupe, quiet hours, snooze, acknowledge, actions, notify service call |
 | `hotwater_model.py` | learning tank model: standby loss, heat-up, hourly use profile (workday/day off) |
-| `appliance_model.py` | household appliances: state/time parsing, Home Connect role detection, program energy register, expected load |
+| `appliance_model.py` | household appliances: state/time parsing, Home Connect Alt role detection, program energy register, expected load |
+| `appliance_control.py` | which entity of a known machine does what (by integration + translation key), start times, cheapest start (2.31.0) |
+| `appliance_actions.py` | coordinator mixin: status, start / stop / start buttons and the preview for the card of a known machine (2.31.0) |
 | `actuation.py` | command patience (`should_send_command`), control settings, EV minimum-SoC deadline |
 | `status_text.py` | household status text (what the household notices) for `sensor.power_controller_status` |
 | `schedules.py` | own schedules: blocks per weekday, 72-h mask, summary, store with device assignments |
@@ -187,6 +189,13 @@ real-time loop); `plans_72h` / `plan_result` are the hourly view for UI, history
     depend on what the limiter does; a cut lasts `PIPE_LIMITER_PAUSE_S`, as nothing else would stop the relay from chattering.
 27. **(2.30.1) Away → Arriving only from `PlanResult.warmup_start`.** `arriving_auto` marks an Arriving set by Power Controller;
     only that one goes back to Away. Real-time comfort from Occupancy applies in Mode Home only, never over an own schedule.
+28. **(2.31.0) Dishwasher / washer control.** Only the HA device is configured; `detect()` recognises `home_connect` and `localthings` by
+    translation key. For a recognised machine the `appl_*` entity fields are ignored (they may point to another integration). Never start
+    a machine without a user's tap or automation (owner's decision); the type stays in `READ_ONLY_TYPES` and a waiting program is a
+    fixed load. Home Connect: one call, `set_program_and_options` (delay in seconds, max 86400). LocalThings: program, options, `finish_by` (a clock
+    time, minutes), then the start button. `ApplianceModel.sent` is the start that was sent: it gives the times while the machine
+    waits, and becomes an error when the machine has not answered in 180 s. Program keys differ only in `norm()` between
+    Home Connect and Home Connect Alt; `adopt()` renames the register. Tested against simulated machines and Home Connect's real service schema only.
 
 ---
 

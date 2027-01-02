@@ -12,7 +12,7 @@ except ImportError:
 
 DOMAIN = "power_controller"
 
-VERSION = "2.30.3"  # keep in sync with manifest.json (used for frontend cache busting)
+VERSION = "2.31.0"  # keep in sync with manifest.json (used for frontend cache busting)
 
 
 PLATFORMS: list[str] = [
@@ -126,7 +126,7 @@ class DeviceType(StrEnum):
     CLIMATE_HEATING = "climate_heating"
     CLIMATE_HOTWATER = "climate_hotwater"
     SWITCH = "switch"
-    APPLIANCE = "appliance"          # read-only household appliance (dishwasher, oven, washer …)
+    APPLIANCE = "appliance"          # household appliance (dishwasher, oven, washer …): planned around, started by the user
     SIMPLE_APPLIANCE = "simple_appliance"   # 2.14.0: simple uncontrolled consumer (coffee maker, kettle …)
     PIPE_HEATING = "pipe_heating"    # 2.25.0: frost-protection cable on water pipes (switch)
 
@@ -343,6 +343,9 @@ SERVICE_THERMAL_MODEL = "thermal_model"
 SERVICE_TEST_NOTIFICATION = "test_notification"
 SERVICE_HOTWATER_MODEL = "hotwater_model"
 SERVICE_APPLIANCE_PROGRAM = "appliance_program"
+SERVICE_APPLIANCE_START = "appliance_start"        # 2.31.0: start a dishwasher / washer now or later
+SERVICE_APPLIANCE_COMMAND = "appliance_command"    # stop | pause | resume
+SERVICE_APPLIANCE_BUTTON = "appliance_button"      # save | delete a start button on the card
 
 # Config keys - household appliance (read only)
 CONF_APPLIANCE_DEVICE = "appliance_device"          # HA device (e.g. Home Connect Alt) – roles auto-detected

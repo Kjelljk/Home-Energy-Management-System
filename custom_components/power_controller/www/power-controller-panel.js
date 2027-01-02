@@ -16,7 +16,7 @@
  *          variables the page uses), bundled Inter font (www/fonts, SIL OFL). Left menu on wide screens,
  *          bottom menu on phones. No external dependencies.
  */
-const PCP_VERSION = "2.30.3";
+const PCP_VERSION = "2.31.0";
 const PCP_IMG = "/power_controller_frontend/img";
 const PCP_FONT = "/power_controller_frontend/fonts/InterVariable.woff2";
 // 2.25.0: series colours are theme tokens (--pc-c0 … --pc-c9, light and dark values in _css)
@@ -2706,11 +2706,12 @@ class PowerControllerPanel extends HTMLElement {
         .map((k) => ({ program: k, name: names[k] || k, named: !!names[k], runs: 0, kwh: null, duration_h: null, last_kwh: null, pending: true }));
       const nameIn = (p) => `<input type="text" class="pname" data-name="${pE(p.program)}" value="${pE(names[p.program] || "")}" placeholder="${pE(p.name || p.program)}" maxlength="60" aria-label="Name for program ${pE(p.program)}">`;
       const rows = [...(a.programs || []), ...extra].map((p) => `<tr><td>${nameIn(p)}<small class="pcode">${pE(p.program)}${p.manual ? " · manual" : ""}${p.pending ? " · not learned yet" : ""}</small></td><td class="num">${p.runs}</td>
-        <td class="num">${p.pending ? "–" : pF(p.kwh, 2)}</td><td class="num">${p.pending ? "–" : pF(p.duration_h, 2)}</td><td class="num">${p.last_kwh === null || p.last_kwh === undefined ? "–" : pF(p.last_kwh, 2)}</td>
+        <td class="num">${p.pending ? "–" : `${p.kwh_guess ? "≈ " : ""}${pF(p.kwh, 2)}`}</td><td class="num">${p.pending ? "–" : pF(p.duration_h, 2)}</td><td class="num">${p.last_kwh === null || p.last_kwh === undefined ? "–" : pF(p.last_kwh, 2)}</td>
         <td>${p.pending ? "" : `<button type="button" class="ab" data-del="${pE(p.program)}" aria-label="Delete ${pE(p.program)}">✕</button>`}</td></tr>`).join("");
       return `<div class="card ap" data-dev="${pE(a.device_id)}">
         <div class="hd"><div><h2>${pE(a.name)}</h2><div class="hint">${a.program ? pE(a.program_name || a.program) + " · " : ""}${pE(a.state || "–")}${a.running ? ` · this run so far ${pF(a.run_kwh_so_far, 2)} kWh` : ""}</div></div><span class="chip c-${st[1]}">${st[0]}</span></div>
-        ${a.has_power_sensor ? "" : `<div class="hint warnt" style="margin-bottom:8px">No power sensor – the register cannot learn. Choose one under Configure (it may belong to another device, e.g. a smart plug).</div>`}
+        ${a.has_power_sensor ? "" : a.energy_counter ? `<div class="hint" style="margin-bottom:8px">No power sensor – the energy comes from the machine's own counter.</div>`
+          : `<div class="hint warnt" style="margin-bottom:8px">No power sensor – ${a.can_start ? "only the time of each program is learned, and the energy (≈) is the default value" : "the register cannot learn"}. Choose one under Configure (it may belong to another device, e.g. a smart plug).</div>`}
         <div class="hint" style="margin-bottom:4px">Type a name to replace a code (e.g. “22” → “Cotton 40”); it is saved when you leave the field.</div>
         <table class="aptab"><thead><tr><th>Program · your name</th><th class="num">Runs</th><th class="num">kWh</th><th class="num">Hours</th><th class="num">Last kWh</th><th></th></tr></thead>
         <tbody>${rows || `<tr><td colspan="6" class="hint">No program learned yet. Until then ${pF(a.default_kwh, 2)} kWh over ${pF(a.default_duration_h, 1)} h is assumed.</td></tr>`}</tbody></table>

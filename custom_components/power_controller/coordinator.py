@@ -265,8 +265,10 @@ from .occupancy import (
     room_effective_state,
 )
 from .hotwater_model import HotWaterModel
+from .appliance_actions import ApplianceActions
+from .appliance_control import Ent
 from .appliance_model import (
-    ApplianceModel, classify as appl_classify, detect_roles, parse_duration_h, parse_timestamp, pretty_state, program_key,
+    ApplianceModel, classify as appl_classify, detect_roles, parse_duration_h, parse_timestamp, pretty_state, program_key, split_key,
 )
 from .shadow import ShadowEvaluator
 from .status_text import build_status, nn_name
@@ -289,7 +291,7 @@ EV_ACTIVE_STATES = {"on", "charging", "suspendedev", "suspendedevse", "preparing
 WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
 
 
-class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
+class PowerControllerCoordinator(ApplianceActions, DataUpdateCoordinator[dict[str, Any]]):
     """Central HEMS coordinator."""
 
     def __init__(self, hass: HomeAssistant, hub_entry: ConfigEntry) -> None:
@@ -330,6 +332,10 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.tanks: dict[str, HotWaterModel] = {}      # learned hot-water tank models per device
         self.appliances: dict[str, ApplianceModel] = {}  # program energy registers per appliance
         self._appl_roles: dict[str, dict[str, str]] = {}
+        self._appl_controls: dict[str, tuple] = {}       # 2.31.0: eid -> (HA device, read at, Control)
+        self._appl_names: dict[str, dict[str, str]] = {}  # integration -> its translations
+        self._appl_busy: set[str] = set()                # commands are being sent
+        self._appl_offline: dict[str, datetime] = {}     # the machine has not answered since
         self._appl_last: dict[str, tuple] = {}
         self.zone_cfg: dict[str, dict] = {}            # name, area, insulation, window sensor
         self._zones_without_seed: set[str] = set()
@@ -1179,6 +1185,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 self.committed[eid] = False          # read only – never controlled
             if data.get(CONF_DEVICE_TYPE) == DeviceType.APPLIANCE:
                 self._appl_roles.pop(eid, None)      # re-detect after a configuration change
+                self._appl_controls.pop(eid, None)
                 m = self.appliances.get(eid)
                 if m is None:
                     m = self.appliances[eid] = ApplianceModel(device_id=eid)
@@ -1266,7 +1273,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 else (0.0, "off")
         if d.get(CONF_DEVICE_TYPE) == DeviceType.APPLIANCE:
             s_ = self.appliance_status(entry_id)
-            if s_["state_class"] == "running" and s_["expected_duration_h"]:
+            if s_["state_class"] == "running" and s_["expected_duration_h"] and not s_.get("paused"):
                 return round(float(s_["expected_kwh"] or 0) / float(s_["expected_duration_h"]), 3), "assumed"
             return 0.0, "off"
         if d.get(CONF_DEVICE_TYPE) == DeviceType.EV_CHARGER:
@@ -4554,9 +4561,21 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return out
 
     # ------------------------------------------------------------------ household appliances
+    @staticmethod
+    def _local_now() -> datetime:
+        return dt_util.now()
+
+    def _appliance_entities(self, device_id: str) -> list[Ent]:
+        """The entities in use of a Home Assistant device (disabled ones are left out)."""
+        return [Ent(e.entity_id, e.platform, e.translation_key or "", tuple(str(x) for x in (e.capabilities or {}).get("options") or ()))
+                for e in er.async_entries_for_device(er.async_get(self.hass), device_id)]
+
     def appliance_roles(self, eid: str) -> dict[str, str]:
-        """Role -> entity id. Explicit choices in the configuration win; the rest is found in
-        the entities of the chosen HA device (Home Connect Alt naming)."""
+        """Role -> entity id. 2.31.0: a machine Power Controller knows needs only its device. For the others the
+        choices in the configuration win; the rest is found in the entities of the device (Home Connect Alt naming)."""
+        ctl = self.appliance_control(eid)
+        if ctl is not None:
+            return dict(ctl.roles)
         d = self.device_cfg(eid)
         roles = self._appl_roles.get(eid)
         if roles is None:
@@ -4579,6 +4598,9 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     def appliance_status(self, eid: str, now: datetime | None = None) -> dict[str, Any]:
         now = now or dt_util.now()
+        ctl = self.appliance_control(eid)
+        if ctl is not None:
+            return self._control_status(eid, ctl, now)
         d = self.device_cfg(eid)
         r = self.appliance_roles(eid)
 
@@ -4705,10 +4727,21 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             model = self.appliances.setdefault(eid, ApplianceModel(device_id=eid))
             s_ = self.appliance_status(eid, now)
             power = self._read_float(d.get(CONF_POWER_SENSOR))
-            done = model.update(now, s_["state_class"], s_["program"], power)
+            ctl = self.appliance_control(eid)
+            if ctl is not None:
+                self._update_appliance_control(eid, ctl, model, s_, now)
+            counter = self._read_float(ctl.roles.get("energy_total")) if ctl is not None else None
+            # a run must not end because the cloud was away for a minute; after 15 min it ended when the contact did
+            cls, at = s_["state_class"], now
+            if not s_.get("offline"):
+                self._appl_offline.pop(eid, None)
+            elif model.run_start and now - self._appl_offline.setdefault(eid, now) > timedelta(minutes=15):
+                cls, at = "idle", self._appl_offline[eid]
+            done = model.update(at, cls, s_["program"], power, counter)
             if done:
-                _LOGGER.info("Appliance %s: %s used %.2f kWh in %.1f h", self.device_entries[eid].title,
-                             done["program"], done["kwh"], done["duration_h"])
+                used = f"{done['kwh']:.2f} kWh" if done["kwh"] is not None else "energy that is not measured"
+                _LOGGER.info("Appliance %s: %s used %s in %.1f h", self.device_entries[eid].title, done["program"], used,
+                             done["duration_h"])
                 self.schedule_save()
             start_key = s_["start_at"].replace(second=0, microsecond=0) if s_["start_at"] else None
             key = (s_["state_class"], s_["program"])
@@ -4758,6 +4791,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             s_ = self.appliance_status(eid)
             out.append({"device_id": eid, "name": self.device_entries[eid].title,
                         "has_power_sensor": bool(self.device_cfg(eid).get(CONF_POWER_SENSOR)),
+                        "can_start": self.appliance_control(eid) is not None, "energy_counter": "energy_total" in s_["roles"],
                         "state": s_["state"], "state_class": s_["state_class"], "program": s_["program"],
                         "program_name": s_["program_name"],
                         "roles": s_["roles"], **(m.summary() if m else {})})
@@ -6186,6 +6220,12 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                      "expected_kwh": s_["expected_kwh"], "expected_duration_h": s_["expected_duration_h"],
                      "program_learned": s_["learned"], "expected_source": s_["source"],
                      "programs_known": len(self.appliances[eid].programs) if eid in self.appliances else 0}
+            ctl = self.appliance_control(eid)
+            if ctl is not None:
+                extra["control"] = self.appliance_control_view(eid, ctl, s_)
+                extra["program_base"] = split_key(s_["program"])[0]
+            elif (missing := self.appliance_device_missing(eid)):
+                extra["device_warnings"] = [missing]
         elif dtype == DeviceType.SWITCH:
             entities.update(runtime_hours=self.own_entity_id("number", f"{eid}_runtime_hours"))
             extra = {"runtime_required_h": self.runtime_hours.get(eid, 2.0),

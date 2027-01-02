@@ -44,7 +44,8 @@ and your appliances' programs, and keeps a record of what the house used and wha
 
 **What it controls:** heaters and heat pumps (setpoint, and – if you allow it – mode and fan), water
 heaters, EV chargers (OCPP) and switches. **What it only watches:** household appliances (dishwasher,
-washer, oven) and simple appliances (coffee maker, kettle). It plans around them but never controls them.
+washer, oven) and simple appliances (coffee maker, kettle). It plans around them and never starts them by itself. A
+dishwasher, washer or dryer that it knows can be started by you from its card (section 8.2).
 
 **Safety rules built in:**
 
@@ -396,12 +397,28 @@ the limit. The card shows *Paused by the limiter* and how many switchings the li
 switched **on**, even when the switching limit is used up. The capacity step is never exceeded for it.
 If there is no room, you get the notification.
 
-#### Household appliance (read only)
+#### Household appliance
 
-Dishwasher, washer, dryer or oven – e.g. from *Home Connect Alt*. Choose the **Device**; its
-entities (operation state, program, start time, remaining time …) are found automatically. Power
-Controller learns the energy and duration of each program (for washers also per temperature) and
-adds a delayed start or a running program to the plan as a fixed load. It never controls the appliance.
+Dishwasher, washer, dryer or oven. Power Controller learns the energy and duration of each program (for washers also
+per temperature) and adds a delayed start or a running program to the plan as a fixed load.
+
+**Choose only the Device (2.31.0).** Power Controller finds the entities, also when you have renamed them:
+
+| Machine | Integration in Home Assistant | You can |
+|---|---|---|
+| Dishwasher, washer, dryer | *Home Connect* (Home Assistant's own) | follow it, and start it from the card |
+| Samsung washer, dryer | *LocalThings* | follow it, and start it from the card |
+| Other machines, also from *Home Connect Alt* | any | follow it |
+
+- **Power sensor** (optional): measures the energy of each program. It may belong to another device, such as a smart plug.
+  Without one, a Samsung machine's own energy counter is used. For other machines only the time of each program is learned, and the
+  energy stays at *Energy per run until learned*.
+- **Only for machines Power Controller does not know** (closed at the bottom of the form): here you choose the entities
+  yourself. The fields are not used for the machines that can be started from the card.
+
+**Changing from Home Connect Alt to Home Connect:** open the machine's settings in Power Controller, choose the device that
+belongs to *Home Connect*, and save. The learned programs and your own program names come along. Then *Home Connect Alt* can be
+disabled. If you disable it first, the card says that the device has no entities in use: choose the new device.
 
 #### Simple appliance (read only)
 
@@ -915,6 +932,43 @@ show_plan: true        # the plan for the next 24 h
 The buttons use the normal Mode / Occupancy selects and Arrival / Departure entities, so automations and
 the panel see the same change.
 
+### 8.2 Dishwasher and washer (2.31.0)
+
+The object card of a dishwasher, washer or dryer that Power Controller can start (section 4.3) has its own controls. Add it
+like any other object card, with the machine's plan sensor (`sensor.pc_<machine>_plan`). It works for every user.
+
+**At the machine first:** turn on *Remote start* (Home Connect) or *Smart Control* (Samsung), and close the door. The machine refuses
+a start without it, and the card tells you what is missing.
+
+**Ready**
+
+- **Start buttons** – one tap starts a saved choice. A dishwasher with the program Super 60 gets the button *Super 60 · done 06:00*. Make
+  your own: choose the program and the time below, press *Save these choices as a button* and give it a name. Remove one in
+  the same place.
+- **Program**, and the choices the machine has for it: temperature, spin, rinses, Vario speed + … When you choose another program
+  it is also chosen on the machine, because the machine then tells which options belong to it. Nothing starts.
+- **Energy, time and cost** of a run. ≈ means a standard value, until the program has been measured.
+- **Now** – starts when you press *Start now*.
+- **Cheapest** – the cheapest start in the next 24 hours, with the price of every quarter and the learned use through the
+  program. *Done by* sets a limit. *Only while someone is home and awake* follows the house schedule, so the machine does not run
+  while everybody sleeps or is out. In mode *Away* there are no such hours before the arrival.
+- **Pick time** – *Start at* or *Done at*. It is always the next time the clock shows it, at most 24 hours ahead.
+- The bars are the price per hour for the next 24 hours: blue is when the program runs, light grey is when nobody is home and awake.
+
+**Waiting** – when it starts and is done. *Start now*, *Change* (another program or time) and *Cancel*. The start is sent to the
+machine at once, and the machine keeps the time itself: it also starts when Home Assistant is off.
+
+**Running** – when it is done, what it does now, and *Stop program* (press twice). *Pause* is shown when the machine has it.
+
+- **"Done at" depends on how long the program takes.** Power Controller uses the time it has learned. Before the first run it is
+  the default from the settings (Super 60: 2 h 25 min). You can enter the time yourself: *Settings → Learned models →
+  Appliance program registers*.
+- **A Samsung washer** is given the time it should be done, to the minute. It decides itself when to begin.
+- **The start did not work:** the card shows the reason from the machine. If the machine has not answered within 3 minutes, the
+  card says so and the start is forgotten.
+- To hide the controls on a card: *Show program and start controls* in the card editor (`show_controls: false`).
+- Power Controller never starts, moves or stops a program by itself.
+
 ---
 
 ## 9. Prices
@@ -1179,6 +1233,9 @@ as triggered by Power Controller. In the logbook of the whole house a command ca
 | `power_controller.thermal_model` | reset, set, freeze or unfreeze a zone's thermal model |
 | `power_controller.hotwater_model` | the same for a water heater's model |
 | `power_controller.appliance_program` | set a program's energy / duration, give it your own name, delete it or reset the register |
+| `power_controller.appliance_start` | start a dishwasher, washer or dryer: a saved `button`, or `program` with `when` (`now`, `cheapest`, `start_at`, `finish_at`), `time`, `done_by`, `awake_only` and `options` |
+| `power_controller.appliance_command` | `stop` (also cancels a waiting start), `pause` or `resume` the machine |
+| `power_controller.appliance_button` | `save` or `delete` a start button on the machine's card |
 | `power_controller.test_notification` | send a test message to all receivers |
 | `power_controller.ev_manual` | an **uncommitted** EV charger: `start`, `stop`, `pause`, `resume` or `set_current` (`current_a`) |
 
@@ -1201,6 +1258,10 @@ as triggered by Power Controller. In the logbook of the whole house a command ca
 # Back home: clear the trip
 - action: power_controller.clear_time
   data: {which: both}
+
+# The dishwasher: done at 06:00, e.g. from a button in the kitchen
+- action: power_controller.appliance_start
+  data: {device_id: Dishwasher, program: Super 60, when: finish_at, time: "06:00"}
 ```
 
 ---
@@ -1286,7 +1347,8 @@ comes when that hour ends.
 
 **What does Power Controller send to my devices?** Heaters: the setpoint, and – if set on the device –
 the mode and fan while committed. Water heaters and switches: on / off or setpoint. EV chargers:
-Charge Control on / off and a charging profile (current) on the running session. Appliances: nothing.
+Charge Control on / off and a charging profile (current) on the running session. Dishwasher, washer and dryer: only what
+you start, change or stop on the card or in your own automations. Other appliances: nothing.
 
 **Where are the logs?** *Settings → System → Logs*, filter `power_controller`. Include them when you
 report a problem.

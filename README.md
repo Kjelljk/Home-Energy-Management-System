@@ -30,8 +30,10 @@ Energy this hour is integrated from the grid power (or your own hourly utility m
 restart and every hour. Optional **notifications** (to the phones you choose on the panel) report
 errors and early warnings with action buttons.
 
-**Household appliances** (dishwasher, oven, washer) are read only: a delayed start or a running
-program is added to the plan as a fixed load, using an energy register learned per program.
+**Household appliances** (dishwasher, oven, washer): a delayed start or a running program is added to the
+plan as a fixed load, using an energy register learned per program. A Home Connect dishwasher, washer or
+dryer and a Samsung washer or dryer (LocalThings) can also be **started from the card** – now, at a time you
+choose or in the cheapest hours. Power Controller never starts a machine by itself.
 
 A fourth background part learns the thermal behaviour of each room, tracks the legionella cycle,
 records **plan vs. actual** and runs the **Norgespris vs. spot** shadow evaluation.
@@ -100,8 +102,12 @@ records **plan vs. actual** and runs the **Norgespris vs. spot** shadow evaluati
   until you have confirmed it.
 - **Booking calendar** (2.25.0, optional): for a house used now and then, the stays in a calendar set
   Away / Home, with pre-heating for each arrival and eco between stays that are close together.
-- **Household appliances** (dishwasher, washer, oven) are read only: a learned energy register per
-  program – for washers per program **and temperature**. **Simple appliances** (coffee maker,
+- **Household appliances** (dishwasher, washer, oven) have a learned energy register per program – for washers
+  per program **and temperature**. Choose only the device; the entities are found automatically.
+- **Dishwasher and washer card** (2.31.0): program, options, energy, time and cost; start *now*, in the *cheapest*
+  hours (only while someone is home and awake, if you like) or at a *picked time*; your own start buttons, such as
+  *Super 60 · done 06:00*.
+- **Simple appliances** (coffee maker,
   kettle) only need power, energy per run and runs per day; a short run does not trigger the
   capacity protection.
 - **All controllable devices are included.** Devices that are *not committed* (not controlled) are

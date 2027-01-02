@@ -29,7 +29,7 @@ def _install_stubs() -> None:
 
     vol.Required = type("Required", (_Key,), {})
     vol.Optional = type("Optional", (_Key,), {})
-    vol.Schema = lambda schema, *a, **k: schema
+    vol.Schema = type("Schema", (dict,), {"schema": property(lambda self: self)})
     vol.In = lambda x: x
     vol.All = lambda *a: a
     vol.Coerce = lambda t: t
@@ -62,6 +62,8 @@ def _install_stubs() -> None:
     ce.ConfigFlowResult = dict
     core = types.ModuleType("homeassistant.core")
     core.callback = lambda f: f
+    flow_mod = types.ModuleType("homeassistant.data_entry_flow")
+    flow_mod.section = type("section", (), {"__init__": lambda self, schema, options=None: self.__dict__.update(schema=schema, options=options)})
     helpers = types.ModuleType("homeassistant.helpers")
     sel = types.ModuleType("homeassistant.helpers.selector")
     for name in ("EntitySelector", "NumberSelector", "SelectSelector", "TextSelector", "DateSelector", "DeviceSelector"):
@@ -85,7 +87,7 @@ def _install_stubs() -> None:
     helpers.selector = sel
     sys.modules.update({
         "homeassistant": ha, "homeassistant.config_entries": ce, "homeassistant.core": core,
-        "homeassistant.helpers": helpers, "homeassistant.helpers.selector": sel,
+        "homeassistant.helpers": helpers, "homeassistant.data_entry_flow": flow_mod, "homeassistant.helpers.selector": sel,
     })
 
 
