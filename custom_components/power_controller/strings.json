@@ -23,13 +23,13 @@
           "zone_area_m2": "Zone Floor Area [m²]",
           "insulation_class": "Building Insulation Class",
           "object_type": "Object or Zone Type",
-          "oa_delay_5_min": "Overload acceptance: time at 5 % overload [min]",
-          "oa_delay_20_min": "Overload acceptance: time at 20 % overload [min]",
-          "oa_ramp_5_min": "Ramp-down after 5 % overload [min]",
-          "oa_ramp_20_min": "Ramp-down after 20 % overload [min]",
-          "oa_recover_fast_min": "Recovery time below 80 % load [min]",
+          "oa_delay_5_min": "Acceptance time at 5 % overload [min]",
+          "oa_delay_20_min": "Acceptance time at 20 % overload [min]",
+          "oa_ramp_5_min": "Ramp-down time at 5 % overload [min]",
+          "oa_ramp_20_min": "Ramp-down time at 20 % overload [min]",
+          "oa_recover_fast_min": "Recovery time at 80 % load or less [min]",
           "oa_recover_slow_min": "Recovery time at 100 % load [min]",
-          "oa_hard_ratio": "Immediate limit at overload ratio [× rated]",
+          "oa_hard_ratio": "Immediate limit from [× fuse size]",
           "voltage_l1_l2_sensor": "Voltage L1-L2 (optional, for history)",
           "voltage_l2_l3_sensor": "Voltage L2-L3 (optional, for history)",
           "voltage_l3_l1_sensor": "Voltage L3-L1 (optional, for history)",
@@ -43,6 +43,15 @@
           "grid_system": "Grid system (230 V IT three-phase, or single-phase L1-L2)",
           "residence_type": "How the house is used: primary residence, or a cabin / part-time house",
           "other_heat": "Other heat source in the room, e.g. a fireplace (Power Controller must not mistake its heat for the heaters')"
+        },
+        "data_description": {
+          "oa_delay_5_min": "How long a phase may stay at 1.05 × your main fuse before anything is turned down (26.25 A with a 25 A fuse). Breaker type B, C or D: 8. Strict breaker (K, Z): 2. Screw fuse gG: 20. The manual, section 5.7, explains all seven fields.",
+          "oa_delay_20_min": "The same at 1.2 × your main fuse (30 A with a 25 A fuse), and for every larger overload up to the immediate limit. Breaker type B, C or D: 0.8. Strict breaker (K, Z): 0.4. Screw fuse gG: 15.",
+          "oa_ramp_5_min": "Starts when the acceptance time is used up: how long the limit takes from the overload level down to the fuse size. The fuse is still overloaded meanwhile. Breaker type B, C or D: 3. Strict breaker (K, Z): 0.5. Screw fuse gG: 10.",
+          "oa_ramp_20_min": "The same for an overload of 20 % or more. Breaker type B, C or D: 0.5. Strict breaker (K, Z): 0.5. Screw fuse gG: 5.",
+          "oa_recover_fast_min": "After an overload: how long until the full acceptance time is available again when the phase is at 80 % of the fuse size or less. 20 suits most fuses and breakers.",
+          "oa_recover_slow_min": "The same when the phase is right at the fuse size, where a fuse hardly cools. 60 suits most fuses and breakers.",
+          "oa_hard_ratio": "An overload this large is never tolerated: the limit goes straight to the fuse size. 1.25 means 31.25 A with a 25 A fuse. Breaker type B, C or D: 1.25. Strict breaker (K, Z): 1.2. Screw fuse gG: 1.25."
         }
       },
       "thermal_zone": {
@@ -114,22 +123,13 @@
           "ev_climate_time_left_sensor": "Car's climate: time remaining [min] (sensor, optional)",
           "ev_car_current_limit_entity": "Car's current limiter [A] (number entity, optional)",
           "ev_current_sensor": "Measured charging current [A] (optional – used when there is no power sensor)",
-          "appliance_device": "Device (e.g. from Home Connect Alt) – entities are found automatically",
+          "appliance_device": "Device – Power Controller finds its entities",
           "appliance_default_kwh": "Energy per run until learned [kWh]",
           "simple_run_kwh": "Energy per run [kWh]",
           "simple_runs_per_day": "Expected runs per day",
           "simple_state_entity": "On while it runs – only used without a power sensor (binary sensor or switch, optional)",
           "appliance_default_duration_h": "Duration per run until learned [h]",
-          "appl_operation_state": "Operation state sensor (override)",
-          "appl_active_program": "Active program (override)",
-          "appl_temperature": "Washing temperature, select or sensor (override)",
-          "appl_selected_program": "Selected program (override)",
-          "appl_start_in": "Start in / start time – relative, e.g. 17:42 = in 17 h 42 min (override)",
-          "appl_finish_at": "Finish at – timestamp (override)",
-          "appl_remaining": "Remaining program time (override)",
-          "appl_progress": "Program progress, percent (override)",
-          "appliance_running_states": "Extra state values meaning running (comma separated, optional)",
-          "appliance_delayed_states": "Extra state values meaning delayed start (comma separated, optional)",
+          "appliance_may_pause": "May be paused by the limiter",
           "pipe_temp_sensor": "Pipe heating: pipe temperature sensor (optional – then a thermostat switches the cable)",
           "pipe_outdoor_sensor": "Pipe heating: outdoor temperature at the pipe (optional – else the hub's weather entity or outdoor sensor, the colder one)",
           "pipe_on_c": "Pipe heating: switch on below [°C] (with a pipe sensor)",
@@ -153,7 +153,27 @@
           "eco_temp_entity": "The lowered temperature, measured by the same sensor as comfort.",
           "enable_pi_governor": "For a heat pump that measures at the indoor unit, where the reading is often wrong, e.g. while defrosting. Power Controller adjusts the setpoint until the temperature sensor above reaches the target. Not for floor heating with a floor sensor.",
           "pipe_max_switch_hour": "Spares the relay. Counts switchings by the plan or the thermostat, on and off as one each. When the grid limiter (capacity step, fuse) switches the cable off and on again, that is not counted.",
-          "pipe_max_switch_day": "As above, for the last 24 hours. With 10 the cable heats in at most 5 planned periods a day."
+          "pipe_max_switch_day": "As above, for the last 24 hours. With 10 the cable heats in at most 5 planned periods a day.",
+          "appliance_device": "A dishwasher, washer or dryer from Home Assistant's own Home Connect integration, or a Samsung washer or dryer from LocalThings, can also be started from its card. Other machines are only read.",
+          "appliance_may_pause": "When the main fuse is overloaded or the hour's energy runs short, a running program is paused, and it goes on when there is room. The order is the distribution priority: lowest first, highest last. Only for a machine chosen above that has a pause in Home Assistant, with remote start or Smart Control on."
+        },
+        "sections": {
+          "other_machine": {
+            "name": "Only for machines Power Controller does not know",
+            "description": "Leave this empty for Home Connect machines and for Samsung machines in LocalThings: the device above is enough, and these fields are not used. For other machines, choose the entities that were not found by themselves.",
+            "data": {
+              "appl_operation_state": "Operation state sensor",
+              "appl_active_program": "Active program",
+              "appl_temperature": "Washing temperature, select or sensor",
+              "appl_selected_program": "Selected program",
+              "appl_start_in": "Start in / start time – relative, e.g. 17:42 = in 17 h 42 min",
+              "appl_finish_at": "Finish at – timestamp",
+              "appl_remaining": "Remaining program time",
+              "appl_progress": "Program progress, percent",
+              "appliance_running_states": "Extra state values meaning running (comma separated, optional)",
+              "appliance_delayed_states": "Extra state values meaning delayed start (comma separated, optional)"
+            }
+          }
         }
       }
     },
@@ -230,22 +250,13 @@
           "ev_climate_time_left_sensor": "Car's climate: time remaining [min] (sensor, optional)",
           "ev_car_current_limit_entity": "Car's current limiter [A] (number entity, optional)",
           "ev_current_sensor": "Measured charging current [A] (optional – used when there is no power sensor)",
-          "appliance_device": "Device (e.g. from Home Connect Alt) – entities are found automatically",
+          "appliance_device": "Device – Power Controller finds its entities",
           "appliance_default_kwh": "Energy per run until learned [kWh]",
           "simple_run_kwh": "Energy per run [kWh]",
           "simple_runs_per_day": "Expected runs per day",
           "simple_state_entity": "On while it runs – only used without a power sensor (binary sensor or switch, optional)",
           "appliance_default_duration_h": "Duration per run until learned [h]",
-          "appl_operation_state": "Operation state sensor (override)",
-          "appl_active_program": "Active program (override)",
-          "appl_temperature": "Washing temperature, select or sensor (override)",
-          "appl_selected_program": "Selected program (override)",
-          "appl_start_in": "Start in / start time – relative, e.g. 17:42 = in 17 h 42 min (override)",
-          "appl_finish_at": "Finish at – timestamp (override)",
-          "appl_remaining": "Remaining program time (override)",
-          "appl_progress": "Program progress, percent (override)",
-          "appliance_running_states": "Extra state values meaning running (comma separated, optional)",
-          "appliance_delayed_states": "Extra state values meaning delayed start (comma separated, optional)",
+          "appliance_may_pause": "May be paused by the limiter",
           "pipe_temp_sensor": "Pipe heating: pipe temperature sensor (optional – then a thermostat switches the cable)",
           "pipe_outdoor_sensor": "Pipe heating: outdoor temperature at the pipe (optional – else the hub's weather entity or outdoor sensor, the colder one)",
           "pipe_on_c": "Pipe heating: switch on below [°C] (with a pipe sensor)",
@@ -270,7 +281,27 @@
           "eco_temp_entity": "The lowered temperature, measured by the same sensor as comfort.",
           "enable_pi_governor": "For a heat pump that measures at the indoor unit, where the reading is often wrong, e.g. while defrosting. Power Controller adjusts the setpoint until the temperature sensor above reaches the target. Not for floor heating with a floor sensor.",
           "pipe_max_switch_hour": "Spares the relay. Counts switchings by the plan or the thermostat, on and off as one each. When the grid limiter (capacity step, fuse) switches the cable off and on again, that is not counted.",
-          "pipe_max_switch_day": "As above, for the last 24 hours. With 10 the cable heats in at most 5 planned periods a day."
+          "pipe_max_switch_day": "As above, for the last 24 hours. With 10 the cable heats in at most 5 planned periods a day.",
+          "appliance_device": "A dishwasher, washer or dryer from Home Assistant's own Home Connect integration, or a Samsung washer or dryer from LocalThings, can also be started from its card. Other machines are only read.",
+          "appliance_may_pause": "When the main fuse is overloaded or the hour's energy runs short, a running program is paused, and it goes on when there is room. The order is the distribution priority: lowest first, highest last. Only for a machine chosen above that has a pause in Home Assistant, with remote start or Smart Control on."
+        },
+        "sections": {
+          "other_machine": {
+            "name": "Only for machines Power Controller does not know",
+            "description": "Leave this empty for Home Connect machines and for Samsung machines in LocalThings: the device above is enough, and these fields are not used. For other machines, choose the entities that were not found by themselves.",
+            "data": {
+              "appl_operation_state": "Operation state sensor",
+              "appl_active_program": "Active program",
+              "appl_temperature": "Washing temperature, select or sensor",
+              "appl_selected_program": "Selected program",
+              "appl_start_in": "Start in / start time – relative, e.g. 17:42 = in 17 h 42 min",
+              "appl_finish_at": "Finish at – timestamp",
+              "appl_remaining": "Remaining program time",
+              "appl_progress": "Program progress, percent",
+              "appliance_running_states": "Extra state values meaning running (comma separated, optional)",
+              "appliance_delayed_states": "Extra state values meaning delayed start (comma separated, optional)"
+            }
+          }
         }
       },
       "hub_settings": {
@@ -294,13 +325,13 @@
           "zone_area_m2": "Zone Floor Area [m²]",
           "insulation_class": "Building Insulation Class",
           "object_type": "Object or Zone Type",
-          "oa_delay_5_min": "Overload acceptance: time at 5 % overload [min]",
-          "oa_delay_20_min": "Overload acceptance: time at 20 % overload [min]",
-          "oa_ramp_5_min": "Ramp-down after 5 % overload [min]",
-          "oa_ramp_20_min": "Ramp-down after 20 % overload [min]",
-          "oa_recover_fast_min": "Recovery time below 80 % load [min]",
+          "oa_delay_5_min": "Acceptance time at 5 % overload [min]",
+          "oa_delay_20_min": "Acceptance time at 20 % overload [min]",
+          "oa_ramp_5_min": "Ramp-down time at 5 % overload [min]",
+          "oa_ramp_20_min": "Ramp-down time at 20 % overload [min]",
+          "oa_recover_fast_min": "Recovery time at 80 % load or less [min]",
           "oa_recover_slow_min": "Recovery time at 100 % load [min]",
-          "oa_hard_ratio": "Immediate limit at overload ratio [× rated]",
+          "oa_hard_ratio": "Immediate limit from [× fuse size]",
           "voltage_l1_l2_sensor": "Voltage L1-L2 (optional, for history)",
           "voltage_l2_l3_sensor": "Voltage L2-L3 (optional, for history)",
           "voltage_l3_l1_sensor": "Voltage L3-L1 (optional, for history)",
@@ -315,7 +346,16 @@
           "residence_type": "How the house is used: primary residence, or a cabin / part-time house",
           "other_heat": "Other heat source in the room, e.g. a fireplace (Power Controller must not mistake its heat for the heaters')"
         },
-        "description": "{current}\n\nFields marked optional can be left empty."
+        "description": "{current}\n\nFields marked optional can be left empty.",
+        "data_description": {
+          "oa_delay_5_min": "How long a phase may stay at 1.05 × your main fuse before anything is turned down (26.25 A with a 25 A fuse). Breaker type B, C or D: 8. Strict breaker (K, Z): 2. Screw fuse gG: 20. The manual, section 5.7, explains all seven fields.",
+          "oa_delay_20_min": "The same at 1.2 × your main fuse (30 A with a 25 A fuse), and for every larger overload up to the immediate limit. Breaker type B, C or D: 0.8. Strict breaker (K, Z): 0.4. Screw fuse gG: 15.",
+          "oa_ramp_5_min": "Starts when the acceptance time is used up: how long the limit takes from the overload level down to the fuse size. The fuse is still overloaded meanwhile. Breaker type B, C or D: 3. Strict breaker (K, Z): 0.5. Screw fuse gG: 10.",
+          "oa_ramp_20_min": "The same for an overload of 20 % or more. Breaker type B, C or D: 0.5. Strict breaker (K, Z): 0.5. Screw fuse gG: 5.",
+          "oa_recover_fast_min": "After an overload: how long until the full acceptance time is available again when the phase is at 80 % of the fuse size or less. 20 suits most fuses and breakers.",
+          "oa_recover_slow_min": "The same when the phase is right at the fuse size, where a fuse hardly cools. 60 suits most fuses and breakers.",
+          "oa_hard_ratio": "An overload this large is never tolerated: the limit goes straight to the fuse size. 1.25 means 31.25 A with a 25 A fuse. Breaker type B, C or D: 1.25. Strict breaker (K, Z): 1.2. Screw fuse gG: 1.25."
+        }
       },
       "grid_tariff": {
         "title": "Grid tariff",

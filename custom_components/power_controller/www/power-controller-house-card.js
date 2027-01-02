@@ -16,7 +16,7 @@
  *   show_plan: true         # the plan for the next 24 h
  * A visual editor is included (2.25.3).
  */
-const PCH_VERSION = "2.30.2";
+const PCH_VERSION = "2.31.0";
 const PCH_MODE = {
   Home: ["mdi:home", "Home", "Normal comfort by the house schedule."],
   Away: ["mdi:home-lock", "Away", "Out of town: heating at the out-of-town temperature, no hot water for comfort."],
@@ -109,10 +109,13 @@ class PowerControllerHouseCard extends HTMLElement {
     this._bind(d);
   }
 
+  /* 2.30.3: a value opens Home Assistant's own dialog (history) for the entity it comes from */
+  _mi(id) { return id && this._hass?.states?.[id] ? ` data-mi="${pchEsc(id)}" role="button" tabindex="0" title="Show history"` : ""; }
+
   _infoHtml(d) {
     const lines = d.status || [];
     if (!lines.length) return "";
-    return `<div class="sec info">${lines.map((x) => `<div class="ln ${pchEsc(x.level)}" style="--lc:${PCH_LEVEL[x.level] || PCH_LEVEL.info}">
+    return `<div class="sec info"${this._mi(d.entities?.status_text)}>${lines.map((x) => `<div class="ln ${pchEsc(x.level)}" style="--lc:${PCH_LEVEL[x.level] || PCH_LEVEL.info}">
       <ha-icon icon="${pchEsc(x.icon || "mdi:information-outline")}"></ha-icon><span>${pchEsc(x.text)}</span></div>`).join("")}</div>`;
   }
 
@@ -131,7 +134,7 @@ class PowerControllerHouseCard extends HTMLElement {
     const bk = d.booking && d.booking.read ? `<div class="hint">${d.booking.override ? `Changed by hand – the booking calendar takes over again at the next arrival or departure.
       <button type="button" class="rel" data-release>Follow the calendar again</button>` : "Mode follows the booking calendar."}</div>` : "";
     return `<div class="sec"><div class="lbl">Mode</div><div class="opts">${mode}</div>${bk}</div>
-      <div class="sec"><div class="lbl">Occupancy <small>${away ? "ignored while Away" : `now ${pchEsc(eff)} · schedule ${pchEsc(sch)}${d.presence_source === "schedule" ? " · follows the schedule" : d.presence_source === "input" ? " · from presence" : ""}`}</small></div>
+      <div class="sec"><div class="lbl">Occupancy <small${this._mi(d.entities?.occupancy)}>${away ? "ignored while Away" : `now ${pchEsc(eff)} · schedule ${pchEsc(sch)}${d.presence_source === "schedule" ? " · follows the schedule" : d.presence_source === "input" ? " · from presence" : ""}`}</small></div>
         <div class="opts">${occ}</div></div>`;
   }
 
@@ -189,12 +192,12 @@ class PowerControllerHouseCard extends HTMLElement {
       <div class="axis"><span>${pchHM(start)}</span><span>${pchHM(new Date(start.getTime() + Math.floor(occ.length / 2) * 3600e3))}</span><span>${pchHM(new Date(start.getTime() + occ.length * 3600e3))}</span></div>` : "";
     const up = (p.upcoming || []).map((x) => {
       const a = new Date(x.start), z = new Date(x.end);
-      return `<div class="row"><span class="tag ${x.running ? "ok" : "mut"}">${x.running ? "Now" : pchHM(a)}</span><div class="rw"><b>${pchEsc(x.name)}</b>
+      return `<div class="row"${this._mi(x.entity)}><span class="tag ${x.running ? "ok" : "mut"}">${x.running ? "Now" : pchHM(a)}</span><div class="rw"><b>${pchEsc(x.name)}</b>
         <small>${x.running ? `until ${pchHM(z)}` : `${pchDay(a)} ${pchHM(a)}–${pchHM(z)}`}${x.kwh ? ` · ${x.kwh.toFixed(1)} kWh` : ""}</small></div></div>`;
     }).join("");
     const unmet = Object.entries(p.unmet || {});
     return `<div class="sec"><div class="lbl">Plan · next ${p.hours || 24} h <small>${p.solved ? `made ${pchHM(new Date(p.solved))}` : ""}</small></div>
-      <div class="tot"><div><b>${(p.kwh ?? 0).toFixed(1)}</b><small>kWh planned</small></div><div><b>${(p.nok ?? 0).toFixed(0)}</b><small>NOK estimated</small></div></div>
+      <div class="tot"><div${this._mi(d.entities?.total_plan)}><b>${(p.kwh ?? 0).toFixed(1)}</b><small>kWh planned</small></div><div><b>${(p.nok ?? 0).toFixed(0)}</b><small>NOK estimated</small></div></div>
       ${cats.map((x) => `<div class="cat"><span>${pchEsc(x.name)}</span><div class="bar"><i style="width:${(x.kwh / max) * 100}%;background:${PCH_CAT[x.name] || "var(--primary-color)"}"></i></div><span class="num">${x.kwh.toFixed(1)} kWh</span></div>`).join("")}
       ${strip}
       ${unmet.length ? `<div class="err">${unmet.map(([n, v]) => `${pchEsc(n)}: ${v} kWh cannot be planned in time`).join("<br>")}</div>` : ""}
@@ -203,6 +206,11 @@ class PowerControllerHouseCard extends HTMLElement {
 
   _bind(d) {
     const r = this.shadowRoot, e = d.entities || {};
+    r.querySelectorAll("[data-mi]").forEach((el) => {
+      const open = () => this.dispatchEvent(new CustomEvent("hass-more-info", { detail: { entityId: el.dataset.mi }, bubbles: true, composed: true }));
+      el.addEventListener("click", open);
+      el.addEventListener("keydown", (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); open(); } });
+    });
     r.querySelectorAll("[data-mode]").forEach((b) => b.addEventListener("click", () => {
       if (b.getAttribute("aria-pressed") === "true") return;
       r.querySelectorAll("[data-mode]").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
@@ -231,6 +239,7 @@ class PowerControllerHouseCard extends HTMLElement {
     return `<style>
       ha-card{padding:16px 16px 8px;overflow:hidden}
       .pad{padding:4px 0 8px}
+      [data-mi]{cursor:pointer}[data-mi]:focus-visible{outline:2px solid var(--primary-color);outline-offset:2px;border-radius:6px}
       .hd{display:flex;align-items:center;margin-bottom:6px}
       .t{font-size:18px;font-weight:500}
       .sec{padding:10px 0;border-top:1px solid var(--divider-color)}.sec:first-of-type{border-top:0}

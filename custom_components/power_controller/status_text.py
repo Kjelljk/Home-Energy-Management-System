@@ -79,7 +79,7 @@ def fmt_kw(kw: float) -> str:
 
 def build_status(facts: dict, now: datetime) -> list[dict]:
     """``facts`` (all keys optional):
-    safe_mode, limiting (bool), step_pending_kw, mode ('Home'|'Away'|'Arriving'), arrival (datetime),
+    safe_mode, limiting (False | 'fuse' | 'hour'), step_pending_kw, mode ('Home'|'Away'|'Arriving'), arrival (datetime),
     evs [{name, charging, kw, plugged, finish, next_start, target_reached}],
     appliances [{name, state_class, program, start_at, finish_at}],
     simple [{name, running, remaining_min}], hotwater [{name, safe_mode, legionella_due}],
@@ -97,7 +97,9 @@ def build_status(facts: dict, now: datetime) -> list[dict]:
             add("mdi:water-boiler-alert", f"{hw['name']}: manglar temperaturmåling – varmar opp for tryggleiks skuld.", "alarm")
         elif hw.get("legionella_due"):               # 2.30.0
             add("mdi:shield-alert", f"{hw['name']}: legionellasyklusen er ikkje fullført – vent med å bruke varmtvatn.", "alarm")
-    if facts.get("limiting"):
+    if facts.get("limiting") == "fuse":               # 2.31.0: the fuse is not the capacity step
+        add("mdi:gauge-full", "Ein fase på hovudsikringa er overbelasta – forbruket blir redusert no.", "alarm")
+    elif facts.get("limiting"):
         add("mdi:gauge-full", "Effekten er avgrensa for å halde seg innanfor kapasitetstrinnet – oppvarming og lading "
                               "er redusert no.", "alarm")
     if facts.get("step_pending_kw"):
@@ -125,7 +127,11 @@ def build_status(facts: dict, now: datetime) -> list[dict]:
         p = f" ({prog})" if prog else ""
         cls = ap.get("state_class")
         fin, start = ap.get("finish_at"), ap.get("start_at")
-        if cls == "running":
+        if cls == "running" and ap.get("held"):           # 2.31.0: the limiter's pause
+            add("mdi:washing-machine", f"{name} er sett på pause{p} – held fram når det er ledig kapasitet.")
+        elif cls == "running" and ap.get("paused"):
+            add("mdi:washing-machine", f"{name} står på pause{p}.")
+        elif cls == "running":
             when = f" – ferdig om {fmt_duration((fin - now).total_seconds() / 3600)} ({fmt_at(fin, now)})" if fin and fin > now else ""
             add("mdi:washing-machine", f"{name} går{p}{when}.")
         elif cls == "delayed" and start:

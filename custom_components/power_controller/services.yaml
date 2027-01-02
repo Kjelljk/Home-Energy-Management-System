@@ -208,6 +208,135 @@ appliance_program:
           max: 24
           step: 0.05
 
+appliance_start:
+  name: Start Household Appliance
+  description: >-
+    Start a program on a dishwasher, washer or dryer, now or later. Remote start (Home Connect) or Smart Control
+    (Samsung) must be on at the machine. Power Controller never starts a machine by itself.
+  fields:
+    device_id:
+      name: Machine
+      required: true
+      description: The machine's name in Power Controller, or its config entry id.
+      example: Dishwasher
+      selector:
+        text:
+    button:
+      name: Start button
+      description: The name of a start button saved on the card. The other fields replace what the button holds.
+      example: Super 60 · done 06:00
+      selector:
+        text:
+    program:
+      name: Program
+      description: The program's name on the card, or its key from the machine. Empty = the program chosen on the machine.
+      example: Super 60
+      selector:
+        text:
+    when:
+      name: When
+      description: Now, in the cheapest hours, at a start time, or so that it is done at a time.
+      selector:
+        select:
+          options: ["now", "cheapest", "start_at", "finish_at"]
+    time:
+      name: Time
+      description: The start time for start_at, or the finish time for finish_at. The next time the clock shows it.
+      selector:
+        time:
+    done_by:
+      name: Done by
+      description: "For cheapest: the program must be finished by this time. Empty = within 24 hours."
+      selector:
+        time:
+    awake_only:
+      name: Only while someone is home and awake
+      description: "For cheapest: run only in hours when the occupancy schedule says that someone is home and awake. On when left out."
+      selector:
+        boolean:
+    options:
+      name: Options
+      description: "Choices for the program by name, e.g. temperature, spin, or Vario speed +: true."
+      example: '{"temperature": "40", "spin": "1400"}'
+      selector:
+        object:
+
+appliance_command:
+  name: Stop, Pause or Resume Household Appliance
+  description: Stop the program or cancel a waiting start, or pause and resume it when the machine has those buttons.
+  fields:
+    device_id:
+      name: Machine
+      required: true
+      description: The machine's name in Power Controller, or its config entry id.
+      example: Dishwasher
+      selector:
+        text:
+    action:
+      name: Action
+      required: true
+      selector:
+        select:
+          options: ["stop", "pause", "resume"]
+
+appliance_button:
+  name: Save or Delete a Start Button
+  description: The start buttons on a machine's card. A saved button starts its program with one tap.
+  fields:
+    device_id:
+      name: Machine
+      required: true
+      description: The machine's name in Power Controller, or its config entry id.
+      example: Dishwasher
+      selector:
+        text:
+    action:
+      name: Action
+      required: true
+      selector:
+        select:
+          options: ["save", "delete"]
+    name:
+      name: Name
+      required: true
+      description: The text on the button. Saving with a name that exists replaces that button.
+      example: Super 60 · done 06:00
+      selector:
+        text:
+    program:
+      name: Program
+      description: The program's name on the card, or its key from the machine. Empty = the program chosen on the machine.
+      example: Super 60
+      selector:
+        text:
+    when:
+      name: When
+      description: Now, in the cheapest hours, at a start time, or so that it is done at a time.
+      selector:
+        select:
+          options: ["now", "cheapest", "start_at", "finish_at"]
+    time:
+      name: Time
+      description: The start time for start_at, or the finish time for finish_at. The next time the clock shows it.
+      selector:
+        time:
+    done_by:
+      name: Done by
+      description: "For cheapest: the program must be finished by this time. Empty = within 24 hours."
+      selector:
+        time:
+    awake_only:
+      name: Only while someone is home and awake
+      description: "For cheapest: run only in hours when the occupancy schedule says that someone is home and awake. On when left out."
+      selector:
+        boolean:
+    options:
+      name: Options
+      description: "Choices for the program by name, e.g. temperature, spin, or Vario speed +: true."
+      example: '{"temperature": "40", "spin": "1400"}'
+      selector:
+        object:
+
 ev_manual:
   name: EV Charger Manual Control
   description: >-

@@ -62,6 +62,7 @@ EVENTS: dict[str, tuple[str, str]] = {
     "water_unmet": (LEVEL_WARNING, "Hot water below its minimum temperature"),
     "no_response": (LEVEL_ERROR, "Heater does not respond – no power"),
     "tank_stops": (LEVEL_WARNING, "Water heater stops below its target"),               # 2.30.1
+    "appliance_stuck": (LEVEL_ERROR, "A paused program does not go on"),                 # 2.31.0
 }
 
 # 2.23.0: kinds that get a "back to normal" message when they clear -> (title, message)
@@ -78,6 +79,7 @@ RECOVERY_TEXT: dict[str, tuple[str, str]] = {
     "room_behind": ("Room temperature reached", "The room is close to its target temperature again."),
     "water_unmet": ("Hot water back", "The water is above its minimum temperature again."),
     "no_response": ("Heater works again", "The heater draws power again, or does not need to heat."),
+    "appliance_stuck": ("Program not paused any more", "The program runs again, or it is over."),
     "pipe_frost": ("Water pipe heated again", "The pipe heating cable is on again, or the pipe is above its critical temperature."),
 }
 
@@ -128,6 +130,7 @@ EVENT_STYLE: dict[str, tuple[str, str]] = {      # kind -> (category, icon overr
     "water_unmet": (CAT_IRREGULAR, "mdi:water-thermometer"),
     "no_response": (CAT_ERROR, "mdi:radiator-off"),
     "tank_stops": (CAT_IRREGULAR, "mdi:water-thermometer"),
+    "appliance_stuck": (CAT_ERROR, "mdi:washing-machine-alert"),
 }
 
 

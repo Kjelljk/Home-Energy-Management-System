@@ -30,6 +30,9 @@ from .const import (
     SERVICE_BOOKING_RELEASE,
     SERVICE_CLEAR_TIME,
     SERVICE_SET_HOME_OFFICE,
+    SERVICE_APPLIANCE_BUTTON,
+    SERVICE_APPLIANCE_COMMAND,
+    SERVICE_APPLIANCE_START,
     SERVICE_EV_MANUAL,
     SERVICE_THERMAL_MODEL,
     SERVICE_TEST_NOTIFICATION,
@@ -133,6 +136,32 @@ def _register_websocket(hass: HomeAssistant) -> None:
         connection.send_result(msg["id"], coordinator.house_payload())
 
     websocket_api.async_register_command(hass, ws_house)
+
+    @websocket_api.websocket_command({
+        vol.Required("type"): "power_controller/appliance_preview",
+        vol.Required("device_id"): str,
+        vol.Optional("program"): vol.Any(str, None),
+        vol.Optional("when"): vol.In(["now", "cheapest", "start_at", "finish_at"]),
+        vol.Optional("time"): vol.Any(str, None),
+        vol.Optional("done_by"): vol.Any(str, None),
+        vol.Optional("awake_only"): bool,
+        vol.Optional("options"): dict,
+    })
+    @callback
+    def ws_appliance_preview(hass: HomeAssistant, connection, msg: dict) -> None:
+        """2.31.0: when a dishwasher / washer would run and what it costs. Sends nothing to the machine."""
+        coordinator = get_hub_coordinator(hass)
+        if coordinator is None:
+            connection.send_error(msg["id"], "not_loaded", "Power Controller hub is not loaded")
+            return
+        try:
+            result = coordinator.appliance_preview(msg["device_id"], {k: v for k, v in msg.items() if k not in ("id", "type", "device_id")})
+        except ValueError as err:
+            connection.send_error(msg["id"], "invalid", str(err))
+            return
+        connection.send_result(msg["id"], result)
+
+    websocket_api.async_register_command(hass, ws_appliance_preview)
 
     @websocket_api.require_admin
     @websocket_api.websocket_command({
@@ -710,6 +739,42 @@ def _register_services(hass: HomeAssistant) -> None:
             vol.Optional("kwh"): vol.All(vol.Coerce(float), vol.Range(min=0, max=50)),
             vol.Optional("duration_h"): vol.All(vol.Coerce(float), vol.Range(min=0.05, max=24)),
         }),
+    )
+
+    def appliance_handler(run):
+        """2.31.0: the actions that start and stop a household appliance. The user gets the reason when it is refused."""
+        async def handle(call: ServiceCall) -> None:
+            coordinator = get_hub_coordinator(hass)
+            if coordinator is None:
+                raise ServiceValidationError("Power Controller hub is not loaded")
+            try:
+                await run(coordinator, coordinator.appliance_id(call.data["device_id"]), dict(call.data))
+            except ValueError as err:
+                raise ServiceValidationError(str(err)) from err
+        return handle
+
+    clock = vol.All(cv.string, vol.Match(r"^([01]?\d|2[0-3]):[0-5]\d(:\d\d)?$"))
+    choices = {
+        vol.Optional("program"): cv.string,
+        vol.Optional("when"): vol.In(["now", "cheapest", "start_at", "finish_at"]),
+        vol.Optional("time"): clock,
+        vol.Optional("done_by"): clock,
+        vol.Optional("awake_only"): cv.boolean,
+        vol.Optional("options"): dict,
+    }
+    hass.services.async_register(
+        DOMAIN, SERVICE_APPLIANCE_START, appliance_handler(lambda c, eid, d: c.async_appliance_start(eid, d)),
+        schema=vol.Schema({vol.Required("device_id"): cv.string, vol.Optional("button"): cv.string, **choices}),
+    )
+    hass.services.async_register(
+        DOMAIN, SERVICE_APPLIANCE_COMMAND, appliance_handler(lambda c, eid, d: c.async_appliance_command(eid, d["action"])),
+        schema=vol.Schema({vol.Required("device_id"): cv.string, vol.Required("action"): vol.In(["stop", "pause", "resume"])}),
+    )
+    hass.services.async_register(
+        DOMAIN, SERVICE_APPLIANCE_BUTTON,
+        appliance_handler(lambda c, eid, d: c.async_appliance_button(eid, d["action"], d["name"], d)),
+        schema=vol.Schema({vol.Required("device_id"): cv.string, vol.Required("action"): vol.In(["save", "delete"]),
+                           vol.Required("name"): cv.string, **choices}),
     )
 
     async def handle_ev_manual(call: ServiceCall) -> None:

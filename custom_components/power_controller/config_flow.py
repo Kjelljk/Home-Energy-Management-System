@@ -8,6 +8,7 @@ import voluptuous as vol
 
 from homeassistant.config_entries import ConfigEntry, ConfigFlow, ConfigFlowResult, OptionsFlow
 from homeassistant.core import callback
+from homeassistant.data_entry_flow import section
 from homeassistant.helpers import selector
 
 from .const import (
@@ -43,6 +44,7 @@ from .const import (
     CONF_EV_CURRENT_SENSOR,
     CONF_APPLIANCE_DEVICE,
     CONF_APPL_DEFAULT_KWH,
+    CONF_APPL_MAY_PAUSE,
     CONF_APPL_DEFAULT_H,
     CONF_SA_RUN_KWH,
     CONF_SA_RUNS_PER_DAY,
@@ -177,10 +179,21 @@ def _cleared(schema: vol.Schema, user_input: dict[str, Any]) -> dict[str, Any]:
     """Options flows: an optional field the user emptied is missing from user_input. Store it
     explicitly as None so it overrides the original value in entry.data."""
     out = dict(user_input)
-    for key in schema.schema:
+    for key, field in schema.schema.items():
         name = str(key)
-        if isinstance(key, vol.Optional) and name not in out:
+        if isinstance(field, section):
+            out.update(_cleared(field.schema, out.pop(name, None) or {}))
+        elif isinstance(key, vol.Optional) and name not in out:
             out[name] = None
+    return out
+
+
+def _flat(schema: vol.Schema, user_input: dict[str, Any]) -> dict[str, Any]:
+    """The fields of a collapsed section are stored like the other ones (2.31.0)."""
+    out = dict(user_input)
+    for key, field in schema.schema.items():
+        if isinstance(field, section):
+            out.update(out.pop(str(key), None) or {})
     return out
 
 
@@ -562,9 +575,13 @@ def _device_schema(
                 vol.Required(CONF_NOMINAL_POWER_KW, default=_dv(d, CONF_NOMINAL_POWER_KW, 2.0, float)): vol.Coerce(float),
                 vol.Required(CONF_APPL_DEFAULT_KWH, default=_dv(d, CONF_APPL_DEFAULT_KWH, 1.0, float)): vol.Coerce(float),
                 vol.Required(CONF_APPL_DEFAULT_H, default=_dv(d, CONF_APPL_DEFAULT_H, 2.0, float)): vol.Coerce(float),
-                **roles,
-                vol.Optional(CONF_APPL_RUNNING_STATES, default=d.get(CONF_APPL_RUNNING_STATES) or ""): str,
-                vol.Optional(CONF_APPL_DELAYED_STATES, default=d.get(CONF_APPL_DELAYED_STATES) or ""): str,
+                vol.Required(CONF_APPL_MAY_PAUSE, default=bool(d.get(CONF_APPL_MAY_PAUSE))): bool,      # 2.31.0
+                # 2.31.0: only for machines Power Controller does not know
+                vol.Required("other_machine"): section(vol.Schema({
+                    **roles,
+                    vol.Optional(CONF_APPL_RUNNING_STATES, default=d.get(CONF_APPL_RUNNING_STATES) or ""): str,
+                    vol.Optional(CONF_APPL_DELAYED_STATES, default=d.get(CONF_APPL_DELAYED_STATES) or ""): str,
+                }), {"collapsed": True}),
             }
         )
 
@@ -660,7 +677,7 @@ class PowerControllerConfigFlow(ConfigFlow, domain=DOMAIN):
             {"value": DeviceType.CLIMATE_HOTWATER.value, "label": "Climate (Hotwater)"},
             {"value": DeviceType.SWITCH.value, "label": "Switch"},
             {"value": DeviceType.PIPE_HEATING.value, "label": "Pipe heating (frost-protection cable on a switch)"},
-            {"value": DeviceType.APPLIANCE.value, "label": "Household appliance (read only – dishwasher, oven, washer)"},
+            {"value": DeviceType.APPLIANCE.value, "label": "Household appliance (dishwasher, washer, dryer, oven)"},
             {"value": DeviceType.SIMPLE_APPLIANCE.value, "label": "Simple appliance (read only – coffee maker, kettle, toaster)"},
             {"value": ENTRY_TYPE_ZONE, "label": "Thermal Zone (Thermodynamic Model)"},
         ]
@@ -688,7 +705,9 @@ class PowerControllerConfigFlow(ConfigFlow, domain=DOMAIN):
         """Step 2b: Configure parameters for the selected controllable device type."""
         assert self._selected_type is not None
         dtype = DeviceType(self._selected_type)
+        schema = _device_schema(dtype, self._get_zone_options(), None, _single_phase(self.hass))
         if user_input is not None:
+            user_input = _flat(schema, user_input)
             title = user_input.pop("name")
             user_input["entry_type"] = ENTRY_TYPE_DEVICE
             user_input[CONF_DEVICE_TYPE] = dtype.value
@@ -696,7 +715,7 @@ class PowerControllerConfigFlow(ConfigFlow, domain=DOMAIN):
 
         return self.async_show_form(
             step_id="device_details",
-            data_schema=_device_schema(dtype, self._get_zone_options(), None, _single_phase(self.hass)),
+            data_schema=schema,
         )
 
     @staticmethod

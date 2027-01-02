@@ -13,7 +13,7 @@ from dataclasses import dataclass
 
 MAX_LEAD_H = 12.0
 FULL_AFTER_H = 24.0
-NIGHT_COMFORT_H = 3.0        # an arrival while the schedule says sleeping: living rooms stay at comfort this long
+NIGHT_COMFORT_H = 3.0        # an arrival while the schedule says sleeping or away: living rooms stay at comfort this long
 
 
 @dataclass(frozen=True)

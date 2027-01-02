@@ -80,11 +80,7 @@ class HubModeSelect(_HubBaseSelect):
         return self.coordinator.mode.value
 
     async def async_select_option(self, option: str) -> None:
-        self.coordinator.booking_manual_change()       # 2.25.0: until the next booking boundary
-        self.coordinator.mode = GridMode(option)
-        if self.coordinator.mode == GridMode.HOME:
-            self.coordinator.arrival_time = None
-        await self.coordinator.async_settings_changed(immediate=True)
+        await self.coordinator.async_set_mode(GridMode(option))
 
 
 def _kw_label(kw: float) -> str:

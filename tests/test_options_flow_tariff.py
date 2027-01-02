@@ -9,6 +9,7 @@ import asyncio
 import importlib
 import sys
 import types
+from datetime import date
 
 import pytest
 
@@ -28,7 +29,7 @@ def _install_stubs() -> None:
 
     vol.Required = type("Required", (_Key,), {})
     vol.Optional = type("Optional", (_Key,), {})
-    vol.Schema = lambda schema, *a, **k: schema
+    vol.Schema = type("Schema", (dict,), {"schema": property(lambda self: self)})
     vol.In = lambda x: x
     vol.All = lambda *a: a
     vol.Coerce = lambda t: t
@@ -61,6 +62,8 @@ def _install_stubs() -> None:
     ce.ConfigFlowResult = dict
     core = types.ModuleType("homeassistant.core")
     core.callback = lambda f: f
+    flow_mod = types.ModuleType("homeassistant.data_entry_flow")
+    flow_mod.section = type("section", (), {"__init__": lambda self, schema, options=None: self.__dict__.update(schema=schema, options=options)})
     helpers = types.ModuleType("homeassistant.helpers")
     sel = types.ModuleType("homeassistant.helpers.selector")
     for name in ("EntitySelector", "NumberSelector", "SelectSelector", "TextSelector", "DateSelector", "DeviceSelector"):
@@ -84,7 +87,7 @@ def _install_stubs() -> None:
     helpers.selector = sel
     sys.modules.update({
         "homeassistant": ha, "homeassistant.config_entries": ce, "homeassistant.core": core,
-        "homeassistant.helpers": helpers, "homeassistant.helpers.selector": sel,
+        "homeassistant.helpers": helpers, "homeassistant.data_entry_flow": flow_mod, "homeassistant.helpers.selector": sel,
     })
 
 
@@ -177,16 +180,17 @@ def test_validation_errors(flow):
 
 
 def test_new_version_for_next_year(flow):
+    first = f"{date.today().year + 1}-01-01"           # the default price list starts this year
     r = run(flow.async_step_tariff_new_version())
-    assert default(r, "valid_from") == "2027-01-01"
-    r = run(flow.async_step_tariff_new_version({"name": "BKK 2027", "valid_from": "2027-01-01",
+    assert default(r, "valid_from") == first
+    r = run(flow.async_step_tariff_new_version({"name": "BKK 2027", "valid_from": first,
                                                  "based_on": flow._schedule().versions[0].id}))
     assert r["step_id"] == "tariff_version"
     r = run(flow.async_step_tariff_general({
-        "name": "BKK 2027", "valid_from": "2027-01-01", "prices_include_vat": True,
+        "name": "BKK 2027", "valid_from": first, "prices_include_vat": True,
         "default_price": 0.25, "energy_fee": 0.11, "holidays_as": "sun",
     }))
-    r = run(flow.async_step_tariff_new_version({"name": "dup", "valid_from": "2027-01-01", "based_on": "flat"}))
+    r = run(flow.async_step_tariff_new_version({"name": "dup", "valid_from": first, "based_on": "flat"}))
     assert r["errors"] == {"valid_from": "duplicate_date"}
     run(flow.async_step_tariff_save())
     sched = flow.applied["schedule"]

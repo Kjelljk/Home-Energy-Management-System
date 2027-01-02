@@ -4,8 +4,8 @@
 without the earlier conversation. Read this first, then `README.md` (features) and
 `CHANGELOG.md` (per version).
 
-**Current version:** 2.30.2. **Repository:** https://github.com/Kjelljk/Home-Energy-Management-System (public). **Status:**
-- Pure-Python engines: unit-tested (418 tests pass, ~10 s with `pytest -n auto`).
+**Current version:** 2.31.0. **Repository:** https://github.com/Kjelljk/Home-Energy-Management-System (public). **Status:**
+- Pure-Python engines: unit-tested (530 tests pass, ~20 s with `pytest -n auto`).
 - HA layer: options flow and the card contract/panel feed are exercised with HA stubs. Running in
   the owner's Home Assistant since 2.13.1; 2.14.0 reviewed in HA, 2.14.2 run there (EV start still failed → 2.14.3).
 - Frontend JS: exercised in Chromium with a mock `hass` (all buttons/steppers/selects, panel tabs,
@@ -68,7 +68,10 @@ real-time loop); `plans_72h` / `plan_result` are the hourly view for UI, history
 | `meter_watch.py` | which hours a meter outage touched (2.27.0) |
 | `notifier.py` | notification rules: dedupe, quiet hours, snooze, acknowledge, actions, notify service call |
 | `hotwater_model.py` | learning tank model: standby loss, heat-up, hourly use profile (workday/day off) |
-| `appliance_model.py` | household appliances: state/time parsing, Home Connect role detection, program energy register, expected load |
+| `appliance_model.py` | household appliances: state/time parsing, Home Connect Alt role detection, program energy register, expected load |
+| `appliance_control.py` | which entity of a known machine does what (by integration + translation key), start times, cheapest start (2.31.0) |
+| `appliance_actions.py` | coordinator mixin: status, start / stop / start buttons and the preview for the card of a known machine (2.31.0) |
+| `appliance_limiter.py` | coordinator mixin: the limiters pause and resume a running program, in distribution priority order (2.31.0) |
 | `actuation.py` | command patience (`should_send_command`), control settings, EV minimum-SoC deadline |
 | `status_text.py` | household status text (what the household notices) for `sensor.power_controller_status` |
 | `schedules.py` | own schedules: blocks per weekday, 72-h mask, summary, store with device assignments |
@@ -90,7 +93,9 @@ real-time loop); `plans_72h` / `plan_result` are the hourly view for UI, history
   allocated_kw, nominal_kw, plan_24h, setpoint_24h, predicted_temp_24h, window_start, next_action,
   plan_start, legionella_hours, hold_remaining_s, plan_priority, entities{committed, priority_now,
   control, comfort_temp, eco_temp, nominal_temp, target_soc, finish_by, runtime_hours, …}` plus
-  per-type values, `forecast_only`, `governor` (PI diagnostics), `governor_enabled`. Actions are plain services: `homeassistant.toggle`, `input_number/number.set_value`,
+  per-type values, `forecast_only`, `governor` (PI diagnostics; `setpoint_out` is calculated, not necessarily sent –
+  the device's own setpoint is the climate entity's), `governor_enabled`. A value opens `hass-more-info` for its entity through
+  `_mi(id)` (2.30.3; same helper on the panel and the house card): a new value with an entity gets it too. Actions are plain services: `homeassistant.toggle`, `input_number/number.set_value`,
   `datetime.set_value`, `climate.*`, `water_heater.*`.
 - **Panel** has one page per module (Overview / Price / Plan / Distribution / Devices / Priorities).
   It reads `power_controller/overview` (admin websocket: kpi, plan, `flow` incl. lending `edges`,
@@ -110,8 +115,15 @@ real-time loop); `plans_72h` / `plan_result` are the hourly view for UI, history
 5. **Cost-neutral capacity limit:** max(step − buffer, today's peak, 3rd-highest other day).
 6. **Only planned loads get power**; idle reservations are lent; EV behind deadline may borrow.
 7. **Grid tariff is data** (versions per year, editable in UI); BKK 2026 only a preset.
-8. **Overload acceptance** inverse-time per phase; planner uses rated limits.
-9. **Departure time is for planning only** (since 2.26.0 a later arrival / departure ends the trip / stay); Away→Arriving when pre-heat starts, Arriving→Home at arrival.
+8. **Overload acceptance** inverse-time per phase; planner uses rated limits. The user sees the budget as *overload reserve*; recommended
+   values per type of fuse are in manual section 5.7 and the form's help texts (keep them the same).
+   2.30.3: `distributor.distribute(oa_state, rated_a)`: a **running** device needs phase room for what it draws, without the margin
+   (`ev_safety_margin_a`, 1 A, only kept before a start; the EV's feed-forward always keeps it, except while it holds). On an *accepting* phase running devices are reserved first (`kept`), nothing
+   starts, and the EV holds its current (`tolerates()` → `hold_a`). An overload the controlled devices made since the phase was last OK
+   (`_own_overload`, a lender that needs its power back) is corrected at once. *Limiting* = plain priority order.
+   Known: a stepless heater (not EV) is only turned down when there is room for less than 25 % of its nominal power.
+9. **Departure time is for planning only** (since 2.26.0 a later arrival / departure ends the trip / stay); Away→Arriving when pre-heat starts, Arriving→Home at arrival. Mode Home ends the trip (`_end_trip`): a departure that has passed is cleared (2.30.3), or the plan
+   stays out of town.
 10. **Shadow evaluation never actuates** and carries its own state (no "saving" by being colder).
 11. **Occupancy drives comfort** when not out of town; a device's own schedule (or HA schedule
     helper) wins. Two separate inputs: **Mode** (Home/Away/Arriving = days ahead) and the **Occupancy
@@ -178,6 +190,21 @@ real-time loop); `plans_72h` / `plan_result` are the hourly view for UI, history
     depend on what the limiter does; a cut lasts `PIPE_LIMITER_PAUSE_S`, as nothing else would stop the relay from chattering.
 27. **(2.30.1) Away → Arriving only from `PlanResult.warmup_start`.** `arriving_auto` marks an Arriving set by Power Controller;
     only that one goes back to Away. Real-time comfort from Occupancy applies in Mode Home only, never over an own schedule.
+28. **(2.31.0) Dishwasher / washer control.** Only the HA device is configured; `detect()` recognises `home_connect` and `localthings` by
+    translation key. For a recognised machine the `appl_*` entity fields are ignored (they may point to another integration). Never start
+    a machine without a user's tap or automation (owner's decision); the type stays in `READ_ONLY_TYPES` and a waiting program is a
+    fixed load. Home Connect: one call, `set_program_and_options` (delay in seconds, max 86400). LocalThings: program, options, `finish_by` (a clock
+    time, minutes), then the start button. `ApplianceModel.sent` is the start that was sent: it gives the times while the machine
+    waits, and becomes an error when the machine has not answered in 180 s. Program keys differ only in `norm()` between
+    Home Connect and Home Connect Alt; `adopt()` renames the register. Tested against simulated machines and Home Connect's real service schema only.
+29. **(2.31.0) Limiters may pause and resume a running program** (owner's decision), only when `appliance_may_pause` is ticked in the machine's settings (default off; not on
+    the card and no switch – owner's decision; `register_subentry` copies it to `committed`) and
+    has a pause **and** a way to resume. Never stop, start or move one. Order = distribution priority. In `distribute()` a running program is an
+    on/off device charged with its planned rate (`_by_rate`); it neither lends capacity nor resumes on lent capacity. Without a power sensor its
+    draw is hidden in the house load, so `_limiter_trial` asks "would it have to go if it used its nominal power?", and `_limiter_gain`
+    checks on the grid meter whether the pause helped (if not: resumed, next try in 30 min). Times (min 5 min pause, 10 min run, no hour-pause after hh:55)
+    are constants at the top of the file. `_limiter_reserve` lets the next plan make room for the rest. A user's resume (`leave="user"`) or an opened door
+    (`leave="door"`) ends the limiter's say for that program. Pause state is stored at once, so a restart does not leave a machine paused.
 
 ---
 
@@ -193,7 +220,7 @@ real-time loop); `plans_72h` / `plan_result` are the hourly view for UI, history
 ## 5. Development workflow
 ```bash
 pip install pytest numpy scipy
-pytest -q                     # 409 tests
+pytest -q                     # 530 tests
 node --check custom_components/power_controller/www/*.js
 ```
 - HA-stub tests (`test_options_flow_tariff.py`, `test_coordinator_card_contract.py`) skip when real

@@ -44,7 +44,9 @@ and your appliances' programs, and keeps a record of what the house used and wha
 
 **What it controls:** heaters and heat pumps (setpoint, and – if you allow it – mode and fan), water
 heaters, EV chargers (OCPP) and switches. **What it only watches:** household appliances (dishwasher,
-washer, oven) and simple appliances (coffee maker, kettle). It plans around them but never controls them.
+washer, oven) and simple appliances (coffee maker, kettle). It plans around them and never starts them by itself. A
+dishwasher, washer or dryer that it knows can be started by you from its card (section 8.2), and if you allow it, its program is
+paused when power is short (section 5.1).
 
 **Safety rules built in:**
 
@@ -114,7 +116,7 @@ the panel and cards load the new version. The panel footer shows the version.
 | Outdoor Temperature Sensor / Weather Forecast Entity | outdoor temperature now and ahead |
 | External Shared Grid Limiter [A] (optional) | a current limit from outside, e.g. a shared main fuse |
 | Sensor Stale Fallback Timeout | how long the grid sensor may be silent before safe mode |
-| Overload acceptance (several fields) | how long small overloads are tolerated before the limit ramps down (section 5.7) |
+| Overload acceptance (seven fields: acceptance, ramp-down and recovery times, immediate limit) | how long an overload is tolerated and how fast it is brought down. Choose the values for your type of main fuse or breaker from the table in section 5.7. |
 | Voltage L1-L2 … (optional) | for the history charts only |
 | Energy this hour sensor (optional) | a utility meter that resets every hour, if you have one; otherwise the energy is integrated from the grid power |
 | Quiet hours start / end | only errors are sent between these times |
@@ -124,6 +126,9 @@ the panel and cards load the new version. The panel footer shows the version.
 | Grid operator's hourly values (optional) | a long-term statistic with your grid operator's metered hours – e.g. from the **Elvia** integration (`elvia:…`, Elvia customers only). The list shows the statistics imported by integrations; you can also type an id. Up to the operator's last published hour (usually a day behind) the month, daily peaks and top-3 use the operator's values – what you are billed for – and your meter fills the hours after. When your meter differed, you get *Meter corrected from the grid operator's values* (once per day). |
 
 The hub also creates the first thermal zone (name, floor area, insulation class, other heat source).
+
+**Then set your main fuse.** It is not on this form: open the panel, *Settings → General → Limits & command
+patience → Internal Grid Limiter*, and enter the rating in ampere per phase. It is 63 A until you change it.
 
 ### 4.2 Thermal zones
 
@@ -393,12 +398,30 @@ the limit. The card shows *Paused by the limiter* and how many switchings the li
 switched **on**, even when the switching limit is used up. The capacity step is never exceeded for it.
 If there is no room, you get the notification.
 
-#### Household appliance (read only)
+#### Household appliance
 
-Dishwasher, washer, dryer or oven – e.g. from *Home Connect Alt*. Choose the **Device**; its
-entities (operation state, program, start time, remaining time …) are found automatically. Power
-Controller learns the energy and duration of each program (for washers also per temperature) and
-adds a delayed start or a running program to the plan as a fixed load. It never controls the appliance.
+Dishwasher, washer, dryer or oven. Power Controller learns the energy and duration of each program (for washers also
+per temperature) and adds a delayed start or a running program to the plan as a fixed load.
+
+**Choose only the Device (2.31.0).** Power Controller finds the entities, also when you have renamed them:
+
+| Machine | Integration in Home Assistant | You can |
+|---|---|---|
+| Dishwasher, washer, dryer | *Home Connect* (Home Assistant's own) | follow it, start it from the card, and let the limiter pause it if the machine has a pause (section 5.1) |
+| Samsung washer, dryer | *LocalThings* | follow it, start it from the card, and let the limiter pause it (section 5.1) |
+| Other machines, also from *Home Connect Alt* | any | follow it |
+
+- **Power sensor** (optional): measures the energy of each program. It may belong to another device, such as a smart plug.
+  Without one, a Samsung machine's own energy counter is used. For other machines only the time of each program is learned, and the
+  energy stays at *Energy per run until learned*.
+- **May be paused by the limiter** (off until you tick it): a running program is paused when power is short, and goes on when there
+  is room. Section 5.1 tells how. It has no effect for a machine without a pause in Home Assistant.
+- **Only for machines Power Controller does not know** (closed at the bottom of the form): here you choose the entities
+  yourself. The fields are not used for the machines that can be started from the card.
+
+**Changing from Home Connect Alt to Home Connect:** open the machine's settings in Power Controller, choose the device that
+belongs to *Home Connect*, and save. The learned programs and your own program names come along. Then *Home Connect Alt* can be
+disabled. If you disable it first, the card says that the device has no entities in use: choose the new device.
 
 #### Simple appliance (read only)
 
@@ -408,10 +431,12 @@ an *on while it runs* entity. A short run does not trigger the capacity protecti
 ### 4.4 First checks
 
 1. Panel → **Overview**: grid power, phases and every device are shown with plausible values.
-2. Panel → **Settings → Prices**: price model, Norgespris / strømstøtte values, your **grid tariff**
+2. Panel → **Distribution**: every phase shows the size of your main fuse, e.g. `12.7 / 25 A`. If not, set the *Internal
+   Grid Limiter* (section 5.7, which also has the overload times for your type of fuse).
+3. Panel → **Settings → Prices**: price model, Norgespris / strømstøtte values, your **grid tariff**
    (compare with your grid operator's price list) and your **supplier's mark-up and monthly fee**.
-3. Panel → **Settings → Schedules**: draw your **house schedule** (section 10.1).
-4. Set each device to **Committed** when you want Power Controller to control it (section 5.1).
+4. Panel → **Settings → Schedules**: draw your **house schedule** (section 10.1).
+5. Set each device to **Committed** when you want Power Controller to control it (section 5.1).
    Start with one heater, watch it for a day, then add the rest.
 
 ---
@@ -420,7 +445,7 @@ an *on while it runs* entity. A short run does not trigger the capacity protecti
 
 ### 5.1 Committed or not
 
-Each device has a **Committed** switch (`switch.pc_<device>_committed`):
+Each device that Power Controller controls has a **Committed** switch (`switch.pc_<device>_committed`):
 
 - **Committed** – Power Controller controls the device.
 - **Not committed** (manual) – you control it yourself. Power Controller still counts its expected
@@ -428,6 +453,28 @@ Each device has a **Committed** switch (`switch.pc_<device>_committed`):
 
 When you set a device to not committed, it is handed back in a sane state (heater at comfort,
 water heater and switches on, the EV charger at its manual current).
+
+**Dishwasher, washer and dryer (2.31.0).** These have no such switch. Instead the limiters may **pause** a running program and let it
+**go on** again, if you tick *May be paused by the limiter* in the machine's settings (section 4.3). It is off until you do. If
+you turn it off during a pause, the program goes on.
+
+- **The order is the distribution priority**, as for everything else (section 5.2). With the lowest priority the machine is the first
+  to be paused. With the highest it is the last, after all heaters and the car. Programs go on in the same order, highest first.
+- **Why it is paused:** the main fuse is overloaded for longer than the acceptance time, or this hour's energy does not reach down to it.
+- **When it goes on:** when there is room, after 5 minutes at the earliest. The next hour's plan makes room for the rest of
+  the program. It then runs for at least 10 minutes, unless a limit is being broken.
+- **You decide:** *Resume now* on the card, or the button on the machine, starts it again at once, and that program is not paused again.
+  A program you pause yourself is never resumed for you. If the door is opened during a pause, you must press *Resume*.
+- **It is only paused when it can be resumed.** Remote start or Smart Control must be on. If it still cannot go on, you get
+  a notification after 5 minutes, and Power Controller keeps trying.
+- **Not paused:** a machine that draws little power (rinsing, draining), a program that is almost done, or any machine while the
+  grid meter is silent. A start that waits is not moved.
+- **Use a power sensor if you can**, such as a smart plug made for the load. Without one Power Controller sees what the machine used by
+  how much the grid meter falls. A pause that gave nothing is ended within about a minute, and it waits half an hour before the next try.
+- **The machine must have a pause in Home Assistant.** A Samsung washer in *LocalThings* has one. *Home Connect* only makes the button
+  *Pause program* for machines that offer it, when Home Assistant connects to them. If yours only has *Stop program*, it cannot be
+  paused. The machine's card says so under *Details* if you have allowed it. Try this once: start a program, reload the *Home Connect* integration while it runs, and look for
+  the button. If it appears, Power Controller uses it. A program is never stopped, since that would end it.
 
 An uncommitted **EV charger** can be controlled on its card: **Start**, **Pause / Resume**, **Stop**
 and **Current offered** (section 8). Power Controller does not limit it then – not in safe mode and
@@ -446,7 +493,8 @@ Two priority lists decide who comes first:
 dishwasher, oven, lights – comes out of the hour's budget first. The controlled devices share what is left,
 in distribution priority order; a heater that no longer fits waits (eco setpoint) until there is room
 again. The load is averaged over up to 5 minutes, so a kettle does not switch your heaters. The
-*Distribution* page shows it as *other loads*.
+*Distribution* page shows it as *other loads*. A dishwasher, washer or dryer that may be paused (section 5.1) is not
+one of these: it has its own place in the list.
 
 Edit them on *Settings → Priorities* (drag and drop). **Priority profile** (Normal, Comfort, Hot Water,
 EV Boost, Economy) shifts the planning weights for groups of devices without changing the lists. *Hot Water* (2.29.3)
@@ -476,7 +524,7 @@ allowance, the energy so far this hour and the projection.
 
 On a 230 V IT grid every device sits between two phases. Power Controller tracks the current on L1,
 L2 and L3 and never plans or distributes above your main fuse (*Internal Grid Limiter*) or an
-external limit.
+external limit. How long a short overload is tolerated is described in section 5.7.
 
 With a **single-phase** supply (*Grid system* on the hub, 2.25.0) there is only the pair L1-L2: every
 device is on it whatever its own phase pair says (the device form only offers L1-L2), and the panel
@@ -513,9 +561,113 @@ It is reset when the house (or, for a bedroom, the room) goes to sleep. Comfort 
 
 ### 5.7 Overload acceptance
 
-Fuses tolerate small overloads for a while. Power Controller accepts e.g. 5 % overload for some
-minutes before it ramps the limit down, and limits at once above a hard ratio. The times are set on
-the hub (section 4.1).
+A fuse or breaker does not trip the moment the current passes its rating. It carries a small overload for
+many minutes, but a large one only for seconds. Power Controller uses this: a short overload is allowed to
+pass, and your devices are only turned down when it lasts. The settings say how large an overload may be and
+for how long. **They must fit your main fuse or breaker**, so go through them once when you set up the hub.
+
+#### What happens in an overload
+
+Each phase is followed by itself. "Fuse size" is the current limit per phase that you have set (step 2 below).
+
+1. **Acceptance.** The current is above the fuse size. Nothing is turned down yet, but nothing new is started
+   on that phase. The phase's **overload reserve** drains from 100 % towards 0 %.
+2. **Ramp-down.** The reserve is used up. The limit is lowered evenly from the overload level to the fuse
+   size, and the devices follow it, lowest *distribution priority* first.
+3. **Recovery.** The current is at or below the fuse size. The reserve fills up again.
+
+- If the overload ends during step 1, there is no ramp-down. The reserve just fills up again.
+- The acceptance time counts from a full reserve. With a reserve of 50 % you get half the time.
+- After a ramp-down, the next overload is tolerated when the reserve is back at 10 %.
+- A very large overload (*immediate limit*) skips steps 1 and 2: the limit goes straight to the fuse size.
+- An overload that Power Controller's own devices make is not tolerated. Example: a water heater is idle, and a floor
+  heater runs on its power meanwhile. When the water heater comes on, the floor heater is switched off at once.
+
+Example with a 25 A fuse, the default values, and a house that wants 30 A (20 % too much):
+
+| Time | What happens |
+|---|---|
+| 0–2 min | Acceptance: 30 A is allowed. The reserve goes from 100 to 0 %. |
+| 2–7 min | Ramp-down: the limit goes from 30 to 25 A. |
+| from 7 min | Recovery: with 20 A or less on the phase, overloads are tolerated again after 2 minutes, and the reserve is full after 20. |
+
+#### Setting it up
+
+1. **Find the rating and type of your main fuse or breaker.** It is printed on it: `C25` is a 25 A breaker of
+   type C, `K25` or `Z25` a stricter type, and `gG 25 A` (or `gL`) a screw fuse. If you cannot tell, ask an
+   electrician, and use the values for the strict breaker until you know.
+2. **Set the fuse size** in the panel: *Settings → General → Limits & command patience → Internal Grid
+   Limiter*. It is 63 A until you change it. If you also have an *External Shared Grid Limiter*, the lower
+   of the two counts.
+3. **Enter the times** in Home Assistant: *Settings → Devices & services → Power Controller → Configure →
+   Sensors and general settings*. The seven fields are at the bottom of the form.
+4. **Check it** on the panel's *Distribution* page: every phase must show your fuse size, e.g. `12.7 / 25 A`.
+
+| Field | Default | Breaker type B, C or D | Strict breaker (K, Z) | Screw fuse gG / gL, 16 A or more |
+|---|---|---|---|---|
+| Acceptance time at 5 % overload | 10 min | 8 min | 2 min | 20 min |
+| Acceptance time at 20 % overload | 2 min | 0.8 min | 0.4 min | 15 min |
+| Ramp-down time at 5 % overload | 10 min | 3 min | 0.5 min | 10 min |
+| Ramp-down time at 20 % overload | 5 min | 0.5 min | 0.5 min | 5 min |
+| Recovery time at 80 % load or less | 20 min | 20 min | 20 min | 20 min |
+| Recovery time at 100 % load | 60 min | 60 min | 60 min | 60 min |
+| Immediate limit from | 1.5 × | 1.25 × | 1.2 × | 1.25 × |
+
+**Do not keep the default values with a breaker.** From about 1.2 × the fuse size (type B, C, D) or 1.1 × (K, Z)
+they tolerate an overload for longer than the fastest breakers of that type do, so the breaker may trip first.
+
+The breaker columns use about half of the shortest trip time in one manufacturer's published curves; the fuse
+column follows from a gG fuse being made to carry 1.25 × its rating for an hour. They are a starting point: the
+data sheet of your own breaker or fuse goes first. A breaker in a warm cabinet trips sooner than the data sheet says.
+
+#### What each field does
+
+"5 % overload" means 1.05 × the fuse size, "20 % overload" 1.2 ×. With a 25 A fuse that is 26.25 A and 30 A.
+
+| Field | Meaning | A higher value means |
+|---|---|---|
+| Acceptance time at 5 % / 20 % overload | how long the overload may last before anything is turned down | fewer interruptions, but the fuse is overloaded for longer |
+| Ramp-down time at 5 % / 20 % overload | how long the limit takes from the overload level down to the fuse size, after the acceptance time | a softer reduction, but the fuse is overloaded for longer |
+| Recovery time at 80 % load or less | from an empty to a full reserve when the phase has cooled off well | a longer wait before the next overload gets the full time |
+| Recovery time at 100 % load | the same when the phase is right at the fuse size, where a fuse hardly cools | as above |
+| Immediate limit from | the overload that is never tolerated, as a multiple of the fuse size | larger overloads are tolerated |
+
+- **Between the values** Power Controller calculates: with the defaults, a 10 % overload is accepted for 7.3 minutes
+  and ramped down in 8.3. Below 5 % the 5 % times apply.
+- **The 20 % times apply to everything from 20 % up to the immediate limit.** Choose them for the overload just
+  below the immediate limit, not for 20 %.
+- **Your own values:** read the shortest trip time for that overload in the data sheet. Keep the acceptance time
+  plus half the ramp-down time below half of it.
+
+#### What Power Controller can turn down
+
+- **EV charger:** keeps its current through the acceptance time, and then follows the ramp-down step by step.
+- **On/off devices** (switches, water heater, heaters with a thermostat): keep running through the acceptance time. They
+  cannot be turned down gradually, so in the ramp-down they go off, or to their lower setpoint, one at a time when there is
+  no longer room for them.
+- **Heat pumps and other stepless heaters:** keep running too. Power Controller cannot lower their power step by step. They
+  go to their lower setpoint only when there is room for less than about a quarter of their nominal power, so a small
+  overload can last while a heat pump runs.
+- **Dishwasher, washer and dryer that may be paused** (2.31.0, section 5.1): keep running through the acceptance time. Then the
+  program is paused when its turn comes in the distribution priority.
+- **Everything else** – oven, devices that are not committed: cannot be turned down. If they
+  overload the phase by themselves, it stays overloaded.
+
+Power Controller keeps 1 A free on each phase before it **starts** something. A device that is already running is not
+switched off for that last 1 A. The EV charger is the exception: when there is no overload, its current is set so that 1 A stays
+free, and it pauses if that leaves less than its minimum current.
+
+#### On the Distribution page
+
+| Text on the phase | Meaning |
+|---|---|
+| *OK · overload reserve full* | no overload lately |
+| *OK · overload reserve 45 %, refilling* | the overload is over, recovery is under way |
+| *above 25 A, tolerated for now · overload reserve 45 % left* | acceptance: nothing is turned down yet |
+| *being brought down to 25 A · overload reserve 5 %, new overloads are tolerated from 10 %* | ramp-down, or waiting for the reserve |
+
+If a phase is often limited, spread the devices over the phases, or change the *distribution priority* so that the
+least important device is reduced first (section 5.2).
 
 ### 5.8 Safe mode
 
@@ -623,6 +775,10 @@ one-line summary; the date line also says when and how the plan was made (2.25.1
 line shows start-up, *SAFE MODE* and a capacity step that needs your approval or has been accepted. On a
 phone the Occupancy and Mode menus open right under the header.
 
+**Press a value to see its history (2.30.3).** A number that comes from an entity opens Home Assistant's own window with the
+history, on the panel and on both cards. A calculated number with no entity behind it (heat loss, a planned cost) does nothing.
+The prices and the history charts show their details when you point at them.
+
 **Occupancy and Mode from the header.** Click *Occupancy* or *Mode* at the top right to change it
 without going to Settings. The Occupancy menu explains each choice and shows what the house schedule
 says and what is in effect now (and that Occupancy is ignored while Mode is *Away*). The Mode menu also
@@ -677,6 +833,7 @@ forecast), occupancy for 7 days, and **plan vs. actual** for the last week.
 ### Distribution
 A live flow: grid → limiters (main fuse, capacity step, overload) → distribution → devices, with power
 lent between devices, and the decision per device (running, waiting, blocked, shedding, priority now).
+Below it, the current and the **overload reserve** of each phase (section 5.7).
 
 ### Devices
 All object cards, grouped by type.
@@ -741,12 +898,20 @@ manual_modes: [heat, "off"]                  # which of the device's modes are o
     temperature, with the minimum below. Only shown while committed.
   - **Setpoint** – what the device is set to. It can be higher than the target while heat is stored in cheap
     hours or the regulator corrects for the room sensor.
+
+  Press one of them for its history (2.30.3). *Target* opens the setting it comes from now: comfort, eco or out-of-town. The
+  other values on the card work the same way: power, status, *Comfort* and *Eco*, the rows under *Details* and the last command.
 - **Status** – Running, Waiting, Blocked, Shedding, Priority now … and power now / power granted.
 - **Plan strip (24 h)** – bars: planned kWh per hour. For heaters: **green line** = target temperature
   (comfort / eco / out-of-town), **white line** = planned setpoint (higher than the target before a
   comfort period or while storing cheap heat), **dashed blue** = expected room temperature. Tap an hour
   for the values.
 - **Next action** – e.g. "Heating now until 20:00 · setpoint 30.0 °C", "Charging 01:00–05:00 · done ≈ 05:10".
+- **Regulator** – for a heater with *Enable External Room PI Setpoint Governor*. *Calculated setpoint* is what the regulator wants
+  now. *Setpoint on the device* is what the heater really has, with the time it was sent. They can differ for a while: normally there
+  are at least 30 minutes between two setpoints to a regulated heater (*Settings → General → Limits & command patience*). The heading
+  then says *waiting*, and a line below tells when the next change is allowed. A difference that is too small is not sent at all.
+  *Not in use now* means that a window is open, power is limited or the room sensor has no value.
 - **Controls** – comfort / eco, warmer / colder, bedroom buttons, EV target and deadline (date and
   time since 2.24.0), runtime.
 - **Priority now** and, while a command is held back, when the next change is allowed.
@@ -794,6 +959,46 @@ show_plan: true        # the plan for the next 24 h
 
 The buttons use the normal Mode / Occupancy selects and Arrival / Departure entities, so automations and
 the panel see the same change.
+
+### 8.2 Dishwasher and washer (2.31.0)
+
+The object card of a dishwasher, washer or dryer that Power Controller can start (section 4.3) has its own controls. Add it
+like any other object card, with the machine's plan sensor (`sensor.pc_<machine>_plan`). It works for every user.
+
+**At the machine first:** turn on *Remote start* (Home Connect) or *Smart Control* (Samsung), and close the door. The machine refuses
+a start without it, and the card tells you what is missing.
+
+**Ready**
+
+- **Start buttons** – one tap starts a saved choice. A dishwasher with the program Super 60 gets the button *Super 60 · done 06:00*. Make
+  your own: choose the program and the time below, press *Save these choices as a button* and give it a name. Remove one in
+  the same place.
+- **Program**, and the choices the machine has for it: temperature, spin, rinses, Vario speed + … When you choose another program
+  it is also chosen on the machine, because the machine then tells which options belong to it. Nothing starts.
+- **Energy, time and cost** of a run. ≈ means a standard value, until the program has been measured.
+- **Now** – starts when you press *Start now*.
+- **Cheapest** – the cheapest start in the next 24 hours, with the price of every quarter and the learned use through the
+  program. *Done by* sets a limit. *Only while someone is home and awake* follows the house schedule, so the machine does not run
+  while everybody sleeps or is out. In mode *Away* there are no such hours before the arrival.
+- **Pick time** – *Start at* or *Done at*. It is always the next time the clock shows it, at most 24 hours ahead.
+- The bars are the price per hour for the next 24 hours: blue is when the program runs, light grey is when nobody is home and awake.
+
+**Waiting** – when it starts and is done. *Start now*, *Change* (another program or time) and *Cancel*. The start is sent to the
+machine at once, and the machine keeps the time itself: it also starts when Home Assistant is off.
+
+**Running** – when it is done, what it does now, and *Stop program* (press twice). *Pause* is shown when the machine has it.
+
+**Paused by the limiter** – if you have allowed it in the machine's settings (section 5.1), the card says since when and why, and that
+the program goes on by itself. *Resume now* starts it again at once.
+
+- **"Done at" depends on how long the program takes.** Power Controller uses the time it has learned. Before the first run it is
+  the default from the settings (Super 60: 2 h 25 min). You can enter the time yourself: *Settings → Learned models →
+  Appliance program registers*.
+- **A Samsung washer** is given the time it should be done, to the minute. It decides itself when to begin.
+- **The start did not work:** the card shows the reason from the machine. If the machine has not answered within 3 minutes, the
+  card says so and the start is forgotten.
+- To hide the controls on a card: *Show program and start controls* in the card editor (`show_controls: false`).
+- Power Controller never starts, moves or stops a program by itself. It only pauses one if you have allowed it.
 
 ---
 
@@ -932,6 +1137,10 @@ even while Occupancy says *Home and awake* (2.30.1). Only a bedroom's own *Sleep
   *Away* after the scheduled return keeps the house warm. Modes *Away* and *Arriving* ignore it.
 - **Departure / Arrival Time** – set them for a trip; clear them with the *Clear* link on *Settings →
   General* (or `power_controller.clear_time`).
+- **At the Arrival Time** Mode turns *Home* and both times of the trip are cleared (2.30.3); a Departure that
+  is still to come is kept. Nobody has to be home yet: for the first 3 hours the rooms are kept at comfort
+  (not the bedrooms) whatever Occupancy and the house schedule say. After that the schedule decides. If you
+  are more delayed than that, move the Arrival Time.
 - **Both times together (2.26.0):** with Mode *Home*, a Departure and a later Arrival are a trip – the plan
   is Away between them and the house is warm again at the arrival. With Mode *Away*, an Arrival and a later
   Departure are a stay – the plan is Away again after it. Mode itself still turns Home at the arrival only.
@@ -1023,9 +1232,10 @@ have their own buttons.
 | **A room does not reach its temperature** (2.29.0) | Too cold for over 90 minutes. Check the heater and open windows. |
 | **Hot water below its minimum temperature** (2.29.0) | Over an hour more than 3 °C below the minimum. Much water used, limited power, or a faulty element. |
 | **Water heater stops below its target** (2.30.1) | The tank was switched on but used no power for 20 minutes below the temperature wanted. Raise the tank's own thermostat, or lower the nominal or legionella temperature in the device's settings. |
+| **A paused program does not go on** (2.31.0) | Power Controller paused a dishwasher, washer or dryer and cannot resume it, or the door was opened during the pause. The message says why. Resume it on the machine. |
 | **Heater does not respond – no power** (2.29.0) | Told to heat for 30 minutes but its power sensor shows nothing. Check the fuse and the device's own settings. |
 | **EV will not reach its target in time** | Raise the priority, move the deadline or accept less. |
-| **Phase overload – power is being limited** | Too much on one phase; Power Controller is reducing. |
+| **Phase overload – power is being limited** | Too much on one phase for too long; Power Controller is reducing. If it comes often, see section 5.7. |
 | **Norgespris volume runs out this month** | Information: spot price applies above the volume. |
 | **Water pipe near freezing – heating cable held off** | A pipe heating cable's pipe is below its critical temperature and the cable has been off for 5 minutes: the capacity step has no room, the switching limit is used up, or the switch does not respond. Without a pipe thermometer (2.30.1): the cable is off and has fallen well behind its hours per day for an hour. Power Controller does not go over the capacity step for it. Check the cable, or switch it on by hand. |
 
@@ -1055,6 +1265,9 @@ as triggered by Power Controller. In the logbook of the whole house a command ca
 | `power_controller.thermal_model` | reset, set, freeze or unfreeze a zone's thermal model |
 | `power_controller.hotwater_model` | the same for a water heater's model |
 | `power_controller.appliance_program` | set a program's energy / duration, give it your own name, delete it or reset the register |
+| `power_controller.appliance_start` | start a dishwasher, washer or dryer: a saved `button`, or `program` with `when` (`now`, `cheapest`, `start_at`, `finish_at`), `time`, `done_by`, `awake_only` and `options` |
+| `power_controller.appliance_command` | `stop` (also cancels a waiting start), `pause` or `resume` the machine |
+| `power_controller.appliance_button` | `save` or `delete` a start button on the machine's card |
 | `power_controller.test_notification` | send a test message to all receivers |
 | `power_controller.ev_manual` | an **uncommitted** EV charger: `start`, `stop`, `pause`, `resume` or `set_current` (`current_a`) |
 
@@ -1077,6 +1290,10 @@ as triggered by Power Controller. In the logbook of the whole house a command ca
 # Back home: clear the trip
 - action: power_controller.clear_time
   data: {which: both}
+
+# The dishwasher: done at 06:00, e.g. from a button in the kitchen
+- action: power_controller.appliance_start
+  data: {device_id: Dishwasher, program: Super 60, when: finish_at, time: "06:00"}
 ```
 
 ---
@@ -1142,6 +1359,10 @@ for the transaction id before it sends a current.
 **The car charges at a lower current than set.** The car's own current limit, or the charger's own
 *Maximum Current*, can limit it.
 
+**The main breaker trips although Power Controller is running.** Check that the *Internal Grid Limiter* is the
+rating of your main fuse, and that the overload times fit its type (section 5.7) – the default values are too
+long for many breakers. Loads that Power Controller does not control can also overload the phase by themselves.
+
 **The month's energy or top-3 looks wrong after a restart.** It is rebuilt from the grid meter's
 statistics a few minutes after every hour; check that the *Grid Energy Import Meter* is set on the hub.
 After a meter outage the energy of the missing hours arrives in the first hour after it; Power Controller
@@ -1158,7 +1379,8 @@ comes when that hour ends.
 
 **What does Power Controller send to my devices?** Heaters: the setpoint, and – if set on the device –
 the mode and fan while committed. Water heaters and switches: on / off or setpoint. EV chargers:
-Charge Control on / off and a charging profile (current) on the running session. Appliances: nothing.
+Charge Control on / off and a charging profile (current) on the running session. Dishwasher, washer and dryer: only what
+you start, change or stop on the card or in your own automations, and pause / resume if you have allowed it. Other appliances: nothing.
 
 **Where are the logs?** *Settings → System → Logs*, filter `power_controller`. Include them when you
 report a problem.
@@ -1178,6 +1400,7 @@ report a problem.
 | **IT grid** | the Norwegian 230 V system where each device sits between two phases |
 | **Committed** | controlled by Power Controller |
 | **Hour allowance** | kWh the current clock hour may use without raising the capacity charge |
+| **Overload reserve** | how much more overload a phase can take before Power Controller turns devices down: 100 % = full, 0 % = used up (section 5.7) |
 | **OCPP / TxProfile** | the EV charger protocol / a charging profile valid for the running session only |
 | **Shadow evaluation** | the Norgespris vs. spot comparison, calculated next to the real control |
 | **Reference run** | the benchmark's plan of the same house without prices and without the capacity step |

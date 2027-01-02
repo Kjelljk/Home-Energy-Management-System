@@ -1,5 +1,72 @@
 # Changelog
 
+## 2.31.0
+
+### New: start the dishwasher and the washer from the card
+- **Works with** dishwashers, washers and dryers in Home Assistant's own *Home Connect* integration, and Samsung washers and dryers in
+  *LocalThings*. Other machines are followed as before.
+- **Choose only the device.** Power Controller finds the entities, also when they have been renamed. The fields for single
+  entities have moved to a closed section for machines it does not know.
+- **The card** has program, options, energy, time and cost, and starts the machine *now*, in the *cheapest* hours or at a *picked
+  time* (start at / done at). *Cheapest* can keep to the hours when someone is home and awake. A waiting start can be changed, started
+  at once or cancelled, and a running program can be stopped (and paused, if the machine has that).
+- **Start buttons:** one tap starts a saved choice. A dishwasher with Super 60 gets *Super 60 · done 06:00*. You can add
+  your own and remove them.
+- **The card says what is missing** (remote start, Smart Control, an open door) and shows the machine's own reason when a start is refused.
+- **Actions for automations:** `appliance_start`, `appliance_command` and `appliance_button`.
+- Power Controller never starts a machine by itself.
+
+### New: the limiters can pause a program
+- **Off until you turn it on:** *May be paused by the limiter* in the machine's settings.
+- **In the order of the distribution priority.** The lowest priority is paused first and the highest last, for the main fuse
+  and for the hour's energy. Programs go on by themselves when there is room, highest priority first.
+- **Your own choice wins:** a program you resume is not paused again, and one you pause is not resumed for you.
+- It is only paused when it can be resumed (remote start / Smart Control on). A notification tells you if it cannot go on.
+- **Needs a pause button in Home Assistant.** Samsung machines in LocalThings have one. Home Connect has it only for machines that offer
+  it; the card's details say so if you have allowed it and it is missing.
+- Works without a power sensor, but is more exact with one.
+
+### Changed
+- **From Home Connect Alt to Home Connect:** choose the new device in the machine's settings. Learned programs and your own
+  program names come along.
+- **The time of each program is learned without a power sensor** for the machines above, and a Samsung machine's own counter gives
+  the energy.
+- A pause, or a short loss of contact with the machine, no longer splits a run in two, and a pause is not learned as part of
+  the program's time. The time left stands still while it is paused.
+- Programs have readable names from the integration, e.g. *Super 60 ºC*.
+- **Setting only the time of a new program** on the panel no longer gives it an energy of 0 kWh.
+- A machine whose device has no entities in use any more says so on its card.
+- **The status text** blamed the capacity step also when it was the main fuse that was overloaded. It now says which one it is.
+- **Distribution decisions** on the *Distribution* page no longer overlap: the table gets more room, and a narrow screen shows the reason on its own line.
+
+## 2.30.3
+
+### Fixed
+- **The house went back to out-of-town temperatures at the arrival time.** Mode turned *Home*, but the Departure Time of the same trip
+  was left behind, and the plan read it as "left, and not coming back". A departure that has passed is now cleared when Mode turns
+  Home – at the arrival time, by hand or from the presence input. A later departure is kept.
+- **The plan made one minute before the arrival** no longer lowers the rooms when the house schedule says *Away* or *Sleeping*: the
+  3 hours of comfort after an arrival now count in that plan too.
+- **Running devices were switched off before the acceptance time was over.** An on/off device went off within 10 seconds of an
+  overload, and even at 24.6 A on a 25 A fuse, because Power Controller kept 1 A free for running devices too. Now they keep running
+  through the acceptance time and go off in the ramp-down, lowest distribution priority first. The 1 A is only kept free before
+  something starts. An EV charger also keeps its current through the acceptance time; otherwise it still stays 1 A below the fuse size.
+- Not changed: an overload above the *immediate limit*, and one that Power Controller's own devices make, is corrected at once.
+- **Status on the Overview:** the icon and the text are on the same line again.
+- **Regulator box on the heater card:** *Setpoint sent to device* was the value the regulator had just calculated, not the one the device had.
+  The box now shows *Calculated setpoint* and *Setpoint on the device* (with the time it was sent), and says why a new value waits:
+  the time between two commands, a change that is too small, an open window or limited power.
+
+### Changed
+- **Press a value to see its history:** the temperatures, power, status, settings and details on the object card, the values on the house
+  card, and more values on the panel (rooms, hot water, Norgespris, Distribution) open Home Assistant's own window for the entity.
+- **Overload settings explained:** the manual (section 5.7) now tells how to set them up step by step, with values for each type of
+  main fuse or breaker, what every field does and an example. The fields on the hub have clearer names and a help text each.
+- **Check your values:** the default times are longer than many breakers allow for large overloads. The defaults are not changed, so
+  enter the values for your own breaker.
+- **Distribution page:** the phases say in words what is happening, and *budget %* is now called *overload reserve*.
+- The manual says where the main fuse is set (*Internal Grid Limiter*, 63 A until you change it).
+
 ## 2.30.2
 
 ### Changed
