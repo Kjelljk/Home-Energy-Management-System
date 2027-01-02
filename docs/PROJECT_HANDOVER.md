@@ -90,7 +90,9 @@ real-time loop); `plans_72h` / `plan_result` are the hourly view for UI, history
   allocated_kw, nominal_kw, plan_24h, setpoint_24h, predicted_temp_24h, window_start, next_action,
   plan_start, legionella_hours, hold_remaining_s, plan_priority, entities{committed, priority_now,
   control, comfort_temp, eco_temp, nominal_temp, target_soc, finish_by, runtime_hours, …}` plus
-  per-type values, `forecast_only`, `governor` (PI diagnostics), `governor_enabled`. Actions are plain services: `homeassistant.toggle`, `input_number/number.set_value`,
+  per-type values, `forecast_only`, `governor` (PI diagnostics; `setpoint_out` is calculated, not necessarily sent –
+  the device's own setpoint is the climate entity's), `governor_enabled`. A value opens `hass-more-info` for its entity through
+  `_mi(id)` (2.30.3; same helper on the panel and the house card): a new value with an entity gets it too. Actions are plain services: `homeassistant.toggle`, `input_number/number.set_value`,
   `datetime.set_value`, `climate.*`, `water_heater.*`.
 - **Panel** has one page per module (Overview / Price / Plan / Distribution / Devices / Priorities).
   It reads `power_controller/overview` (admin websocket: kpi, plan, `flow` incl. lending `edges`,

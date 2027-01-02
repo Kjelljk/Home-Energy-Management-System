@@ -722,6 +722,10 @@ one-line summary; the date line also says when and how the plan was made (2.25.1
 line shows start-up, *SAFE MODE* and a capacity step that needs your approval or has been accepted. On a
 phone the Occupancy and Mode menus open right under the header.
 
+**Press a value to see its history (2.30.3).** A number that comes from an entity opens Home Assistant's own window with the
+history, on the panel and on both cards. A calculated number with no entity behind it (heat loss, a planned cost) does nothing.
+The prices and the history charts show their details when you point at them.
+
 **Occupancy and Mode from the header.** Click *Occupancy* or *Mode* at the top right to change it
 without going to Settings. The Occupancy menu explains each choice and shows what the house schedule
 says and what is in effect now (and that Occupancy is ignored while Mode is *Away*). The Mode menu also
@@ -841,12 +845,20 @@ manual_modes: [heat, "off"]                  # which of the device's modes are o
     temperature, with the minimum below. Only shown while committed.
   - **Setpoint** – what the device is set to. It can be higher than the target while heat is stored in cheap
     hours or the regulator corrects for the room sensor.
+
+  Press one of them for its history (2.30.3). *Target* opens the setting it comes from now: comfort, eco or out-of-town. The
+  other values on the card work the same way: power, status, *Comfort* and *Eco*, the rows under *Details* and the last command.
 - **Status** – Running, Waiting, Blocked, Shedding, Priority now … and power now / power granted.
 - **Plan strip (24 h)** – bars: planned kWh per hour. For heaters: **green line** = target temperature
   (comfort / eco / out-of-town), **white line** = planned setpoint (higher than the target before a
   comfort period or while storing cheap heat), **dashed blue** = expected room temperature. Tap an hour
   for the values.
 - **Next action** – e.g. "Heating now until 20:00 · setpoint 30.0 °C", "Charging 01:00–05:00 · done ≈ 05:10".
+- **Regulator** – for a heater with *Enable External Room PI Setpoint Governor*. *Calculated setpoint* is what the regulator wants
+  now. *Setpoint on the device* is what the heater really has, with the time it was sent. They can differ for a while: normally there
+  are at least 30 minutes between two setpoints to a regulated heater (*Settings → General → Limits & command patience*). The heading
+  then says *waiting*, and a line below tells when the next change is allowed. A difference that is too small is not sent at all.
+  *Not in use now* means that a window is open, power is limited or the room sensor has no value.
 - **Controls** – comfort / eco, warmer / colder, bedroom buttons, EV target and deadline (date and
   time since 2.24.0), runtime.
 - **Priority now** and, while a command is held back, when the next change is allowed.

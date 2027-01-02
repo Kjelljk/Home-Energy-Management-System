@@ -1,5 +1,5 @@
 """2.30.3: the overload settings are explained – manual, help texts and form say the same; the old departure
-no longer keeps the house out of town after the arrival."""
+no longer keeps the house out of town after the arrival; the regulator box and the values on the cards."""
 import asyncio
 import json
 import re
@@ -10,7 +10,7 @@ import pytest
 
 from custom_components.power_controller.const import GridMode
 from custom_components.power_controller.overload import OAParams
-from test_coordinator_card_contract import NOW as CNOW, coordinator  # noqa: F401
+from test_coordinator_card_contract import NOW as CNOW, _State, coordinator  # noqa: F401
 from test_v2290_features import _quiet
 
 ROOT = Path(__file__).parents[1]
@@ -124,3 +124,85 @@ def test_the_plan_made_a_minute_before_the_arrival_keeps_the_comfort(coordinator
     c.arrival_time = CNOW + timedelta(hours=10)          # before the arrival nothing changes
     spec = c._device_spec("HP", {})
     assert spec["target_temps_72h"][:10] == [spec["eco_temp"]] * 10
+
+
+def _regulated(c, room=24.5, device=25.0, attrs=None):
+    """A heat pump regulated by the room sensor, last setpoint sent ten minutes ago."""
+    d = c.device_entries["HP"].data
+    d["enable_pi_governor"] = True
+    c._started_at = CNOW - timedelta(hours=3)            # past the grace period: 30 min between two setpoints
+    old, sent = c.hass.states.get, []
+    st = {"climate.heat_pump": _State("heat", {"temperature": device, "min_temp": 16, "max_temp": 30, **(attrs or {})}),
+          "sensor.room": _State(room), "input_number.comfort": _State(24.0), "input_number.eco": _State(21.0)}
+    c.hass.states.get = lambda e: st.get(e) or old(e)
+
+    async def call(_domain, _service, data, blocking=False):
+        sent.append(data["temperature"])
+        return True
+    c._safe_call = call
+    c.plan_result.setpoints = {"HP": [24.0] * 72}
+    c._last_switch_ts["HP"], c.commanded_setpoint["HP"] = CNOW - timedelta(minutes=10), device
+    return d, st, sent
+
+
+def test_the_card_tells_calculated_and_sent_setpoint_apart(coordinator):  # noqa: F811
+    c = coordinator
+    d, _, sent = _regulated(c)
+    asyncio.run(c._actuate_climate_heating(CNOW, "HP", d, "climate.heat_pump", False))
+    a = c.device_attributes("HP")
+    g = a["governor"]
+    assert sent == [] and g["setpoint_valid"] < 25.0                      # wanted, but not sent: the device keeps 25
+    assert a["last_command"]["value"] == 25.0 and a["hold_remaining_s"] > 0
+    assert g["paused"] is None and g["min_step"] == c.control.temp_min_delta_c
+    later = CNOW + timedelta(minutes=25)
+    asyncio.run(c._actuate_climate_heating(later, "HP", d, "climate.heat_pump", False))
+    assert sent == [c.device_attributes("HP")["governor"]["setpoint_valid"]]
+
+
+def test_the_calculated_setpoint_is_one_the_device_can_have(coordinator):  # noqa: F811
+    c = coordinator
+    d, _, _ = _regulated(c, attrs={"target_temp_step": 1.0})
+    asyncio.run(c._actuate_climate_heating(CNOW, "HP", d, "climate.heat_pump", False))
+    g = c.device_attributes("HP")["governor"]
+    assert g["setpoint_out"] == 23.5 and g["setpoint_valid"] == 24.0
+
+
+def test_the_card_knows_when_the_regulator_is_not_in_use(coordinator):  # noqa: F811
+    c = coordinator
+    d, st, _ = _regulated(c)
+    run = lambda setback=False: asyncio.run(c._actuate_climate_heating(CNOW, "HP", d, "climate.heat_pump", setback))  # noqa: E731
+    paused = lambda: c.device_attributes("HP")["governor"]["paused"]  # noqa: E731
+    run()
+    assert paused() is None
+    run(setback=True)
+    assert paused() == "limit"
+    c.zone_window_hold = lambda zid, now=None: True
+    run()
+    assert paused() == "window"
+    c.zone_window_hold = lambda zid, now=None: False
+    st["sensor.room"] = _State("unavailable")
+    run()
+    assert paused() == "sensor"
+    d["enable_pi_governor"] = False
+    assert c.device_attributes("HP")["governor"] is None
+
+
+def test_values_have_their_entity(coordinator):  # noqa: F811
+    c = coordinator
+    c.device_entries["HP"].data.update(oot_temp_entity="input_number.oot")
+    e = c.device_attributes("HP")["entities"]
+    assert e["room_temp"] == "sensor.room" and e["oot_temp"] == "input_number.oot"
+    assert e["pc_power"] == "sensor.uid_HP_power" and e["pc_status"] == "sensor.uid_HP_dist_status"
+    assert c.thermal_zones_payload()[0]["room_entity"] == "sensor.room"
+    assert c.overview_payload()["tile_entities"]["status_text"] == "sensor.uid_HUB_status_text"
+    h = c.house_payload()
+    assert h["entities"]["total_plan"] == "sensor.uid_HUB_total_plan" and h["entities"]["occupancy"]
+    assert {u["entity"] for u in h["plan"]["upcoming"]} <= {"sensor.uid_HP_plan", "sensor.uid_EV_plan"}
+
+
+def test_the_status_lines_keep_their_own_style():
+    """The list of stays had the same class name, and its rule put the icon above the text in the Status box."""
+    js = (PC / "www" / "power-controller-panel.js").read_text(encoding="utf-8")
+    assert re.findall(r"^\s*(\S*\s?)\.stl\{", js, re.M) == [".ovst "]
+    card = (PC / "www" / "power-controller-object-card.js").read_text(encoding="utf-8")
+    assert "Setpoint sent to device" not in card and "Setpoint on the device" in card

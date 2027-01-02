@@ -339,6 +339,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.panel_ui: dict[str, bool] = dict(PANEL_UI_DEFAULTS)       # 2.25.4: Mode / Occupancy on the panel
         self.eco_hold_off: set[str] = set()          # outdoor sensors that never trigger the eco hold (airing)
         self._window_hold_dev: dict[str, bool] = {}
+        self._governor_pause: dict[str, str | None] = {}      # 2.30.3: "window" / "limit" / "sensor" while not in use
         self.device_entries: dict[str, ConfigEntry] = {}
 
         # user/runtime state (persisted)
@@ -4488,6 +4489,10 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                              "floor_hold_kw": self.floor_hold_kw(e),
                              "heater_kind": self.device_cfg(e).get(CONF_HEATER_KIND, HEATER_ON_OFF)} for e in devs],
                 "room_temp": round(room_temp, 2) if room_temp is not None else None,
+                "room_entity": next((x for x in (self.device_cfg(e).get(CONF_ROOM_TEMP_SENSOR)
+                                                 for e in self.zone_temp_devices(zid)) if x), None),      # 2.30.3
+                "air_entity": next((self.device_cfg(e).get(CONF_AIR_TEMP_SENSOR) for e in self.zone_devices(zid)
+                                    if self.air_temp_c(e) is not None), None),
                 "floor": self.zone_is_floor(zid),                        # 2.22.0
                 "air_temp": (lambda a: round(a, 2) if a is not None else None)(
                     next((self.air_temp_c(e) for e in self.zone_devices(zid) if self.air_temp_c(e) is not None), None)),
@@ -4539,6 +4544,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             tank = self.tanks.get(eid)
             base = {"device_id": eid, "name": self.device_entries[eid].title,
                     "water_temp": self._read_float(d.get(CONF_WATER_TEMP_SENSOR)),
+                    "water_entity": d.get(CONF_WATER_TEMP_SENSOR),
                     "has_temp_sensor": bool(d.get(CONF_WATER_TEMP_SENSOR)), "has_power_sensor": bool(d.get(CONF_POWER_SENSOR))}
             out.append({**base, **(tank.summary() if tank else {"status": "no_model"})})
         return out
@@ -4844,12 +4850,13 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if hold:
             desired = min(desired, eco)
             setback = True                # no regulator correction while the window is open
+        room = self._read_float(d.get(CONF_ROOM_TEMP_SENSOR))
+        # 2.30.3: the card says why the regulator's last result is not used
+        self._governor_pause[eid] = "window" if hold else "limit" if setback else "sensor" if room is None else None
         if setback:
             desired = min(desired, eco)   # capacity/phase protection still wins
-        elif d.get(CONF_ENABLE_PI_GOVERNOR):
-            room = self._read_float(d.get(CONF_ROOM_TEMP_SENSOR))
-            if room is not None:
-                desired = self.distributor.compute_heatpump_governor_setpoint(eid, desired, room, 10.0)
+        elif d.get(CONF_ENABLE_PI_GOVERNOR) and room is not None:
+            desired = self.distributor.compute_heatpump_governor_setpoint(eid, desired, room, 10.0)
         await self._set_climate(now, eid, entity, desired, force=setback and self.warning_active)
 
     async def _actuate_hotwater(self, now, eid, d, entity, allowed: bool, setback: bool, safe: bool = False) -> None:
@@ -6071,9 +6078,14 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "room_temp": d.get(CONF_ROOM_TEMP_SENSOR),
             "water_temp": d.get(CONF_WATER_TEMP_SENSOR),
             "power": d.get(CONF_POWER_SENSOR),
+            # 2.30.3: a value on the card opens the dialog of the entity it comes from
+            "pc_power": self.own_entity_id("sensor", f"{eid}_power"),
+            "pc_status": self.own_entity_id("sensor", f"{eid}_dist_status"),
         }
         extra: dict[str, Any] = {}
         if dtype == DeviceType.CLIMATE_HEATING:
+            entities["oot_temp"] = d.get(CONF_OOT_TEMP_ENTITY)
+            entities["air_temp"] = d.get(CONF_AIR_TEMP_SENSOR)
             entities["temp_offset"] = self.own_entity_id("number", f"{eid}_temp_offset")
             if self.room_type(eid) == ROOM_BEDROOM:
                 entities["room_state"] = self.own_entity_id("select", f"{eid}_bedroom_state")
@@ -6173,6 +6185,9 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                      "runtime_today_h": round(self._day_runtime_h.get(eid, 0.0), 2)}
         elif dtype == DeviceType.PIPE_HEATING:
             extra = self.pipe_attributes(eid, d, now)
+            entities["pipe_temp"] = d.get(CONF_PIPE_TEMP_SENSOR)
+            entities["pipe_outdoor"] = {"own": d.get(CONF_PIPE_OUTDOOR_SENSOR), "weather": self._hub_cfg().get(CONF_WEATHER_ENTITY),
+                                        "sensor": self._hub_cfg().get(CONF_OUTDOOR_TEMP_SENSOR)}.get(extra["pipe_out_source"])
 
         if dtype != DeviceType.CLIMATE_HOTWATER:       # 2.21.0: dead control / power / temperature entities
             dw = self.device_dead_warnings(eid)
@@ -6224,10 +6239,23 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "energy_today_kwh": round(self._day_energy_kwh.get(eid, 0.0), 3),
             "entities": entities,
             "forecast_only": eid in self.plan_result.forecast_only,
-            "governor": self.distributor.pi_diag.get(eid) if d.get(CONF_ENABLE_PI_GOVERNOR) else None,
+            "governor": self.governor_payload(eid, d),
             "governor_enabled": bool(d.get(CONF_ENABLE_PI_GOVERNOR)),
             **extra,
         }
+
+    def governor_payload(self, eid: str, d: dict[str, Any]) -> dict[str, Any] | None:
+        """2.30.3: the regulator for the card. ``setpoint_out`` is what it has calculated, and that is not
+        always what the device has: the time between two commands and the smallest change hold it back.
+        ``setpoint_valid`` is the same value as the device would get it (its own steps and range)."""
+        g = self.distributor.pi_diag.get(eid) if d.get(CONF_ENABLE_PI_GOVERNOR) else None
+        if g is None:
+            return None
+        st = self.hass.states.get(d.get(CONF_TARGET_ENTITY) or "")
+        attrs = (st.attributes if st else None) or {}
+        return {**g, "setpoint_valid": climate_valid_temp(g["setpoint_out"], attrs.get("min_temp"), attrs.get("max_temp"),
+                                                          attrs.get("target_temp_step")),
+                "min_step": self.control.temp_min_delta_c, "paused": self._governor_pause.get(eid)}
 
     def target_now(self, eid: str, now: datetime) -> float | None:
         """2.29.1: the temperature a room should have in this quarter (eco while a window is open)."""
@@ -6330,6 +6358,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                              now, 1.0 / max(1, self.plan_spp) if self.plans_15m.get(eid) else 1.0)
             if na and dt_util.parse_datetime(na["start"]) < now + timedelta(hours=hours):
                 upcoming.append({"name": entry.title, "type": str(dtype), "start": na["start"], "end": na["end"],
+                                 "entity": self.own_entity_id("sensor", f"{eid}_plan"),
                                  "kwh": round(float(na.get("kwh") or 0.0), 2), "running": bool(na.get("running_now"))})
         upcoming.sort(key=lambda x: x["start"])
         occ = [OccupancyProfile.dominant_state(s) for s in self.occ_hour_states] if self.occ_hour_states else []
@@ -6353,6 +6382,8 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "occupancy_select": self.own_entity_id("select", f"{hub}_occupancy_select"),
                 "arrival_time": self.own_entity_id("datetime", f"{hub}_arrival_time"),
                 "departure_time": self.own_entity_id("datetime", f"{hub}_departure_time"),
+                # 2.30.3: behind the values on the card
+                **{k: self.own_entity_id("sensor", f"{hub}_{k}") for k in ("status_text", "occupancy", "total_plan")},
             },
             "presence_source": self.presence.source,
             "booking": self.booking_payload(),
@@ -6498,7 +6529,7 @@ class PowerControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         hub_id = self.hub_entry.entry_id
         tile_entities = {key: self.own_entity_id("sensor", f"{hub_id}_{key}") for key in (
             "energy_this_hour", "monthly_max", "energy_price", "monthly_cost", "capacity_charge", "grid_tariff",
-            "norgespris_remaining", "shadow_benefit", "monthly_energy")}
+            "norgespris_remaining", "shadow_benefit", "monthly_energy", "status_text")}
         grid_st = self.hass.states.get(cfg.get(CONF_ACTIVE_POWER_SENSOR) or "")
         grid_age = None if grid_st is None or grid_st.state in ("unknown", "unavailable") \
             else round(max(0.0, (dt_util.utcnow() - self._last_seen(grid_st)).total_seconds()), 1)

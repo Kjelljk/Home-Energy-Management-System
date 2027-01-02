@@ -188,6 +188,29 @@ class PowerControllerObjectCard extends HTMLElement {
     this.dispatchEvent(new CustomEvent("hass-more-info", { detail: { entityId }, bubbles: true, composed: true }));
   }
 
+  /* 2.30.3: a value that comes from an entity opens Home Assistant's own dialog (history) for it.
+     Returns the attributes for the element, or nothing when there is no such entity. inner: part of
+     something that is a button already (not a tab stop of its own). */
+  _mi(id, inner = false) {
+    if (!id || !this._hass.states[id]) return "";
+    return ` data-act="moreid" data-id="${pcEsc(id)}" title="Show history"${inner ? "" : ` role="button" tabindex="0"`}`;
+  }
+
+  /* the entity behind the power shown by _live() */
+  _powerId(src) {
+    const e = this._ents();
+    return { measured: e.power, measured_current: e.charging_current, offered_current: e.offered_current }[src] || e.pc_power;
+  }
+
+  /* the setting the target comes from now: comfort, eco or out-of-town (tank: the nominal temperature) */
+  _targetId(a, tgt) {
+    const e = this._ents(), off = pcNum(a.temp_offset) ?? 0;
+    if (a.device_type === "climate_hotwater") return e.nominal_temp;
+    const near = (v) => v !== null && tgt !== null && Math.abs(v - tgt) < 0.06;
+    const of = (v) => (pcNum(v) === null ? null : pcNum(v) + off);
+    return near(of(a.comfort_temp)) ? e.comfort_temp : near(of(a.eco_temp)) ? e.eco_temp : near(this._num(e.oot_temp)) ? e.oot_temp : e.plan;
+  }
+
   _toggle(entityId) { if (entityId) this._call("homeassistant", "toggle", { entity_id: entityId }); }
 
   _setNumber(entityId, value) {
@@ -215,10 +238,10 @@ class PowerControllerObjectCard extends HTMLElement {
   }
 
   // ------------------------------------------------------------------ render helpers
-  _stepper(key, value, unit, label, decimals) {
+  _stepper(key, value, unit, label, decimals, id) {
     const v = pcNum(value);
     return `<div class="stp"><button type="button" data-act="step" data-key="${key}" data-d="-1" aria-label="Lower ${pcEsc(label || key)}">−</button>
-      <output>${v === null ? "–" : v.toFixed(decimals)} ${unit}${label ? `<small>${pcEsc(label)}</small>` : ""}</output>
+      <output${this._mi(id)}>${v === null ? "–" : v.toFixed(decimals)} ${unit}${label ? `<small>${pcEsc(label)}</small>` : ""}</output>
       <button type="button" data-act="step" data-key="${key}" data-d="1" aria-label="Raise ${pcEsc(label || key)}">+</button></div>`;
   }
 
@@ -269,6 +292,12 @@ class PowerControllerObjectCard extends HTMLElement {
     return ctrl ? fmt(ctrl) : "–";              // 2.29.1: the temperatures have their own row (_tempsHtml)
   }
 
+  _stateId(a) {
+    const e = this._ents();
+    return { ev_charger: e.soc, appliance: e.appl_operation_state, simple_appliance: e.state || e.pc_power,
+      switch: this._powerId(this._live(a).src), pipe_heating: a.pipe_mode === "thermostat" ? e.pipe_temp : e.pipe_outdoor }[a.device_type];
+  }
+
   /* 2.29.1: heaters and tanks – measured temperature, target and setpoint, each with its own label.
      Target: what the room should have now (tank: the nominal temperature). Setpoint: what the device is
      set to – higher than the target while heat is stored or the regulator corrects. */
@@ -285,17 +314,20 @@ class PowerControllerObjectCard extends HTMLElement {
     const cur = ext ?? own ?? pcNum(a.current_temp);
     const deg = (v) => `${v.toFixed(1)} °C`;
     const cells = [];
-    const add = (cls, label, value, notes) => cells.push(`<div class="tc ${cls}"><span class="tl">${label}</span><b>${value}</b>${notes.filter(Boolean).map((n) => `<small>${n}</small>`).join("")}</div>`);
+    // 2.30.3: the tile opens the entity its value comes from; a note with its own entity opens that one
+    const add = (cls, label, value, notes, id) => cells.push(`<div class="tc ${cls}"${this._mi(id)}><span class="tl">${label}</span><b>${value}</b>${notes.filter(([n]) => n).map(([n, nid]) => `<small${this._mi(nid, true)}>${n}</small>`).join("")}</div>`);
+    const e = this._ents();
     if (cur !== null) add("act", !heat ? "Water now" : floor ? "Floor now" : "Room now", deg(cur), [
-      ext !== null && own !== null && Math.abs(own - ext) >= 0.05 ? `device reads ${deg(own)}` : "",
-      air !== null ? `air ${deg(air)}` : ""]);
+      [ext !== null && own !== null && Math.abs(own - ext) >= 0.05 ? `device reads ${deg(own)}` : "", this._controlId()],
+      [air !== null ? `air ${deg(air)}` : "", e.air_temp]],
+      ext !== null ? roomId : own !== null ? this._controlId() : heat ? roomId : e.water_temp);
     if (a.committed) {
       const tgt = heat ? pcNum(a.target_now) ?? pcNum((a.target_24h || [])[0]) : pcNum(this._val("nominal", a.nominal_temp));
       const min = heat ? null : pcNum(a.min_temp);
-      if (tgt !== null) add("tgt", "Target", deg(tgt), [min !== null ? `at least ${deg(min)}` : ""]);
+      if (tgt !== null) add("tgt", "Target", deg(tgt), [[min !== null ? `at least ${deg(min)}` : "", e.min_temp]], this._targetId(a, tgt));
     }
     const sp = pcNum(ctrl?.attributes?.temperature);
-    if (sp !== null) add("set", "Setpoint", ctrl.state === "off" ? "Off" : deg(sp), [ctrl.state === "off" ? "" : "on the device"]);
+    if (sp !== null) add("set", "Setpoint", ctrl.state === "off" ? "Off" : deg(sp), [[ctrl.state === "off" ? "" : "on the device"]], ctrl.entity_id);
     return cells.length ? `<div class="temps">${cells.join("")}</div>` : "";
   }
 
@@ -335,12 +367,12 @@ class PowerControllerObjectCard extends HTMLElement {
     const L = this._live(a), live = L.kw, est = !["measured", "measured_current", "off"].includes(L.src);
     const alloc = pcNum(a.allocated_kw) ?? 0, nom = Math.max(0.1, pcNum(a.nominal_kw) ?? 1);
     const kw = key === "manual"
-      ? `<span class="kw">${L.src === "measured" ? `${live.toFixed(2)} kW measured` : "no power sensor"}</span>`
-      : (alloc <= 0 && live <= 0.01) ? "" : `<span class="kw" title="Power now (${this._srcText(L.src)}) / power granted by the distribution">${live.toFixed(2)}${est ? "*" : ""} / ${alloc.toFixed(1)} kW</span>`;
+      ? `<span class="kw"${L.src === "measured" ? this._mi(this._powerId(L.src)) : ""}>${L.src === "measured" ? `${live.toFixed(2)} kW measured` : "no power sensor"}</span>`
+      : (alloc <= 0 && live <= 0.01) ? "" : `<span class="kw"${this._mi(this._powerId(L.src)).replace("Show history", `Power now (${this._srcText(L.src)}) / power granted by the distribution`)}>${live.toFixed(2)}${est ? "*" : ""} / ${alloc.toFixed(1)} kW</span>`;
     const meter = key === "manual" || alloc <= 0 ? "" :
       `<div class="meter"><i style="width:${Math.min(100, (alloc / nom) * 100)}%;background:color-mix(in srgb, ${st.color} 30%, transparent)"></i><i style="width:${Math.min(100, (live / nom) * 100)}%;background:${st.color}"></i></div>`;
     const detail = a.device_type === "appliance" ? pcEsc(a.program_name || a.program || "") : this._distDetail({ ...a, ui_status: key });
-    return `<div style="--s:${st.color}"><div class="dist${st.pulse ? " pulse" : ""}" role="status"><span class="d"></span><b>${st.label}</b><span class="dt">${detail}</span>${kw}</div>${meter}</div>`;
+    return `<div style="--s:${st.color}"><div class="dist${st.pulse ? " pulse" : ""}" role="status"><span class="d"></span><b${key === "manual" ? "" : this._mi(this._ents().pc_status)}>${st.label}</b><span class="dt">${detail}</span>${kw}</div>${meter}</div>`;
   }
 
   _nextText(a) {
@@ -440,7 +472,7 @@ class PowerControllerObjectCard extends HTMLElement {
     return `<div class="strip"><div class="sh">${legend}</div><b class="tipv" role="status" aria-live="polite" hidden></b>
       <svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Planned kWh per hour, next 24 hours" data-act="strip">${o}</svg>
       <div class="sl" style="padding-left:${(L / W) * 100}%;padding-right:${(R / W) * 100}%">${labels.map((l) => `<span>${l}</span>`).join("")}</div>
-      <div class="nxt">${forecast ? this._forecastText(a, plan) : this._nextText(a)}</div></div>`;
+      <div class="nxt"${this._mi(this._ents().plan)}>${forecast ? this._forecastText(a, plan) : this._nextText(a)}</div></div>`;
   }
 
   _evLive(a) {
@@ -461,24 +493,24 @@ class PowerControllerObjectCard extends HTMLElement {
   }
 
   _evInfo(a) {
-    const v = this._evLive(a), L = this._live(a), rows = [];
-    if (v.status) rows.push(["Connector", v.status]);
-    if (v.ic !== null) rows.push(["Charging current (measured)", `${v.ic.toFixed(1)} A`]);
-    if (v.io !== null) rows.push(["Current offered to car", `${v.io.toFixed(0)} A`]);
+    const v = this._evLive(a), L = this._live(a), rows = [], e = this._ents();
+    if (v.status) rows.push(["Connector", v.status, e.connector_status]);
+    if (v.ic !== null) rows.push(["Charging current (measured)", `${v.ic.toFixed(1)} A`, e.charging_current]);
+    if (v.io !== null) rows.push(["Current offered to car", `${v.io.toFixed(0)} A`, e.offered_current]);
     if (pcNum(a.commanded_current_a) !== null) rows.push(["Current set by Power Controller", `${pcNum(a.commanded_current_a).toFixed(0)} A`]);
-    if (v.limit !== null) rows.push(["Car current limit", `${v.limit.toFixed(0)} A`]);
-    rows.push([`Power (${this._srcText(L.src)})`, `${L.kw.toFixed(2)} kW`]);
-    if (a.car_home === true || a.car_home === false) rows.push(["Car", a.car_home ? "at home" : "not at home"]);
-    if (a.car_timer) rows.push(["Car's own charge timer", a.car_timer]);
-    if (pcNum(a.car_outdoor_c) !== null) rows.push(["Outdoor temperature (car)", `${pcNum(a.car_outdoor_c).toFixed(1)} °C`]);
+    if (v.limit !== null) rows.push(["Car current limit", `${v.limit.toFixed(0)} A`, e.car_current_limit]);
+    rows.push([`Power (${this._srcText(L.src)})`, `${L.kw.toFixed(2)} kW`, this._powerId(L.src)]);
+    if (a.car_home === true || a.car_home === false) rows.push(["Car", a.car_home ? "at home" : "not at home", e.car_location]);
+    if (a.car_timer) rows.push(["Car's own charge timer", a.car_timer, e.car_timer]);
+    if (pcNum(a.car_outdoor_c) !== null) rows.push(["Outdoor temperature (car)", `${pcNum(a.car_outdoor_c).toFixed(1)} °C`, e.car_outdoor]);
     if (pcNum(a.preheat_kw) !== null) rows.push(["Preheating power (expected)", `${pcNum(a.preheat_kw).toFixed(1)} kW${a.preheat_learned ? ` · learned from ${a.preheat_learned}` : ""}`]);
-    if (v.session !== null) rows.push(["Energy this session", `${v.session.toFixed(2)} kWh`]);
+    if (v.session !== null) rows.push(["Energy this session", `${v.session.toFixed(2)} kWh`, e.session_energy]);
     if (Array.isArray(a.opt_current_a) && a.opt_current_a.length === 2) rows.push(["Optimal current", `${a.opt_current_a[0]}–${a.opt_current_a[1]} A`]);
     // 2.24.0: the last starts / pauses / resumes with the reason Power Controller had
     const ev = Array.isArray(a.ev_events) ? a.ev_events.slice(-6).reverse() : [];
     const evh = ev.length ? `<div class="gv evi evlog">${ev.map((x) => { const t = new Date(x.ts);
       return `<span>${pcEsc(`${t.toDateString() === new Date().toDateString() ? "" : `${t.toLocaleDateString(undefined, { weekday: "short" })} `}${pcHHMM(t)} ${x.kind}`)}</span><b>${pcEsc(x.reason || "")}</b>`; }).join("")}</div>` : "";
-    return `<div class="gv evi">${rows.map(([k, val]) => `<span>${pcEsc(k)}</span><b>${pcEsc(val)}</b>`).join("")}</div>${evh}`;
+    return `<div class="gv evi">${rows.map(([k, val, id]) => `<span>${pcEsc(k)}</span><b${this._mi(id)}>${pcEsc(val)}</b>`).join("")}</div>${evh}`;
   }
 
   /* 2.27.0: the tank has been hot enough within the normal interval between two legionella cycles –
@@ -561,16 +593,17 @@ class PowerControllerObjectCard extends HTMLElement {
     const rows = [];
     const cls = a.appliance_state_class;
     const pname = a.program_name || a.program;
-    rows.push(["State", this._applState(a)]);
-    if (a.program) rows.push(["Program", pname !== a.program ? `${pname} (${a.program})` : pname]);
-    if (cls === "delayed" && a.start_at) rows.push(["Starts", this._when(a.start_at)]);
-    if (a.finish_at && cls !== "idle") rows.push(["Finished", this._when(a.finish_at)]);
-    if (pcNum(a.progress) !== null && cls === "running") rows.push(["Progress", `${pcNum(a.progress).toFixed(0)} %`]);
+    const e = this._ents();
+    rows.push(["State", this._applState(a), e.appl_operation_state]);
+    if (a.program) rows.push(["Program", pname !== a.program ? `${pname} (${a.program})` : pname, e.appl_active_program || e.appl_selected_program]);
+    if (cls === "delayed" && a.start_at) rows.push(["Starts", this._when(a.start_at), e.appl_start_in]);
+    if (a.finish_at && cls !== "idle") rows.push(["Finished", this._when(a.finish_at), e.appl_finish_at || e.appl_remaining]);
+    if (pcNum(a.progress) !== null && cls === "running") rows.push(["Progress", `${pcNum(a.progress).toFixed(0)} %`, e.appl_progress]);
     const exp = pcNum(a.expected_kwh) !== null && cls !== "idle";
     if (exp) rows.push([`Expected (${a.expected_source || (a.program_learned ? "learned" : "default")})`,
       `${pcNum(a.expected_kwh).toFixed(2)} kWh · ${pcNum(a.expected_duration_h).toFixed(1)} h`]);
     const L = this._live(a);
-    rows.push([`Power (${this._srcText(L.src)})`, `${L.kw.toFixed(2)} kW`]);
+    rows.push([`Power (${this._srcText(L.src)})`, `${L.kw.toFixed(2)} kW`, this._powerId(L.src)]);
     rows.push(["Programs in register", String(a.programs_known ?? 0)]);
     const prog = cls === "running" && pcNum(a.progress) !== null
       ? `<div class="socb" style="margin-top:10px"><i style="width:${Math.min(100, pcNum(a.progress))}%"></i></div>` : "";
@@ -581,7 +614,7 @@ class PowerControllerObjectCard extends HTMLElement {
     sum.push(`${L.kw.toFixed(2)} kW`);
     return `${this._stripHtml(a)}${prog}<div class="feat">
       <details class="evd" ${this._detailsOpen() ? "open" : ""}><summary><span>Details</span><em>${pcEsc(sum.join(" · "))}</em></summary>
-      <div class="gv evi" style="margin-top:8px">${rows.map(([k, v]) => `<span>${pcEsc(k)}</span><b>${pcEsc(v)}</b>`).join("")}</div>
+      <div class="gv evi" style="margin-top:8px">${rows.map(([k, v, id]) => `<span>${pcEsc(k)}</span><b${this._mi(id)}>${pcEsc(v)}</b>`).join("")}</div>
       <div class="hint" style="margin-top:6px">Read only – Power Controller plans around it but never controls it. Program names are set in the panel: Settings → Appliance program registers.</div>
       </details></div>`;
   }
@@ -623,19 +656,38 @@ class PowerControllerObjectCard extends HTMLElement {
     if (cur) { const cx = s.L + (i + 0.5) * s.bw; cur.setAttribute("x1", cx); cur.setAttribute("x2", cx); cur.style.opacity = 0.6; }
   }
 
+  /* 2.30.3: what the regulator has calculated and what the device really has are two rows: the time between
+     two commands (30 min for a regulated heater) and the smallest change can keep them apart for a while. */
   _governorHtml(a) {
     if (!a.governor_enabled || !a.committed) return "";
-    const g = a.governor;
-    const rows = g ? [
-      ["Room (external sensor)", `${g.room_temp.toFixed(1)} °C`], ["Target", `${g.target_temp.toFixed(1)} °C`],
+    const g = a.governor, e = this._ents(), ctrl = this._st(this._controlId());
+    if (!g) return `<details class="gov" ${this._govOpen ? "open" : ""}><summary>Regulator · external room sensor</summary>
+      <div class="hint">No regulator output yet (the device has not been allowed to heat since start-up).</div></details>`;
+    const deg = (v) => `${v.toFixed(1)} °C`, calc = pcNum(g.setpoint_valid) ?? g.setpoint_out;
+    const dev = pcNum(ctrl?.attributes?.temperature), differs = dev !== null && Math.abs(calc - dev) >= 0.05;
+    const hold = pcNum(a.hold_remaining_s) ?? 0, lc = a.last_command, step = pcNum(g.min_step) ?? 0;
+    const sent = lc && pcNum(lc.value) !== null && dev !== null && Math.abs(pcNum(lc.value) - dev) < 0.05 ? ` · sent ${pcHHMM(new Date(lc.ts))}` : "";
+    const why = { window: "a window is open – the device is held at eco", limit: "power is limited – the device is held at eco",
+      sensor: "the room sensor has no value" }[g.paused];
+    const waits = !why && differs && Math.abs(calc - dev) >= step - 1e-9;
+    const note = why ? `Not in use now: ${why}. The values are from the last time it was.`
+      : waits && hold > 0 ? `${deg(calc)} is not sent yet: the next change is allowed in ${Math.floor(hold / 60)}:${String(hold % 60).padStart(2, "0")}. Until then the device keeps ${deg(dev)}.`
+        : waits ? `${deg(calc)} is not sent yet. The device still has ${deg(dev)}.`
+          : differs ? `The difference is smaller than the smallest setpoint change (${step.toFixed(1)} °C), so nothing is sent.` : "";
+    const held = pcNum(g.offset_held), off = `${g.offset.toFixed(2)} K${g.saturated ? " · limited" : ""}`;
+    const rows = [
+      ["Room (external sensor)", deg(g.room_temp), e.room_temp], ["Target", deg(g.target_temp), this._targetId(a, g.target_temp)],
       ["Error", `${g.error >= 0 ? "+" : ""}${g.error.toFixed(2)} K`], [`P term (Kp ${g.kp})`, `${g.p_term.toFixed(2)} K`],
-      [`I term (Ki ${g.ki})`, `${g.i_term.toFixed(2)} K`], ["Offset (−2…+4)", `${g.offset.toFixed(2)} K${g.saturated ? " · limited" : ""}`],
-      ["Setpoint sent to device", `${g.setpoint_out.toFixed(1)} °C`],
-    ] : [];
-    return `<details class="gov" ${this._govOpen ? "open" : ""}><summary>Regulator · external room sensor${g ? ` <span class="hint">→ ${g.setpoint_out.toFixed(1)} °C</span>` : ""}</summary>
-      ${g ? `<div class="gv">${rows.map(([k, v]) => `<span>${k}</span><b>${v}</b>`).join("")}</div>
-      <div class="hint">Power Controller corrects the device's setpoint from the external room sensor so the room reaches the target.</div>`
-        : `<div class="hint">No regulator output yet (the device has not been allowed to heat since start-up).</div>`}</details>`;
+      [`I term (Ki ${g.ki})`, `${g.i_term.toFixed(2)} K`],
+      // the offset in use moves in steps of 0.5 and only after a clear change: show it when it is not just rounded
+      ["Offset (−2…+4)", held !== null && Math.abs(held - g.offset) > 0.26 ? `${off} · ${held.toFixed(1)} in use` : off],
+      ["Calculated setpoint", deg(calc)],
+      ...(dev !== null ? [[`Setpoint on the device${sent}`, deg(dev), ctrl.entity_id]] : []),
+    ];
+    return `<details class="gov" ${this._govOpen ? "open" : ""}><summary>Regulator · external room sensor <span class="hint">${why ? "not in use now" : `→ ${deg(calc)}${waits ? " · waiting" : ""}`}</span></summary>
+      <div class="gv">${rows.map(([k, v, id]) => `<span>${k}</span><b${this._mi(id)}>${v}</b>`).join("")}</div>
+      ${note ? `<div class="hint gn">${note}</div>` : ""}
+      <div class="hint">Power Controller corrects the device's setpoint from the external room sensor so the room reaches the target.</div></details>`;
   }
 
   _committedBody(a) {
@@ -646,27 +698,27 @@ class PowerControllerObjectCard extends HTMLElement {
     if (this._config.show_correction && t === "climate_heating" && e.temp_offset) {
       const v = pcNum(this._val("offset", a.temp_offset)) ?? 0;
       f += `<div class="stp corr"><button type="button" data-act="step" data-key="offset" data-d="-1" aria-label="Colder">−</button>
-        <output>${v > 0 ? "+" : v < 0 ? "−" : "±"}${Math.abs(v).toFixed(1)} °C<small>${v ? "Correction · until bedtime" : "Warmer / colder"}</small></output>
+        <output${this._mi(e.temp_offset)}>${v > 0 ? "+" : v < 0 ? "−" : "±"}${Math.abs(v).toFixed(1)} °C<small>${v ? "Correction · until bedtime" : "Warmer / colder"}</small></output>
         <button type="button" data-act="step" data-key="offset" data-d="1" aria-label="Warmer">+</button></div>`;
     }
     if (this._config.show_targets) {
       if (t === "climate_heating") {
         const parts = [];
-        if (e.comfort_temp) parts.push(this._stepper("comfort", this._val("comfort", a.comfort_temp), "°C", "Comfort", 1));
-        if (e.eco_temp) parts.push(this._stepper("eco", this._val("eco", a.eco_temp), "°C", "Eco", 1));
+        if (e.comfort_temp) parts.push(this._stepper("comfort", this._val("comfort", a.comfort_temp), "°C", "Comfort", 1, e.comfort_temp));
+        if (e.eco_temp) parts.push(this._stepper("eco", this._val("eco", a.eco_temp), "°C", "Eco", 1, e.eco_temp));
         if (parts.length) f += `<div class="${parts.length > 1 ? "row2" : ""}">${parts.join("")}</div>`;
       } else if (t === "climate_hotwater" && e.nominal_temp) {
-        f = this._stepper("nominal", this._val("nominal", a.nominal_temp), "°C", "Target (nominal temperature)", 0);
+        f = this._stepper("nominal", this._val("nominal", a.nominal_temp), "°C", "Target (nominal temperature)", 0, e.nominal_temp);
       } else if (t === "switch" && e.runtime_hours) {
-        f = this._stepper("runtime", this._val("runtime", a.runtime_required_h), "h", "Required runtime per day", 0);
+        f = this._stepper("runtime", this._val("runtime", a.runtime_required_h), "h", "Required runtime per day", 0, e.runtime_hours);
       } else if (t === "ev_charger") {
         const soc = pcNum(a.soc), tgt = pcNum(this._val("target_soc", a.target_soc)) ?? 80;
         // 2.24.0: date and time; without a deadline the next 07:00 is offered
         const fin = a.finish_by ? pcLocalInput(new Date(a.finish_by)) : (() => { const d = new Date(); d.setHours(7, 0, 0, 0); if (d <= new Date()) d.setDate(d.getDate() + 1); return pcLocalInput(d); })();
         f = `${this._evWarnHtml(a)}<div><div class="socb"><i style="width:${soc ?? 0}%"></i><em style="left:${tgt}%"></em></div>
-             <div class="sl"><span>${soc === null ? "–" : soc.toFixed(0)} % now</span><span>target ${tgt} %</span></div></div>
-             ${e.car_current_limit ? this._stepper("car_limit", this._val("car_limit", a.car_current_limit_a), "A", "Car current limit", 0) : ""}
-             ${e.target_soc ? this._stepper("target_soc", tgt, "%", a.target_soc_source === "car" ? "Car target" : "Target", 0) : ""}
+             <div class="sl"><span${this._mi(e.soc)}>${soc === null ? "–" : soc.toFixed(0)} % now</span><span${this._mi(e.target_soc)}>target ${tgt} %</span></div></div>
+             ${e.car_current_limit ? this._stepper("car_limit", this._val("car_limit", a.car_current_limit_a), "A", "Car current limit", 0, e.car_current_limit) : ""}
+             ${e.target_soc ? this._stepper("target_soc", tgt, "%", a.target_soc_source === "car" ? "Car target" : "Target", 0, e.target_soc) : ""}
              ${e.finish_by ? `<label class="sel${a.deadline_enabled === false ? " dim" : ""}"><ha-icon icon="mdi:clock-check-outline"></ha-icon><span class="sr">Ready by</span><input type="datetime-local" data-act="finish" value="${fin}" aria-label="Ready by (date and time)" ${a.deadline_enabled === false ? "disabled" : ""}></label>` : ""}
              <div class="chips">${e.deadline_enabled ? `<button type="button" class="chip2" data-act="tog" data-key="deadline_enabled" aria-pressed="${a.deadline_enabled !== false}"><ha-icon icon="mdi:clock-end"></ha-icon>${a.deadline_enabled !== false ? "Deadline on" : "No deadline"}</button>` : ""}
              ${e.min_soc_enabled ? `<button type="button" class="chip2" data-act="tog" data-key="min_soc_enabled" aria-pressed="${!!a.min_soc_enabled}"><ha-icon icon="mdi:battery-clock-outline"></ha-icon>Min ${pcNum(a.min_soc) ?? 30} %${a.min_soc_enabled && a.min_soc_deadline ? ` by ${new Date(a.min_soc_deadline).toLocaleDateString(undefined, { weekday: "short" })} ${pcHHMM(new Date(a.min_soc_deadline))}` : a.min_soc_enabled ? " within 24 h" : " off"}</button>` : ""}</div>
@@ -678,7 +730,7 @@ class PowerControllerObjectCard extends HTMLElement {
     if (this._config.show_room_state && t === "climate_heating" && e.room_state) f += this._roomStateHtml(a);
     const hold = pcNum(a.hold_remaining_s) ?? 0;
     const lc = a.last_command;
-    const lcTxt = lc && lc.value !== null && lc.value !== undefined ? ` · last command ${Number(lc.value).toFixed(lc.unit === "A" ? 0 : 1)} ${lc.unit} ${pcHHMM(new Date(lc.ts))}` : "";
+    const lcTxt = lc && lc.value !== null && lc.value !== undefined ? ` · <span${this._mi(lc.unit === "A" ? e.offered_current : this._controlId())}>last command ${Number(lc.value).toFixed(lc.unit === "A" ? 0 : 1)} ${pcEsc(lc.unit)} ${pcHHMM(new Date(lc.ts))}</span>` : "";
     const evTxt = t === "ev_charger" && a.last_action ? ` · ${a.last_action}` : "";
     const holdTxt = (hold > 0 ? `Next change allowed in ${Math.floor(hold / 60)}:${String(hold % 60).padStart(2, "0")}` : `Plan #${a.plan_priority ?? "–"}`) + lcTxt + evTxt;
     // 2.18.0: a manual mode / fan is allowed while the room keeps its temperature
@@ -701,7 +753,7 @@ class PowerControllerObjectCard extends HTMLElement {
         ${b("start", "mdi:play", "Start", !sw, false)}
         ${b(paused ? "resume" : "pause", paused ? "mdi:play-pause" : "mdi:pause", paused ? "Resume" : "Pause", sw, paused)}
         ${b("stop", "mdi:stop", "Stop", sw, false)}</div>
-      ${this._stepper("man_a", amps, "A", paused ? "Current offered · paused" : "Current offered", 0)}`;
+      ${this._stepper("man_a", amps, "A", paused ? "Current offered · paused" : "Current offered", 0, this._ents().offered_current)}`;
   }
 
   _evManual(action, current) {
@@ -734,7 +786,7 @@ class PowerControllerObjectCard extends HTMLElement {
     if (dom === "climate") {
       const hv = pick(at.hvac_modes);
       if (on("modes") && hv.length) f.push(this._segment("hvac", ctrl.state, hv));
-      if (on("temperature") && pcNum(at.temperature) !== null) f.push(this._stepper("ctemp", this._val("ctemp", at.temperature), "°C", "Setpoint", 1));
+      if (on("temperature") && pcNum(at.temperature) !== null) f.push(this._stepper("ctemp", this._val("ctemp", at.temperature), "°C", "Setpoint", 1, ctrl.entity_id));
       if (on("preset") && Array.isArray(at.preset_modes) && at.preset_modes.length) f.push(this._select("preset", "mdi:sofa-outline", at.preset_mode, at.preset_modes, "Preset"));
       if (on("fan") && Array.isArray(at.fan_modes) && at.fan_modes.length) f.push(this._select("fan", "mdi:fan", at.fan_mode, at.fan_modes, "Fan mode"));
       if (on("swing") && Array.isArray(at.swing_modes) && at.swing_modes.length) f.push(this._select("swing", "mdi:arrow-oscillating", at.swing_mode, at.swing_modes, "Swing mode"));
@@ -742,7 +794,7 @@ class PowerControllerObjectCard extends HTMLElement {
       const ops = pick(at.operation_list);
       if (on("modes") && ops.length && ops.length <= 4) f.push(this._segment("op", at.operation_mode || ctrl.state, ops));
       else if (on("modes") && ops.length) f.push(this._select("op", "mdi:water-boiler", at.operation_mode || ctrl.state, ops, "Operation"));
-      if (on("temperature") && pcNum(at.temperature) !== null) f.push(this._stepper("wtemp", this._val("wtemp", at.temperature), "°C", "Setpoint", 0));
+      if (on("temperature") && pcNum(at.temperature) !== null) f.push(this._stepper("wtemp", this._val("wtemp", at.temperature), "°C", "Setpoint", 0, ctrl.entity_id));
     } else if (!on("onoff")) {
       // on/off hidden by the card option
     } else {
@@ -755,7 +807,7 @@ class PowerControllerObjectCard extends HTMLElement {
   _render() {
     if (!this._config || !this._hass) return;
     const root = this.shadowRoot;
-    const focusKey = root.activeElement?.dataset ? `${root.activeElement.dataset.act}|${root.activeElement.dataset.key || ""}|${root.activeElement.dataset.d || root.activeElement.dataset.v || ""}` : null;
+    const focusKey = root.activeElement?.dataset ? `${root.activeElement.dataset.act}|${root.activeElement.dataset.key || ""}|${root.activeElement.dataset.d || root.activeElement.dataset.v || root.activeElement.dataset.id || ""}` : null;
     const a = this._attrs();
     if (!a || !a.entry_id) {
       root.innerHTML = `${this._css()}<ha-card><div class="warn">${pcEsc(this._config.entity)} is not a Power Controller device plan sensor.<br>Choose <b>sensor.pc_&lt;device&gt;_plan</b>.</div></ha-card>`;
@@ -772,7 +824,7 @@ class PowerControllerObjectCard extends HTMLElement {
       <ha-card style="--c:${color}">
         <div class="hdr">
           <button type="button" class="ico${active ? " act" : ""}" data-act="more" aria-label="Details for ${pcEsc(name)}"><ha-icon icon="${pcEsc(icon)}"></ha-icon></button>
-          <div class="nm" data-act="more"><b>${pcEsc(name)}</b><span>${pcEsc(this._stateLine(a, ctrl))}</span></div>
+          <div class="nm" data-act="more"><b>${pcEsc(name)}</b><span${this._mi(this._stateId(a), true)}>${pcEsc(this._stateLine(a, ctrl))}</span></div>
           ${this._legionellaHtml(a)}
           ${["appliance", "simple_appliance"].includes(a.device_type) ? `<span class="badge ro">Read only</span>` : `<button type="button" class="badge" data-act="commit" aria-pressed="${committed}" aria-label="${committed ? "Committed" : "Uncommitted"}"
             title="${committed ? "Controlled by Power Controller – tap to release" : "Not controlled – tap to let Power Controller manage it"}" ${this._ents().committed ? "" : "disabled"}>
@@ -783,7 +835,7 @@ class PowerControllerObjectCard extends HTMLElement {
       </ha-card>`;
     if (focusKey) {
       const [act, key, dv] = focusKey.split("|");
-      const sel = `[data-act="${act}"]${key ? `[data-key="${key}"]` : ""}${dv ? `[data-d="${dv}"],[data-act="${act}"]${key ? `[data-key="${key}"]` : ""}[data-v="${dv}"]` : ""}`;
+      const sel = `[data-act="${act}"]${key ? `[data-key="${key}"]` : ""}${dv ? `[data-d="${dv}"],[data-act="${act}"]${key ? `[data-key="${key}"]` : ""}[data-v="${dv}"],[data-act="${act}"][data-id="${dv}"][tabindex],button[data-act="${act}"][data-id="${dv}"]` : ""}`;
       // preventScroll: a re-render (every value update) must not scroll the page to the last tapped card
       try { root.querySelector(sel)?.focus({ preventScroll: true }); } catch (_) { /* ignore */ }
     }
@@ -816,6 +868,9 @@ class PowerControllerObjectCard extends HTMLElement {
         el.addEventListener("pointerdown", (ev) => this._stripTip(ev, el));
         el.addEventListener("pointerleave", () => { const o = root.querySelector(".tipv"); if (o) o.hidden = true; const c = el.querySelector(".cur"); if (c) c.style.opacity = 0; });
         return;
+      }
+      if (el.getAttribute("role") === "button") {
+        el.addEventListener("keydown", (ev) => { if (ev.target === el && (ev.key === "Enter" || ev.key === " ")) { ev.preventDefault(); el.click(); } });
       }
       el.addEventListener("click", (ev) => {
         ev.stopPropagation();
@@ -893,6 +948,9 @@ class PowerControllerObjectCard extends HTMLElement {
         --r:var(--ha-card-border-radius, 12px)}
       button{font-family:inherit}
       button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid var(--primary-color);outline-offset:2px}
+      [data-act=moreid]{cursor:pointer;border-radius:6px}
+      [role=button]:focus-visible{outline:2px solid var(--primary-color);outline-offset:2px}
+      @media (hover:hover){[data-act=moreid]:not(.tc):not(.sens):hover{text-decoration:underline dotted;text-underline-offset:3px}.tc[data-act=moreid]:hover{background:var(--soft2)}}
       .hdr{display:flex;align-items:center;gap:12px;min-width:0}
       .ico{width:40px;height:40px;border-radius:50%;display:grid;place-items:center;flex:none;background:var(--soft);color:var(--mut);border:0;cursor:pointer;padding:0}
       .ico.act{background:color-mix(in srgb, var(--c) 20%, transparent);color:var(--c)}
@@ -903,6 +961,7 @@ class PowerControllerObjectCard extends HTMLElement {
       .nm span{display:block;font-size:12.5px;line-height:1.35;color:var(--mut);overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
       .temps{display:flex;gap:6px;margin-top:10px}
       .tc{flex:1 1 0;min-width:0;padding:7px 9px;border-radius:calc(var(--r) * .7);background:var(--soft);font-variant-numeric:tabular-nums}
+      .tc[data-act=moreid]{border-radius:calc(var(--r) * .7)}
       .tc .tl{display:flex;align-items:center;gap:5px;font-size:12px;color:var(--mut)}
       .tc b{display:block;font-size:16px;font-weight:500;line-height:1.35;color:var(--ink);white-space:nowrap}
       .tc.act b{font-weight:700}
@@ -920,6 +979,7 @@ class PowerControllerObjectCard extends HTMLElement {
       .dist b{color:var(--s);font-weight:600;white-space:nowrap}
       .dist .dt{color:var(--mut);flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
       .dist .kw{font-variant-numeric:tabular-nums;color:var(--ink);white-space:nowrap;font-weight:500}
+      .dist [data-act=moreid]{padding:7px 0;margin:-7px 0}
       .meter{height:4px;border-radius:4px;background:var(--soft2);margin-top:6px;overflow:hidden;position:relative}
       .meter i{position:absolute;top:0;bottom:0;left:0;border-radius:4px}
       .strip{margin-top:10px;position:relative}
@@ -944,7 +1004,8 @@ class PowerControllerObjectCard extends HTMLElement {
       details.gov{margin-top:10px;background:var(--soft);border-radius:calc(var(--r) * .7);padding:8px 10px;font-size:12.5px}
       details.gov summary{cursor:pointer;font-weight:600;color:var(--ink)}
       .gv{display:grid;grid-template-columns:1fr auto;gap:4px 12px;margin:8px 0 6px;font-variant-numeric:tabular-nums}
-      .gv span{color:var(--mut)}
+      .gv span{color:var(--mut)}.gv b{justify-self:end}
+      .gn{margin:0 0 6px;color:var(--ink)}
       .gv.evlog{font-size:13px;border-top:1px solid var(--divider-color,rgba(127,127,127,.2));padding-top:6px}
       .gv.evlog b{font-weight:500;text-align:right}
       .sl{display:flex;justify-content:space-between;font-size:11.5px;color:var(--mut);margin-top:3px}
@@ -958,6 +1019,7 @@ class PowerControllerObjectCard extends HTMLElement {
       .stp{display:flex;align-items:center;height:44px;border-radius:calc(var(--r) * .9);background:var(--soft);padding:0 4px}
       .stp button{width:40px;height:40px;border:0;background:transparent;color:var(--ink);font-size:20px;cursor:pointer;border-radius:10px}
       .stp output{flex:1;text-align:center;font-size:14px;color:var(--ink);font-variant-numeric:tabular-nums}
+      .stp output[data-act]{align-self:stretch;display:flex;flex-direction:column;justify-content:center}
       .stp output small{display:block;font-size:11.5px;color:var(--mut);line-height:1.1}
       .sel{display:flex;align-items:center;gap:10px;height:44px;border-radius:calc(var(--r) * .9);background:var(--soft);padding:0 12px;color:var(--mut);--mdc-icon-size:18px}
       .sel{min-width:0;max-width:100%;box-sizing:border-box}

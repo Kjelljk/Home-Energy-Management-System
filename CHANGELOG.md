@@ -8,8 +8,14 @@
   Home – at the arrival time, by hand or from the presence input. A later departure is kept.
 - **The plan made one minute before the arrival** no longer lowers the rooms when the house schedule says *Away* or *Sleeping*: the
   3 hours of comfort after an arrival now count in that plan too.
+- **Status on the Overview:** the icon and the text are on the same line again.
+- **Regulator box on the heater card:** *Setpoint sent to device* was the value the regulator had just calculated, not the one the device had.
+  The box now shows *Calculated setpoint* and *Setpoint on the device* (with the time it was sent), and says why a new value waits:
+  the time between two commands, a change that is too small, an open window or limited power.
 
 ### Changed
+- **Press a value to see its history:** the temperatures, power, status, settings and details on the object card, the values on the house
+  card, and more values on the panel (rooms, hot water, Norgespris, Distribution) open Home Assistant's own window for the entity.
 - **Overload settings explained:** the manual (section 5.7) now tells how to set them up step by step, with values for each type of
   main fuse or breaker, what every field does and an example. The fields on the hub have clearer names and a help text each.
 - **Check your values:** the default times are longer than many breakers allow for large overloads. The defaults are not changed, so

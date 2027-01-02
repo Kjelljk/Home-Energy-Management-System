@@ -446,6 +446,12 @@ class PowerControllerPanel extends HTMLElement {
     this.dispatchEvent(ev);
   }
 
+  /* 2.30.3: the attributes that make a value open that dialog; nothing when there is no such entity */
+  _mi(id) { return id && this._hass?.states?.[id] ? ` data-mi="${pE(id)}" role="button" tabindex="0" title="Show history"` : ""; }
+
+  /* the entity behind a device's live power */
+  _powerId(x) { return x.entities?.power || x.entities?.pc_power || this._data?.history_entities?.devices?.[x.entry_id]; }
+
   /* Grid power tile: green = new value within 10 s, yellow = 10–60 s, red = older / unavailable */
   _gridAge() {
     const d = this._data; if (!d) return null;
@@ -1266,9 +1272,9 @@ class PowerControllerPanel extends HTMLElement {
     const lines = d.status || [], sig = JSON.stringify(lines);
     if (sig === this._ovstSig) return;
     this._ovstSig = sig;
-    el.innerHTML = `<div class="lbl">Status</div>${lines.length
+    el.innerHTML = `<div class="lbl">Status</div><div${this._mi(d.tile_entities?.status_text)}>${lines.length
       ? lines.map((x) => `<div class="stl ${x.level === "info" ? "" : pE(x.level)}"><ha-icon icon="${pE(x.icon)}"></ha-icon><span>${pE(x.text)}</span></div>`).join("")
-      : `<div class="stl"><ha-icon icon="mdi:check-circle-outline"></ha-icon><span>Alt er normalt.</span></div>`}`;
+      : `<div class="stl"><ha-icon icon="mdi:check-circle-outline"></ha-icon><span>Alt er normalt.</span></div>`}</div>`;
   }
 
   /* 2.29.1: the priority profile select: { id, value, options }, or null when there is nothing to choose */
@@ -1401,7 +1407,7 @@ class PowerControllerPanel extends HTMLElement {
     el.hidden = !rows.length && !(b && b.entity);
     el.innerHTML = `<div class="hd"><div><h2>Arrivals, stays &amp; departures</h2><div class="hint">${b ? `From the booking calendar${b.override ? " · Mode changed by hand until the next arrival or departure" : ""}` : "From Mode and its Arrival / Departure times"} · Mode now <b>${pE(d.mode || "–")}</b></div></div></div>
       ${b?.error ? `<div class="hint warnt">${pE(b.error)}</div>` : ""}
-      <div class="stl">${rows.map((r) => `<div class="str ${r.kind}">${r.html}</div>`).join("") || `<div class="hint">No stays planned in the next days.</div>`}</div>`;
+      <div class="stays">${rows.map((r) => `<div class="str ${r.kind}">${r.html}</div>`).join("") || `<div class="hint">No stays planned in the next days.</div>`}</div>`;
   }
 
   _renderLive(d) {
@@ -1502,7 +1508,7 @@ class PowerControllerPanel extends HTMLElement {
       const nx = x.forecast_only ? `≈ ${plan.reduce((a, b) => a + b, 0).toFixed(1)} kWh/24 h` : n ? (n.running_now ? `now → ${pHH(new Date(n.end))}` : `${pHH(new Date(n.start))}–${pHH(new Date(n.end))}`) : "none";
       return `<div class="dev${this._focus === x.entry_id ? " sel" : ""}" role="button" tabindex="0" data-id="${x.entry_id}" aria-pressed="${this._focus === x.entry_id}">
         <span class="dn"><i class="sw" style="background:${this._color(i)}"></i> ${pE(x.name)}<small>${PCP_TYPE[x.device_type] || ""} · ${pE(x.phase_pair || "")}</small></span>
-        <span><span class="chip c-${st[1]}">${st[0]}</span></span><span class="x num">${x.committed || x.power_source === "measured" ? `<span data-live="${x.entry_id}" ${(x.entities?.power || d.history_entities?.devices?.[x.entry_id]) ? `class="mi" data-mi="${pE(x.entities?.power || d.history_entities.devices[x.entry_id])}" title="Show history"` : ""}>${pF(this._deviceLiveKw(x))}</span> kW` : "–"}</span>
+        <span><span class="chip c-${st[1]}">${st[0]}</span></span><span class="x num">${x.committed || x.power_source === "measured" ? `<span data-live="${x.entry_id}"${this._mi(this._powerId(x))}>${pF(this._deviceLiveKw(x))}</span> kW` : "–"}</span>
         <span class="x num">${nx}</span><span class="x spark" title="max ${mx.toFixed(1)} kWh/h">${sp}<em>${mx.toFixed(1)}</em></span><span class="x"><span class="prio">${x.plan_priority}</span></span></div>`;
     }).join("") || `<div class="hint" style="padding:10px">No devices yet. Add them under Settings → Devices &amp; services → Power Controller.</div>`;
     r.querySelectorAll("#devs .dev").forEach((el) => {
@@ -1555,7 +1561,7 @@ class PowerControllerPanel extends HTMLElement {
     // Norgespris volume
     r.getElementById("npm").textContent = np.active ? "price model: Norgespris" : "not active (price model is not Norgespris)";
     const used = this._pct(np.used_kwh, np.volume_kwh), proj = this._pct(np.projected_month_kwh, np.volume_kwh);
-    r.getElementById("np").innerHTML = `<div class="big">${pNok(np.remaining_kwh)} <small>kWh left</small></div>
+    r.getElementById("np").innerHTML = `<div class="big"><span${this._mi(te.norgespris_remaining)}>${pNok(np.remaining_kwh)} <small>kWh left</small></span></div>
       <div class="gauge"><i style="width:${used}%"></i><em style="left:${Math.min(100, proj)}%" title="projected end of month"></em></div>
       <div class="ticks"><span>0</span><span>${pNok((np.volume_kwh || 0) / 2)}</span><span>${pNok(np.volume_kwh)} kWh</span></div>
       <div class="kv"><span>Used this month</span><b>${pNok(np.used_kwh)} kWh (${pF(np.used_pct, 0)} %)</b>
@@ -1604,7 +1610,7 @@ class PowerControllerPanel extends HTMLElement {
     const rows = [["Actual · " + pE(d.price_model), sh.actual.total_nok, "var(--primary-color)"], ["Optimised for spot", sh.optimised_spot.total_nok, "var(--pc-c3)"], ["Same usage on spot", sh.passive_spot.total_nok, "var(--secondary-text-color)"]];
     const mx = Math.max(...rows.map((x) => x[1]), 1), b = sh.benefit_nok;
     r.getElementById("shm").textContent = `Shadow evaluation · ${sh.month}`;
-    r.getElementById("sh").innerHTML = `<div class="big ${b >= 0 ? "pos" : "neg"}">${b >= 0 ? "+" : ""}${pNok(b)} NOK</div>
+    r.getElementById("sh").innerHTML = `<div class="big ${b >= 0 ? "pos" : "neg"}"><span${this._mi(d.tile_entities?.shadow_benefit)}>${b >= 0 ? "+" : ""}${pNok(b)} NOK</span></div>
       <div class="hint" style="margin-bottom:12px">${b >= 0 ? "Your current price model is cheaper this month" : "Spot with optimisation would have been cheaper this month"} · 12 months: ${sh.rolling_12_months.benefit_nok >= 0 ? "+" : ""}${pNok(sh.rolling_12_months.benefit_nok)} NOK</div>
       ${rows.map(([n, v, c]) => `<div class="sc"><div class="t"><span>${n}</span><b class="num">${pNok(v)} NOK</b></div><div class="bar" style="height:9px"><i style="width:${v / mx * 100}%;background:${c}"></i></div></div>`).join("")}
       <div class="hint">Optimiser gain on spot: ${pNok(sh.optimiser_gain_nok)} NOK · EV shortfall ${pF(sh.ev_shortfall_kwh, 1)} kWh · ${sh.hours} h counted (${sh.hours_estimated_spot} with estimated spot)</div>
@@ -2777,7 +2783,7 @@ class PowerControllerPanel extends HTMLElement {
       const st = ST[t.status] || ST.learning;
       const loss = t.loss_w_per_c === null || t.loss_w_per_c === undefined ? `${pF(t.loss_w_per_c_default, 1)} W/°C` : `${pF(t.loss_w_per_c, 1)} W/°C`;
       return `<div class="card hw" data-dev="${pE(t.device_id)}">
-        <div class="hd"><div><h2>${pE(t.name)}</h2><div class="hint">${pF(t.volume_l, 0)} l · ${pF(t.capacity_kwh_per_c, 2)} kWh/°C${t.water_temp !== null ? ` · now ${pF(t.water_temp, 1)} °C` : ""}</div></div><span class="chip c-${st[1]}">${st[0]}</span></div>
+        <div class="hd"><div><h2>${pE(t.name)}</h2><div class="hint">${pF(t.volume_l, 0)} l · ${pF(t.capacity_kwh_per_c, 2)} kWh/°C${t.water_temp !== null ? ` · <span${this._mi(t.water_entity)}>now ${pF(t.water_temp, 1)} °C</span>` : ""}</div></div><span class="chip c-${st[1]}">${st[0]}</span></div>
         <div class="tfs">
           ${fact("Standby loss", H.loss, loss, t.loss_w_per_c === null ? "default (not learned yet)" : `default ${pF(t.loss_w_per_c_default, 1)} W/°C`)}
           ${fact("Loss per day", H.lossday, `${pF(t.loss_kwh_per_day_at_65, 2)} kWh`, "at 65 °C")}
@@ -2919,7 +2925,7 @@ class PowerControllerPanel extends HTMLElement {
     if (!zones.length) { box.innerHTML = `<div class="card"><div class="hint">No thermal zones yet.</div></div>`; return; }
     const ST = { learning: ["Learning", "info"], settling: ["Settling", "warn"], stable: ["Stable", "ok"], manual: ["Manual values", "mut"], unreliable: ["Unreliable", "warn"] };
     const H = PCP_THERMAL_HELP;
-    const fact = (lbl, help, val, sub = "") => `<div class="tf"><span>${lbl}${this._help(help)}</span><b>${val}</b>${sub ? `<small>${sub}</small>` : ""}</div>`;
+    const fact = (lbl, help, val, sub = "", id = null) => `<div class="tf"><span>${lbl}${this._help(help)}</span><b${this._mi(id)}>${val}</b>${sub ? `<small>${sub}</small>` : ""}</div>`;
     // 2.23.1: draw again only when something changed (a redraw every 10 s moved the page and closed open sections)
     const sig = JSON.stringify([zones, box.clientWidth, Math.floor(Date.now() / 900e3)]);
     if (sig === this._tzSig && box.isConnected && box.firstElementChild) return;
@@ -2939,8 +2945,8 @@ class PowerControllerPanel extends HTMLElement {
         <div class="hint" style="margin-bottom:10px">Heating: ${devs}</div>
         ${z.status === "unreliable" ? `<div class="hint" role="alert" style="margin-bottom:10px;color:var(--warning-color,#b45309)"><b>Not trusted:</b> a learned value is stuck at its limit, or many times away from the start value – the room temperature does not follow the heating as the model expects. The plan uses the start values meanwhile. Check that the room sensor measures the air (not a floor sensor held by the thermostat) and that the heater's power is known (power sensor, or heating/idle from the device); then reset.</div>` : ""}
         <div class="tfs">
-          ${z.floor ? fact("Floor now", H.room, z.room_temp === null ? "–" : `${pF(z.room_temp, 1)} °C`, z.air_temp === null || z.air_temp === undefined ? "air: no sensor – 20 °C assumed" : `air ${pF(z.air_temp, 1)} °C`)
-            : fact("Room now", H.room, z.room_temp === null ? "–" : `${pF(z.room_temp, 1)} °C`)}
+          ${z.floor ? fact("Floor now", H.room, z.room_temp === null ? "–" : `${pF(z.room_temp, 1)} °C`, z.air_temp === null || z.air_temp === undefined ? "air: no sensor – 20 °C assumed" : `<span${this._mi(z.air_entity)}>air ${pF(z.air_temp, 1)} °C</span>`, z.room_entity)
+            : fact("Room now", H.room, z.room_temp === null ? "–" : `${pF(z.room_temp, 1)} °C`, "", z.room_entity)}
           ${fact("Heat loss", H.loss, `${pF(z.heat_loss_w_per_c, 0)} W/°C`, chg(z.heat_loss_w_per_c, seed.heat_loss_w_per_c))}
           ${fact("Heat capacity", H.cap, `${pF(z.heat_capacity_kwh_per_c, 2)} kWh/°C`, chg(z.heat_capacity_kwh_per_c, seed.heat_capacity_kwh_per_c))}
           ${fact("Time constant", H.tau, `${pF(z.time_constant_h, 0)} h`, `start ${pF(seed.time_constant_h, 0)} h`)}
@@ -3066,7 +3072,7 @@ class PowerControllerPanel extends HTMLElement {
       const p = d.phases[ph] || {}; const rated = pN(p.rated_a) || 1; const pc = (pN(p.amps) ?? 0) / rated * 100;
       if (p.state === "limiting") worst = "limiting"; else if (p.state === "accepting" && worst === "ok") worst = "accepting";
       const col = pc > 100 ? "var(--error-color)" : pc > 85 ? "var(--warning-color)" : "var(--primary-color)";
-      return `<div class="ph"><div class="t"><span><b>${ph}</b> <span class="hint">· ${pE(pOver(p, p.rated_a))}</span></span><span class="num hint">${pF(p.amps, 1)} / ${pF(rated, 0)} A</span></div><div class="bar" style="height:10px"><i style="width:${Math.min(100, pc)}%;background:${col}"></i></div></div>`;
+      return `<div class="ph"><div class="t"><span><b>${ph}</b> <span class="hint">· ${pE(pOver(p, p.rated_a))}</span></span><span class="num hint"${this._mi(d.history_entities?.currents?.[ph])}>${pF(p.amps, 1)} / ${pF(rated, 0)} A</span></div><div class="bar" style="height:10px"><i style="width:${Math.min(100, pc)}%;background:${col}"></i></div></div>`;
     }).join("");
     r.getElementById("phchip").innerHTML = worst === "ok" ? `<span class="chip c-ok">All phases OK</span>` : worst === "accepting" ? `<span class="chip c-warn">Accepting overload</span>` : `<span class="chip c-bad">Limiting</span>`;
     // decisions
@@ -3075,8 +3081,8 @@ class PowerControllerPanel extends HTMLElement {
         const st = PCP_STATUS[x.committed ? x.ui_status : "manual"] || PCP_STATUS.waiting;
         const lent = pN(x.lent_kw) ?? 0;
         const why = x.committed ? ({ blocked: "planned, no capacity left", "not planned": "not planned this hour" }[x.dist_reason] || (x.ui_status === "lent" ? "reserved but idle → lent" : lent > 0 ? "unused part lent to others" : x.ui_status === "priority_now" ? "priority now" : "has planned power")) : (x.has_power_sensor === false ? "not controlled – no power sensor, forecast used" : "not controlled – measured load");
-        return `<div class="dt"><span><i class="sw" style="background:${this._color(i)}"></i> ${pE(x.name)}<small>${why} · #${x.dist_priority}</small></span><span><span class="chip c-${st[1]}">${st[0]}</span></span>
-          <span class="num">${x.committed ? pF(x.allocated_kw) : "–"}</span><span class="num">${x.committed || x.has_power_sensor !== false ? pF(x.live_kw) : "n/a"}</span><span class="num${lent > 0 ? " lentv" : ""}">${lent > 0 ? pF(lent) : "–"}</span></div>`;
+        return `<div class="dt"><span><i class="sw" style="background:${this._color(i)}"></i> ${pE(x.name)}<small>${why} · #${x.dist_priority}</small></span><span><span class="chip c-${st[1]}"${x.committed ? this._mi(x.entities?.pc_status) : ""}>${st[0]}</span></span>
+          <span class="num">${x.committed ? pF(x.allocated_kw) : "–"}</span><span class="num">${x.committed || x.has_power_sensor !== false ? `<span${this._mi(this._powerId(x))}>${pF(x.live_kw)}</span>` : "n/a"}</span><span class="num${lent > 0 ? " lentv" : ""}">${lent > 0 ? pF(lent) : "–"}</span></div>`;
       }).join("");
   }
 
@@ -3183,13 +3189,14 @@ class PowerControllerPanel extends HTMLElement {
     }
     // boxes last, so no line is drawn on top of a box
     const fit = (t, w, px) => { const n = Math.max(4, Math.floor((w - 20) / px)); t = String(t || ""); return t.length > n ? `${t.slice(0, n - 1)}…` : t; };
-    const boxSvg = (b, title, lines, color) => `<g><rect x="${b.x}" y="${b.y}" width="${b.w}" height="${b.h}" rx="10" class="bx"/><rect x="${b.x}" y="${b.y}" width="4" height="${b.h}" rx="2" fill="${color}"/>
+    const boxSvg = (b, title, lines, color, id) => `<g${this._mi(id)}><rect x="${b.x}" y="${b.y}" width="${b.w}" height="${b.h}" rx="10" class="bx"/><rect x="${b.x}" y="${b.y}" width="4" height="${b.h}" rx="2" fill="${color}"/>
       <text x="${b.x + 12}" y="${b.y + 18}" class="bt"><title>${pE(title)}</title>${pE(fit(title, b.w, 7.6))}</text>${lines.filter(Boolean).map((l, i) => `<text x="${b.x + 12}" y="${b.y + 35 + i * 14}" class="bl">${pE(fit(l, b.w, 6.4))}</text>`).join("")}</g>`;
     let bx = "";
-    for (const b of [...chain, ...side]) bx += boxSvg(boxes[b.key], b.title, b.lines, b.c);
+    const mi = { grid: d.history_entities?.grid_power, tl: d.tile_entities?.energy_this_hour };      // 2.30.3
+    for (const b of [...chain, ...side]) bx += boxSvg(boxes[b.key], b.title, b.lines, b.c, mi[b.key]);
     devs.forEach((x) => {
       const b = boxes[x.entry_id], st = PCP_STATUS[x.committed ? x.ui_status : "manual"] || PCP_STATUS.waiting;
-      bx += boxSvg(b, x.name, [`${st[0]} · ${pLive(x)}`, x.committed ? `#${x.dist_priority}${pN(x.lent_kw) > 0 ? ` · lends ${pF(x.lent_kw, 1)} kW` : ""}` : "from the grid · counted as load"], this._color(x.i));
+      bx += boxSvg(b, x.name, [`${st[0]} · ${pLive(x)}`, x.committed ? `#${x.dist_priority}${pN(x.lent_kw) > 0 ? ` · lends ${pF(x.lent_kw, 1)} kW` : ""}` : "from the grid · counted as load"], this._color(x.i), this._powerId(x));
     });
     svg.setAttribute("viewBox", `0 0 ${W} ${H}`); svg.setAttribute("height", H);
     svg.innerHTML = `<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--secondary-text-color)"/></marker>
@@ -3457,8 +3464,9 @@ class PowerControllerPanel extends HTMLElement {
     .card.kpi{position:relative;display:flex;flex-direction:column}
     /* 2.25.6: the bar sits at the bottom of every tile, so the bars line up across a row of tiles */
     .card.kpi>.bar{margin-top:auto;flex:none}.card.kpi:has(>.bar)>.k-s{padding-bottom:14px}
-    .mi{cursor:pointer;border-radius:6px}.mi:hover{text-decoration:underline dotted;text-underline-offset:3px}
-    .mi:focus-visible{outline:2px solid var(--primary-color);outline-offset:2px}
+    .mi,[data-mi]{cursor:pointer;border-radius:6px}[data-mi]:not(.chip):hover{text-decoration:underline dotted;text-underline-offset:3px}
+    .chip[data-mi]{border-radius:999px}
+    [data-mi]:focus-visible{outline:2px solid var(--primary-color);outline-offset:2px}
     .lg.static.mi{cursor:pointer}
     .sdot{position:absolute;top:16px;right:16px;width:8px;height:8px;border-radius:50%;background:var(--disabled-text-color,#999);box-shadow:0 0 0 3px color-mix(in srgb, currentColor 0%, transparent)}
     .k-v small{font-size:13px;color:var(--secondary-text-color);font-weight:400;margin-left:6px;letter-spacing:0}
@@ -3579,7 +3587,7 @@ class PowerControllerPanel extends HTMLElement {
     .drrow select{min-width:0;padding:6px;border:1px solid var(--divider-color);border-radius:8px;background:var(--card-background-color);color:var(--primary-text-color);font:inherit}
     .drx{display:flex;gap:6px;align-items:center;min-width:0}.drx select{flex:1}
     @media (max-width:760px){.drrow{grid-template-columns:minmax(0,1fr) auto}.drrow select[data-role],.drx{grid-column:1 / -1}}
-    .stl{display:flex;flex-direction:column}.str{display:grid;grid-template-columns:72px minmax(0,1.3fr) minmax(0,1fr);gap:10px;align-items:center;padding:7px 0;border-top:1px solid var(--divider-color);font-size:13px}
+    .stays{display:flex;flex-direction:column}.str{display:grid;grid-template-columns:72px minmax(0,1.3fr) minmax(0,1fr);gap:10px;align-items:center;padding:7px 0;border-top:1px solid var(--divider-color);font-size:13px}
     .str .chip{justify-self:start}.str small{color:var(--secondary-text-color)}.str.gap,.str.away{color:var(--secondary-text-color)}
     @media (max-width:760px){.str{grid-template-columns:64px minmax(0,1fr)}.str>.stw:last-child{grid-column:2}}
     .blist{margin:4px 0 8px;padding-left:18px;font-size:13px;line-height:1.7}.blist small{color:var(--secondary-text-color)}
