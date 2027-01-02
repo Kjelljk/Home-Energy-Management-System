@@ -23,7 +23,7 @@ const PCP_FONT = "/power_controller_frontend/fonts/InterVariable.woff2";
 const PCP_COLORS = [...Array(10).keys()].map((i) => `var(--pc-c${i})`);
 const PCP_STATUS = {
   running: ["Running", "ok"], lent: ["Idle · lent", "info"], waiting: ["Waiting", "mut"], blocked: ["Blocked", "warn"],
-  shedding: ["Shedding", "bad"], priority_now: ["Priority now", "warn"], manual: ["Not controlled", "mut"],
+  shedding: ["Shedding", "bad"], priority_now: ["Priority now", "warn"], paused: ["Paused", "warn"], manual: ["Not controlled", "mut"],
 };
 const PCP_OCC = {
   home_awake: ["Home & awake", "var(--pc-c2)"], home_office: ["Home office", "var(--pc-c3)"],
@@ -561,7 +561,7 @@ class PowerControllerPanel extends HTMLElement {
           ${img("distribution", "Distribution module diagram")}
           <div class="card mb"><div class="hd"><div><h2>Live power flow</h2><div class="hint">Every 10 s: grid → limiters → distribution → devices. Dashed arrows: idle reservations lent to other devices</div></div><span class="hint" id="flowt"></span></div>
             <div class="chartw" id="cw-flow"><svg id="svg-flow" role="img" aria-label="Live power flow"></svg></div></div>
-          <div class="row">
+          <div class="row fit">
             <div class="card"><div class="hd"><h2>Phases · 230 V IT</h2><span id="phchip"></span></div><div id="ph"></div>
               <div class="hint">Overload reserve: how much more overload the phase can take before Power Controller turns devices down. It drains while the current is above the fuse size and refills when it is below. The times are set on the hub (manual, section 5.7).</div></div>
             <div class="card"><div class="hd"><h2>Distribution decisions</h2></div><div id="dtab"></div></div>
@@ -3081,7 +3081,7 @@ class PowerControllerPanel extends HTMLElement {
       d.devices.map((x, i) => {
         const st = PCP_STATUS[x.committed ? x.ui_status : "manual"] || PCP_STATUS.waiting;
         const lent = pN(x.lent_kw) ?? 0;
-        const why = x.committed ? ({ blocked: "planned, no capacity left", "not planned": "not planned this hour" }[x.dist_reason] || (x.ui_status === "lent" ? "reserved but idle → lent" : lent > 0 ? "unused part lent to others" : x.ui_status === "priority_now" ? "priority now" : "has planned power")) : (x.has_power_sensor === false ? "not controlled – no power sensor, forecast used" : "not controlled – measured load");
+        const why = x.committed && x.dist_note ? pE(x.dist_note) : x.committed ? ({ blocked: "planned, no capacity left", "not planned": "not planned this hour" }[x.dist_reason] || (x.ui_status === "lent" ? "reserved but idle → lent" : lent > 0 ? "unused part lent to others" : x.ui_status === "priority_now" ? "priority now" : "has planned power")) : (x.has_power_sensor === false ? "not controlled – no power sensor, forecast used" : "not controlled – measured load");
         return `<div class="dt"><span><i class="sw" style="background:${this._color(i)}"></i> ${pE(x.name)}<small>${why} · #${x.dist_priority}</small></span><span><span class="chip c-${st[1]}"${x.committed ? this._mi(x.entities?.pc_status) : ""}>${st[0]}</span></span>
           <span class="num">${x.committed ? pF(x.allocated_kw) : "–"}</span><span class="num">${x.committed || x.has_power_sensor !== false ? `<span${this._mi(this._powerId(x))}>${pF(x.live_kw)}</span>` : "n/a"}</span><span class="num${lent > 0 ? " lentv" : ""}">${lent > 0 ? pF(lent) : "–"}</span></div>`;
       }).join("");
@@ -3478,8 +3478,8 @@ class PowerControllerPanel extends HTMLElement {
     .pos{color:var(--success-color)}.neg{color:var(--error-color)}
     .row{display:grid;grid-template-columns:minmax(0,2.2fr) minmax(0,1fr);gap:18px;margin-bottom:18px}
     .row3{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(280px,100%),1fr));gap:14px;margin-bottom:14px}
-    .row.half{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
-    @media (max-width:900px){.row,.row.half{grid-template-columns:minmax(0,1fr)}}
+    .row.half{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.row.fit{grid-template-columns:repeat(auto-fit,minmax(min(380px,100%),1fr))}
+    @media (max-width:900px){.row,.row.half,.row.fit{grid-template-columns:minmax(0,1fr)}}
     .lg.tot{font-weight:600}
     .safe{border:1px solid var(--error-color);background:color-mix(in srgb, var(--error-color) 12%, transparent);color:var(--primary-text-color);border-radius:var(--pc-r);padding:10px 14px;margin-bottom:12px;font-size:13px}
     .safe b{color:var(--error-color)}
@@ -3614,6 +3614,8 @@ class PowerControllerPanel extends HTMLElement {
     .dt{display:grid;grid-template-columns:minmax(0,1fr) auto 52px 52px 52px;gap:8px;align-items:center;padding:8px 4px;border-top:1px solid var(--divider-color);font-size:13px}
     .dt small{display:block;color:var(--secondary-text-color);font-size:12.5px}.dt.h{border-top:0;font-size:12px;text-transform:uppercase;color:var(--secondary-text-color);font-weight:600}
     .dt .num{text-align:right;font-variant-numeric:tabular-nums}
+    #dtab{container-type:inline-size}
+    @container (max-width:370px){.dt{grid-template-columns:minmax(0,1fr) 50px 50px 50px;row-gap:6px}.dt>span:first-child{grid-column:1/-1}}
         .subs{margin:0 0 18px;flex-wrap:wrap}.sf small.hint{font-family:inherit;font-size:12.5px}
     .nrow.rcv{grid-template-columns:1fr auto auto;align-items:center}
     .tblw{overflow-x:auto}.shb{width:100%;border-collapse:collapse;font-size:12.5px;margin-top:6px}

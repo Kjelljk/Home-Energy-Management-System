@@ -257,6 +257,13 @@ class ApplianceModel:
     adopted: tuple[str, ...] | None = None                    # the machine's programs when the keys were checked (not saved)
     run_measured: bool = True
     run_energy0: float | None = None                          # 2.31.0: the machine's own energy counter when the run began
+    # 2.31.0, pauses: seconds of this run, the time left when it was paused, the limiter's pause (appliance_limiter.py),
+    # and who took over this run ("user" / "door": it is not paused again) or when the limiter last resumed it
+    run_paused_s: float = 0.0
+    pause_rest_h: float | None = None
+    hold: dict | None = None
+    leave: str | None = None
+    resumed_at: str | None = None
     # 2.31.0, started from Power Controller: the start that was sent, why it failed, and the saved start buttons
     sent: dict | None = None
     start_error: dict | None = None
@@ -353,10 +360,14 @@ class ApplianceModel:
         st.manual = True
 
     # ------------------------------------------------------------------ learning from live data
+    def run_hours(self, now: datetime) -> float:
+        """How long the program has run, without its pauses."""
+        return max(0.0, (now - datetime.fromisoformat(self.run_start)).total_seconds() - self.run_paused_s) / 3600
+
     def update(self, now: datetime, state_class: str, program: str | None, power_kw: float | None,
-               energy_kwh: float | None = None) -> dict | None:
+               energy_kwh: float | None = None, paused: bool = False) -> dict | None:
         """Call every control cycle. Returns the finished run (dict) when a run ends. ``energy_kwh``: the machine's
-        own energy counter, used when there is no power sensor (2.31.0)."""
+        own energy counter, used when there is no power sensor (2.31.0). The time it is ``paused`` is not learned."""
         finished = None
         kw = max(0.0, float(power_kw)) if power_kw is not None else None
         if state_class == "running" and self.run_start is None:
@@ -365,24 +376,25 @@ class ApplianceModel:
             self.run_buckets = []
             self.last_ts = now.isoformat()
             self.last_kw = kw or 0.0
-            self.run_energy0, self.run_measured = energy_kwh, kw is not None
+            self.run_energy0, self.run_measured, self.run_paused_s = energy_kwh, kw is not None, 0.0
         elif state_class == "running":
             if program and not self.run_program:
                 self.run_program = program
             prev = datetime.fromisoformat(self.last_ts) if self.last_ts else now
             dt_h = max(0.0, min(0.1, (now - prev).total_seconds() / 3600))
+            if paused:
+                self.run_paused_s += max(0.0, (now - prev).total_seconds())
             if kw is not None:
                 self.run_measured = True
                 e = (self.last_kw + kw) / 2 * dt_h
-                idx = int((now - datetime.fromisoformat(self.run_start)).total_seconds() // (SLOT_MIN * 60))
+                idx = int(self.run_hours(now) * 60 // SLOT_MIN)
                 while len(self.run_buckets) <= idx:
                     self.run_buckets.append(0.0)
                 self.run_buckets[idx] += e
                 self.last_kw = kw
             self.last_ts = now.isoformat()
         elif self.run_start is not None:
-            start = datetime.fromisoformat(self.run_start)
-            dur = (now - start).total_seconds() / 3600
+            dur = self.run_hours(now)
             kwh: float | None = sum(self.run_buckets)
             if not self.run_measured:            # no power sensor: the machine's counter, else the duration alone
                 used = energy_kwh - self.run_energy0 if None not in (energy_kwh, self.run_energy0) else 0.0
@@ -392,7 +404,7 @@ class ApplianceModel:
                 self.record_run(self.run_program, kwh, dur, list(self.run_buckets), now.isoformat())
                 finished = {"program": self.run_program or "Unknown program", "kwh": None if kwh is None else round(kwh, 3),
                             "duration_h": round(dur, 3)}
-            self.run_start, self.run_program, self.run_buckets, self.run_energy0 = None, None, [], None
+            self.run_start, self.run_program, self.run_buckets, self.run_energy0, self.run_paused_s = None, None, [], None, 0.0
         self.last_state = state_class
         return finished
 
@@ -415,7 +427,7 @@ class ApplianceModel:
             elif remaining_h is not None and st.duration_h > 0:
                 frac0 = max(0.0, min(0.98, 1 - remaining_h / st.duration_h))
             elif self.run_start:
-                frac0 = max(0.0, min(0.98, (now - datetime.fromisoformat(self.run_start)).total_seconds() / 3600 / st.duration_h))
+                frac0 = max(0.0, min(0.98, self.run_hours(now) / st.duration_h))
             else:
                 frac0 = 0.0
             dur = remaining_h if remaining_h is not None else st.duration_h * (1 - frac0)
@@ -452,7 +464,9 @@ class ApplianceModel:
                 "run_program": self.run_program, "run_start": self.run_start, "run_buckets": self.run_buckets,
                 "last_ts": self.last_ts, "last_kw": self.last_kw, "last_state": self.last_state,
                 "names": dict(self.names), "run_measured": self.run_measured, "run_energy0": self.run_energy0,
-                "sent": self.sent, "start_error": self.start_error, "buttons": self.buttons}
+                "sent": self.sent, "start_error": self.start_error, "buttons": self.buttons,
+                "run_paused_s": round(self.run_paused_s, 1), "pause_rest_h": self.pause_rest_h, "hold": self.hold,
+                "leave": self.leave, "resumed_at": self.resumed_at}
 
     @classmethod
     def from_dict(cls, d: dict) -> ApplianceModel:
@@ -465,6 +479,8 @@ class ApplianceModel:
         m.last_ts, m.last_kw, m.last_state = d.get("last_ts"), float(d.get("last_kw") or 0.0), d.get("last_state", "idle")
         m.run_measured, m.run_energy0 = bool(d.get("run_measured", True)), d.get("run_energy0")
         m.sent, m.start_error, m.buttons = d.get("sent"), d.get("start_error"), d.get("buttons")
+        m.run_paused_s, m.pause_rest_h = float(d.get("run_paused_s") or 0.0), d.get("pause_rest_h")
+        m.hold, m.leave, m.resumed_at = d.get("hold"), d.get("leave"), d.get("resumed_at")
         m.names = {str(k): str(v) for k, v in (d.get("names") or {}).items() if v}
         return m
 

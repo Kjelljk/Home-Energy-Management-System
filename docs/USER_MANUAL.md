@@ -45,7 +45,8 @@ and your appliances' programs, and keeps a record of what the house used and wha
 **What it controls:** heaters and heat pumps (setpoint, and – if you allow it – mode and fan), water
 heaters, EV chargers (OCPP) and switches. **What it only watches:** household appliances (dishwasher,
 washer, oven) and simple appliances (coffee maker, kettle). It plans around them and never starts them by itself. A
-dishwasher, washer or dryer that it knows can be started by you from its card (section 8.2).
+dishwasher, washer or dryer that it knows can be started by you from its card (section 8.2), and if you allow it, its program is
+paused when power is short (section 5.1).
 
 **Safety rules built in:**
 
@@ -406,8 +407,8 @@ per temperature) and adds a delayed start or a running program to the plan as a 
 
 | Machine | Integration in Home Assistant | You can |
 |---|---|---|
-| Dishwasher, washer, dryer | *Home Connect* (Home Assistant's own) | follow it, and start it from the card |
-| Samsung washer, dryer | *LocalThings* | follow it, and start it from the card |
+| Dishwasher, washer, dryer | *Home Connect* (Home Assistant's own) | follow it, start it from the card, and let the limiter pause it if the machine has a pause (section 5.1) |
+| Samsung washer, dryer | *LocalThings* | follow it, start it from the card, and let the limiter pause it (section 5.1) |
 | Other machines, also from *Home Connect Alt* | any | follow it |
 
 - **Power sensor** (optional): measures the energy of each program. It may belong to another device, such as a smart plug.
@@ -451,6 +452,27 @@ Each device has a **Committed** switch (`switch.pc_<device>_committed`):
 When you set a device to not committed, it is handed back in a sane state (heater at comfort,
 water heater and switches on, the EV charger at its manual current).
 
+**Dishwasher, washer and dryer (2.31.0).** *Committed* here means one thing: the limiters may **pause** a running program and let it
+**go on** again. Turn it on with *May be paused by the limiter* on the machine's card, or with the switch. It is off until you do.
+
+- **The order is the distribution priority**, as for everything else (section 5.2). With the lowest priority the machine is the first
+  to be paused. With the highest it is the last, after all heaters and the car. Programs go on in the same order, highest first.
+- **Why it is paused:** the main fuse is overloaded for longer than the acceptance time, or this hour's energy does not reach down to it.
+- **When it goes on:** when there is room, after 5 minutes at the earliest. The next hour's plan makes room for the rest of
+  the program. It then runs for at least 10 minutes, unless a limit is being broken.
+- **You decide:** *Resume now* on the card, or the button on the machine, starts it again at once, and that program is not paused again.
+  A program you pause yourself is never resumed for you. If the door is opened during a pause, you must press *Resume*.
+- **It is only paused when it can be resumed.** Remote start or Smart Control must be on. If it still cannot go on, you get
+  a notification after 5 minutes, and Power Controller keeps trying.
+- **Not paused:** a machine that draws little power (rinsing, draining), a program that is almost done, or any machine while the
+  grid meter is silent. A start that waits is not moved.
+- **Use a power sensor if you can**, such as a smart plug made for the load. Without one Power Controller sees what the machine used by
+  how much the grid meter falls. A pause that gave nothing is ended within about a minute, and it waits half an hour before the next try.
+- **The machine must have a pause in Home Assistant.** A Samsung washer in *LocalThings* has one. *Home Connect* only makes the button
+  *Pause program* for machines that offer it, when Home Assistant connects to them. If yours only has *Stop program*, it cannot be
+  paused and the switch is unavailable. Try this once: start a program, reload the *Home Connect* integration while it runs, and look for
+  the button. If it appears, Power Controller uses it. A program is never stopped, since that would end it.
+
 An uncommitted **EV charger** can be controlled on its card: **Start**, **Pause / Resume**, **Stop**
 and **Current offered** (section 8). Power Controller does not limit it then – not in safe mode and
 not at a phase overload.
@@ -468,7 +490,8 @@ Two priority lists decide who comes first:
 dishwasher, oven, lights – comes out of the hour's budget first. The controlled devices share what is left,
 in distribution priority order; a heater that no longer fits waits (eco setpoint) until there is room
 again. The load is averaged over up to 5 minutes, so a kettle does not switch your heaters. The
-*Distribution* page shows it as *other loads*.
+*Distribution* page shows it as *other loads*. A dishwasher, washer or dryer that may be paused (section 5.1) is not
+one of these: it has its own place in the list.
 
 Edit them on *Settings → Priorities* (drag and drop). **Priority profile** (Normal, Comfort, Hot Water,
 EV Boost, Economy) shifts the planning weights for groups of devices without changing the lists. *Hot Water* (2.29.3)
@@ -622,7 +645,9 @@ data sheet of your own breaker or fuse goes first. A breaker in a warm cabinet t
 - **Heat pumps and other stepless heaters:** keep running too. Power Controller cannot lower their power step by step. They
   go to their lower setpoint only when there is room for less than about a quarter of their nominal power, so a small
   overload can last while a heat pump runs.
-- **Everything else** – oven, washing machine, devices that are not committed: cannot be turned down. If they
+- **Dishwasher, washer and dryer that may be paused** (2.31.0, section 5.1): keep running through the acceptance time. Then the
+  program is paused when its turn comes in the distribution priority.
+- **Everything else** – oven, devices that are not committed: cannot be turned down. If they
   overload the phase by themselves, it stays overloaded.
 
 Power Controller keeps 1 A free on each phase before it **starts** something. A device that is already running is not
@@ -960,6 +985,9 @@ machine at once, and the machine keeps the time itself: it also starts when Home
 
 **Running** – when it is done, what it does now, and *Stop program* (press twice). *Pause* is shown when the machine has it.
 
+**May be paused by the limiter** – shown for a machine that can be paused. On: the program gives way when power is short, in the order
+of the distribution priority (section 5.1). The card then says why it is paused and that it goes on by itself.
+
 - **"Done at" depends on how long the program takes.** Power Controller uses the time it has learned. Before the first run it is
   the default from the settings (Super 60: 2 h 25 min). You can enter the time yourself: *Settings → Learned models →
   Appliance program registers*.
@@ -967,7 +995,7 @@ machine at once, and the machine keeps the time itself: it also starts when Home
 - **The start did not work:** the card shows the reason from the machine. If the machine has not answered within 3 minutes, the
   card says so and the start is forgotten.
 - To hide the controls on a card: *Show program and start controls* in the card editor (`show_controls: false`).
-- Power Controller never starts, moves or stops a program by itself.
+- Power Controller never starts, moves or stops a program by itself. It only pauses one if you have allowed it.
 
 ---
 
@@ -1201,6 +1229,7 @@ have their own buttons.
 | **A room does not reach its temperature** (2.29.0) | Too cold for over 90 minutes. Check the heater and open windows. |
 | **Hot water below its minimum temperature** (2.29.0) | Over an hour more than 3 °C below the minimum. Much water used, limited power, or a faulty element. |
 | **Water heater stops below its target** (2.30.1) | The tank was switched on but used no power for 20 minutes below the temperature wanted. Raise the tank's own thermostat, or lower the nominal or legionella temperature in the device's settings. |
+| **A paused program does not go on** (2.31.0) | Power Controller paused a dishwasher, washer or dryer and cannot resume it, or the door was opened during the pause. The message says why. Resume it on the machine. |
 | **Heater does not respond – no power** (2.29.0) | Told to heat for 30 minutes but its power sensor shows nothing. Check the fuse and the device's own settings. |
 | **EV will not reach its target in time** | Raise the priority, move the deadline or accept less. |
 | **Phase overload – power is being limited** | Too much on one phase for too long; Power Controller is reducing. If it comes often, see section 5.7. |
@@ -1348,7 +1377,7 @@ comes when that hour ends.
 **What does Power Controller send to my devices?** Heaters: the setpoint, and – if set on the device –
 the mode and fan while committed. Water heaters and switches: on / off or setpoint. EV chargers:
 Charge Control on / off and a charging profile (current) on the running session. Dishwasher, washer and dryer: only what
-you start, change or stop on the card or in your own automations. Other appliances: nothing.
+you start, change or stop on the card or in your own automations, and pause / resume if you have allowed it. Other appliances: nothing.
 
 **Where are the logs?** *Settings → System → Logs*, filter `power_controller`. Include them when you
 report a problem.

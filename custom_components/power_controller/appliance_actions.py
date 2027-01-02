@@ -2,7 +2,7 @@
 
 A mixin for the coordinator, without Home Assistant imports. appliance_control.py knows which entities do what and
 when a program should run. Power Controller never starts a machine by itself: everything here begins with a user's tap,
-or with an action in the user's own automation."""
+or with an action in the user's own automation. (The limiters may pause a running program: appliance_limiter.py.)"""
 from __future__ import annotations
 
 import asyncio
@@ -168,8 +168,11 @@ class ApplianceActions:
         elif cls == "running":
             finish_at = reported or (later(now, rest) if rest else None)
             if finish_at is None and in_run and hours:
-                finish_at = later(datetime.fromisoformat(model.run_start), hours)
+                finish_at = later(now, hours - model.run_hours(now)) if model.run_start else None
             remaining_h = max(0.0, seconds_until(finish_at, now) / 3600) if finish_at else None
+            if paused and model and model.pause_rest_h is not None:       # the time left stands still
+                remaining_h = model.pause_rest_h
+                finish_at = later(now, remaining_h)
         return {"state": raw, "state_class": cls, "machine_class": machine, "program": program,
                 "program_name": model.label(program) if model else program, "start_at": start_at, "finish_at": finish_at,
                 "remaining_h": remaining_h, "progress": num(st("progress")) if cls == "running" else None,
@@ -279,6 +282,7 @@ class ApplianceActions:
             "error": model.start_error["text"] if model.start_error else None,
             "kwh_known": bool(st.runs or st.manual) and not st.kwh_guess, "cost": None if cost is None else round(cost, 2),
             "run_kwh": round(sum(model.run_buckets), 2) if model.run_start and model.run_measured else None,
+            "limiter": self._limiter_view(eid, ctl, model, s_),
         }
 
     def _appl_blocked(self, ctl: Control) -> str | None:

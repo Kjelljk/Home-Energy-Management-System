@@ -267,6 +267,7 @@ from .occupancy import (
 from .hotwater_model import HotWaterModel
 from .appliance_actions import ApplianceActions
 from .appliance_control import Ent
+from .appliance_limiter import ApplianceLimiter
 from .appliance_model import (
     ApplianceModel, classify as appl_classify, detect_roles, parse_duration_h, parse_timestamp, pretty_state, program_key, split_key,
 )
@@ -291,7 +292,7 @@ EV_ACTIVE_STATES = {"on", "charging", "suspendedev", "suspendedevse", "preparing
 WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
 
 
-class PowerControllerCoordinator(ApplianceActions, DataUpdateCoordinator[dict[str, Any]]):
+class PowerControllerCoordinator(ApplianceActions, ApplianceLimiter, DataUpdateCoordinator[dict[str, Any]]):
     """Central HEMS coordinator."""
 
     def __init__(self, hass: HomeAssistant, hub_entry: ConfigEntry) -> None:
@@ -336,6 +337,13 @@ class PowerControllerCoordinator(ApplianceActions, DataUpdateCoordinator[dict[st
         self._appl_names: dict[str, dict[str, str]] = {}  # integration -> its translations
         self._appl_busy: set[str] = set()                # commands are being sent
         self._appl_offline: dict[str, datetime] = {}     # the machine has not answered since
+        # the limiter's pauses (appliance_limiter.py): programs it can pause now -> what they need from the hour (kW)
+        self._appl_rate: dict[str, float] = {}
+        self._appl_short: dict[str, datetime] = {}       # no room for the program since
+        self._appl_rest: dict[str, float] = {}           # the time left (h) while it ran
+        self._appl_est: dict[str, float] = {}            # no power sensor: what the program may draw (kW)
+        self._appl_house_kw = 0.0                        # the load of the house without the controlled devices
+        self._appl_door: dict[str, datetime] = {}        # the door was opened during the limiter's pause
         self._appl_last: dict[str, tuple] = {}
         self.zone_cfg: dict[str, dict] = {}            # name, area, insulation, window sensor
         self._zones_without_seed: set[str] = set()
@@ -1181,8 +1189,11 @@ class PowerControllerCoordinator(ApplianceActions, DataUpdateCoordinator[dict[st
             self.ev_deadline_enabled.setdefault(eid, True)
             self.ev_min_soc_enabled.setdefault(eid, True)
             self.ev_min_soc.setdefault(eid, 30.0)
-            if data.get(CONF_DEVICE_TYPE) in READ_ONLY_TYPES:
-                self.committed[eid] = False          # read only – never controlled
+            # read only – never controlled. 2.31.0: a dishwasher, washer or dryer can be committed, which lets the limiters
+            # pause its program (appliance_limiter.py)
+            if data.get(CONF_DEVICE_TYPE) in READ_ONLY_TYPES and not (
+                    data.get(CONF_DEVICE_TYPE) == DeviceType.APPLIANCE and self.device_cfg(eid).get(CONF_APPLIANCE_DEVICE)):
+                self.committed[eid] = False
             if data.get(CONF_DEVICE_TYPE) == DeviceType.APPLIANCE:
                 self._appl_roles.pop(eid, None)      # re-detect after a configuration change
                 self._appl_controls.pop(eid, None)
@@ -2633,6 +2644,7 @@ class PowerControllerCoordinator(ApplianceActions, DataUpdateCoordinator[dict[st
                     f"{name(eid)}: the cable should be on {a['pipe_hours_per_day']:.1f} h a day at "
                     f"{a['pipe_t_eff']:.1f} °C, but it is off and {a['pipe_owed_h']:.1f} h behind ({why}). "
                     "The missing heat is given as soon as possible. Check the cable, or switch it on by hand.")})
+        c.update(self._limiter_conditions(now))
         if self.plan_result.solver == "fallback" or self._plan_failed:
             c["plan_fallback"] = {"message": "The optimiser failed; a simple fallback plan is used. See the log."}
         for eid in self.device_entries:
@@ -2696,7 +2708,8 @@ class PowerControllerCoordinator(ApplianceActions, DataUpdateCoordinator[dict[st
         if self._tomorrow_prices_missing(now):
             c["prices_missing"] = {"message": "Nord Pool prices for tomorrow are not available yet. The plan uses a forecast."}
         minutes = now.minute + now.second / 60.0
-        committed_live = sum(self.get_device_live_power_kw(e) for e in self.device_entries if self.committed.get(e))
+        committed_live = sum(self.get_device_live_power_kw(e) for e in self.device_entries if self.committed.get(e)
+                             and (e in self._appl_rate or self.device_cfg(e).get(CONF_DEVICE_TYPE) != DeviceType.APPLIANCE))
         rest = self.energy_this_hour_kwh + max(0.0, self.grid_power_kw - committed_live
                                                - self.short_run_kw) * (60.0 - minutes) / 60.0
         if minutes >= 15 and rest > self.hour_allowance_kwh + 0.05:
@@ -3330,7 +3343,8 @@ class PowerControllerCoordinator(ApplianceActions, DataUpdateCoordinator[dict[st
         """Household status text (2.14.0) – see status_text.build_status."""
         now = now or dt_util.now()
         facts: dict[str, Any] = {"safe_mode": self.safe_mode_active and not self.startup_wait,
-                                 "limiting": bool(self.warning_active),
+                                 "limiting": bool(self.warning_active) and (
+                                     "hour" if self.energy_projected_kwh > self.hour_allowance_kwh else "fuse"),
                                  "step_pending_kw": self.price_engine.pending_tariff_kw or None,
                                  "mode": self.mode.value, "arrival": self.arrival_time,
                                  "evs": [], "appliances": [], "simple": [], "hotwater": [],
@@ -3355,7 +3369,8 @@ class PowerControllerCoordinator(ApplianceActions, DataUpdateCoordinator[dict[st
                     s_ = self.appliance_status(eid, now)
                     facts["appliances"].append({"name": name, "state_class": s_["state_class"],
                                                 "program": s_["program_name"], "start_at": s_["start_at"],
-                                                "finish_at": s_["finish_at"]})
+                                                "finish_at": s_["finish_at"], "paused": s_.get("paused"),
+                                                "held": bool(self.appliance_held(eid))})
                 elif dtype == DeviceType.SIMPLE_APPLIANCE:
                     st = self.simple_status(eid, now)
                     facts["simple"].append({"name": name, "running": st["running"],
@@ -3914,6 +3929,8 @@ class PowerControllerCoordinator(ApplianceActions, DataUpdateCoordinator[dict[st
                 "opportunistic_need": self.plan_result.unmet.get(eid, 0.0) > 0.1 and not ev_block,
                 # 2.24.0: a charging EV is topped up towards its optimal current from free room
                 "opt_min_kw": self.ev_opt_range_kw(d)[0] if d.get(CONF_DEVICE_TYPE) == DeviceType.EV_CHARGER else 0.0,
+                # 2.31.0: a running program that the limiters may pause
+                **(self._limiter_input(eid, now) if d.get(CONF_DEVICE_TYPE) == DeviceType.APPLIANCE else {}),
             })
         # 2.26.0: what the rest of the house draws comes out of the budget before the committed devices.
         # Averaged over some minutes (like the EV's house load), so a short peak does not switch heaters;
@@ -3929,6 +3946,10 @@ class PowerControllerCoordinator(ApplianceActions, DataUpdateCoordinator[dict[st
                                                        oa_state={ph: self.limiters.oa.state(ph) for ph in phase_limits}
                                                        if grid_valid else None,
                                                        rated_a=self.limiters.effective_phase_limits_a())
+        if grid_valid:
+            self.allocations = self._limiter_trial(
+                dist_inputs, self.allocations, now, budget_kw, phase_limits,
+                {ph: self.limiters.oa.state(ph) for ph in phase_limits}, self.limiters.effective_phase_limits_a())
         if self.startup_wait:
             # waiting for the first grid reading after start-up: send nothing
             return self._build_state_snapshot()
@@ -4113,7 +4134,7 @@ class PowerControllerCoordinator(ApplianceActions, DataUpdateCoordinator[dict[st
                 continue
             planned = float(value_at(self.plans_15m.get(eid), self.slot_idx(now)) or 0.0)
             total += max(0.0, self.get_device_live_power_kw(eid) - planned)
-        return round(total, 3)
+        return round(total + self._limiter_excess_kw(), 3)
 
     WARMUP_EVAL_S = 600            # the comfort start is judged within its first 10 minutes
 
@@ -4202,6 +4223,9 @@ class PowerControllerCoordinator(ApplianceActions, DataUpdateCoordinator[dict[st
         alloc = self.allocations.get(eid)
         if dtype == DeviceType.EV_CHARGER:
             await self._actuate_ev_charger(now, eid, d, phase_limits, budget_kw)
+            return
+        if dtype == DeviceType.APPLIANCE:
+            self._actuate_appliance(now, eid)
             return
         target = d.get(CONF_TARGET_ENTITY)
         if not target or alloc is None:
@@ -4656,8 +4680,9 @@ class PowerControllerCoordinator(ApplianceActions, DataUpdateCoordinator[dict[st
         now = dt_util.now()
         s_ = self.appliance_status(eid, now)
         start = self.occ_start or now.replace(minute=0, second=0, microsecond=0)
-        return model.expected_load(now, start, PLANNING_HORIZON_HOURS * 4, 0.25, s_["state_class"], s_["program"],
+        load = model.expected_load(now, start, PLANNING_HORIZON_HOURS * 4, 0.25, s_["state_class"], s_["program"],
                                    s_["start_at"], s_["remaining_h"], s_["progress"])
+        return self._limiter_reserve(eid, load, start, now)
 
     # ------------------------------------------------------------------ simple appliances (2.14.0)
     def _sa_running_now(self, d: dict[str, Any]) -> bool:
@@ -4730,14 +4755,16 @@ class PowerControllerCoordinator(ApplianceActions, DataUpdateCoordinator[dict[st
             ctl = self.appliance_control(eid)
             if ctl is not None:
                 self._update_appliance_control(eid, ctl, model, s_, now)
+                self._limiter_follow(eid, ctl, model, s_, now)
+                self._limiter_learn_rest(eid, model, s_)
             counter = self._read_float(ctl.roles.get("energy_total")) if ctl is not None else None
             # a run must not end because the cloud was away for a minute; after 15 min it ended when the contact did
             cls, at = s_["state_class"], now
             if not s_.get("offline"):
                 self._appl_offline.pop(eid, None)
-            elif model.run_start and now - self._appl_offline.setdefault(eid, now) > timedelta(minutes=15):
+            elif model.run_start and not model.hold and now - self._appl_offline.setdefault(eid, now) > timedelta(minutes=15):
                 cls, at = "idle", self._appl_offline[eid]
-            done = model.update(at, cls, s_["program"], power, counter)
+            done = model.update(at, cls, s_["program"], power, counter, paused=bool(s_.get("paused")))
             if done:
                 used = f"{done['kwh']:.2f} kWh" if done["kwh"] is not None else "energy that is not measured"
                 _LOGGER.info("Appliance %s: %s used %s in %.1f h", self.device_entries[eid].title, done["program"], used,
@@ -5142,6 +5169,10 @@ class PowerControllerCoordinator(ApplianceActions, DataUpdateCoordinator[dict[st
                        meas_a=self._read_float(d.get(CONF_EV_CURRENT_SENSOR)), limit=self.distributor.last_ev_limit,
                        finishing=self.ev_finishing(eid, d), preheat=self.ev_preheating(eid) or None,
                        block=self.ev_charge_block(eid, d, now), last=self._ev_last_action.get(eid))
+        elif dtype == DeviceType.APPLIANCE and rec["com"]:
+            hold = self.appliances[eid].hold if eid in self.appliances else None
+            rec.update(plan_kw=self._appl_rate.get(eid, rec["plan_kw"]), held=hold["state"] if hold else None,
+                       held_why=hold["why"] if hold else None)
         elif dtype == DeviceType.SWITCH:
             st = self.hass.states.get(d.get(CONF_TARGET_ENTITY) or "")
             rec.update(state=st.state if st else None, runtime_h=self._day_runtime_h.get(eid, 0.0))
@@ -6124,6 +6155,7 @@ class PowerControllerCoordinator(ApplianceActions, DataUpdateCoordinator[dict[st
             "pc_status": self.own_entity_id("sensor", f"{eid}_dist_status"),
         }
         extra: dict[str, Any] = {}
+        appl_ui = None
         if dtype == DeviceType.CLIMATE_HEATING:
             entities["oot_temp"] = d.get(CONF_OOT_TEMP_ENTITY)
             entities["air_temp"] = d.get(CONF_AIR_TEMP_SENSOR)
@@ -6224,6 +6256,10 @@ class PowerControllerCoordinator(ApplianceActions, DataUpdateCoordinator[dict[st
             if ctl is not None:
                 extra["control"] = self.appliance_control_view(eid, ctl, s_)
                 extra["program_base"] = split_key(s_["program"])[0]
+                if extra["control"]["limiter"]["can"]:
+                    entities["committed"] = self.own_entity_id("switch", f"{eid}_committed")
+                if committed:
+                    appl_ui, extra["dist_note"] = self._limiter_status(eid, s_)
             elif (missing := self.appliance_device_missing(eid)):
                 extra["device_warnings"] = [missing]
         elif dtype == DeviceType.SWITCH:
@@ -6250,7 +6286,7 @@ class PowerControllerCoordinator(ApplianceActions, DataUpdateCoordinator[dict[st
             "dist_priority": self.dist_priority.get(eid, 5),
             "dist_status": status,
             "dist_reason": reason,
-            "ui_status": ui_status(committed, pnow, status if committed else None, reason, live, self.warning_active),
+            "ui_status": appl_ui or ui_status(committed, pnow, status if committed else None, reason, live, self.warning_active),
             "allocated_kw": alloc.allowed_kw if alloc else 0.0,
             "lent_kw": round(alloc.lent_kw, 3) if alloc else 0.0,
             "live_kw": round(live, 3),
@@ -6588,7 +6624,7 @@ class PowerControllerCoordinator(ApplianceActions, DataUpdateCoordinator[dict[st
                 "ui_status", "live_kw", "allocated_kw", "lent_kw", "nominal_kw", "phase_pair", "next_action", "hold_remaining_s",
                 "current_temp", "comfort_temp", "eco_temp", "nominal_temp", "soc", "target_soc", "finish_by",
                 "runtime_required_h", "runtime_today_h", "energy_today_kwh", "entities", "forecast_only",
-                "governor", "governor_enabled", "dist_status", "dist_reason", "has_power_sensor", "power_source")})
+                "governor", "governor_enabled", "dist_status", "dist_reason", "dist_note", "has_power_sensor", "power_source")})
             devices[-1]["plan_72h"] = self.plans_72h.get(eid)
             devices[-1]["heater_kind"] = a.get("heater_kind")
             devices[-1]["deadline_enabled"] = a.get("deadline_enabled")

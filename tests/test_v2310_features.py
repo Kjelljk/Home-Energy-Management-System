@@ -500,7 +500,7 @@ def test_a_pause_and_a_short_loss_of_contact_do_not_split_the_run(dish):
     dish.tick(minutes=30)
     dish.set("sensor.dishwasher_operation_state", "finished")
     dish.tick(seconds=10)
-    assert dish.model.stats(DW + "eco_50").duration_h == pytest.approx(1.25, abs=0.02)
+    assert dish.model.stats(DW + "eco_50").duration_h == pytest.approx(1.17, abs=0.02)      # the 5 min pause is not part of it
     # away for good: the run ends and nothing wrong is learned
     dish.set("sensor.dishwasher_operation_state", "run")
     dish.tick(seconds=10)

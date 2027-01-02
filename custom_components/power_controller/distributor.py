@@ -214,10 +214,10 @@ class PowerDistributor:
                 phase_headroom_kw = p_nom             # compute_ev_feedforward_amps holds its current
             elif eid in kept or (dtype != DeviceType.EV_CHARGER and fits(eid, avail_phase_a)):
                 phase_headroom_kw = max(phase_headroom_kw, live_kw if modulating else p_nom, min_kw)
-            on_off_heat = dtype == DeviceType.CLIMATE_HEATING and not modulating and not dev.get("priority_now")
+            by_rate = self._by_rate(dev, dtype)
             budget_kw = avail_tariff_kw + (taken_kw if dtype == DeviceType.EV_CHARGER else 0.0)
             # on/off heater: the budget must hold its planned energy rate, the phases its full power
-            tariff_need = min(want_kw, planned_kw) if on_off_heat else want_kw
+            tariff_need = min(want_kw, planned_kw) if by_rate else want_kw
             max_grant_kw = min(want_kw, phase_headroom_kw) if budget_kw >= tariff_need - 1e-6 \
                 else min(want_kw, budget_kw, phase_headroom_kw)
 
@@ -227,14 +227,15 @@ class PowerDistributor:
                 # 2.15.0: an on/off heater gets full power while its own thermostat has it on (the
                 # phases must carry it), but over the hour it only uses its PLANNED energy – the
                 # thermostat cycles. The hour's energy budget is charged with that, not with p_nom.
-                on_off_heater = dtype == DeviceType.CLIMATE_HEATING and not modulating and not dev.get("priority_now")
-                avail_tariff_kw = max(0.0, avail_tariff_kw - (min(grant_kw, planned_kw) if on_off_heater else grant_kw))
+                avail_tariff_kw = max(0.0, avail_tariff_kw - (min(grant_kw, planned_kw) if by_rate else grant_kw))
                 self._take(avail_phase_a, dev, grant_a, running.get(eid), kept)
 
                 # Lending: the unused part of the reservation (on/off: all of it while idle;
-                # stepless: grant − live − margin). EV chargers do not lend (they ramp).
-                lend = 0.0 if dtype == DeviceType.EV_CHARGER else lendable_kw(grant_kw, live_kw, modulating)
-                if on_off_heater:
+                # stepless: grant − live − margin). EV chargers do not lend (they ramp), and a paused
+                # program that is about to go on (2.31.0) needs its place the moment it does.
+                lend = 0.0 if dtype in (DeviceType.EV_CHARGER, DeviceType.APPLIANCE) \
+                    else lendable_kw(grant_kw, live_kw, modulating)
+                if by_rate:
                     lend = min(lend, min(grant_kw, planned_kw))   # never lend more than it took from the budget
                 if lend > 0.0:
                     lend_a = power_kw_to_it_phase_amps(lend)
@@ -278,6 +279,10 @@ class PowerDistributor:
             eligible = dev.get("_was_planned") or bool(dev.get("opportunistic_need", False))
             room_kw = total_kw + (taken_kw if dtype == DeviceType.EV_CHARGER else 0.0)
             phase_kw = it_phase_amps_to_power_kw(max(0.0, min(total_a[p1], total_a[p2]) - margin_a))
+            if dtype == DeviceType.APPLIANCE and eid not in running:
+                # 2.31.0: a paused program does not go on with what an idle heater lends out: that is taken back soon
+                room_kw = min(room_kw, free_after_pass1)
+                phase_kw = it_phase_amps_to_power_kw(max(0.0, min(total_a[ph] - lent_pool_a[ph] for ph in (p1, p2)) - margin_a))
             if eid not in running and tolerated.intersection((p1, p2)):
                 phase_kw = 0.0
             elif eid in kept and dtype == DeviceType.EV_CHARGER:
@@ -370,6 +375,10 @@ class PowerDistributor:
         return (any(self._oa_state.get(ph) == STATE_ACCEPTING for ph in phases)
                 and not any(self._oa_state.get(ph) == STATE_LIMITING or ph in self._own_overload for ph in phases))
 
+    def over(self, phases: tuple[str, str]) -> bool:
+        """One of these phases is being brought down now (2.31.0): what has to go there goes at once."""
+        return any(self._oa_state.get(ph) == STATE_LIMITING or ph in self._own_overload for ph in phases)
+
     def _running_a(self, dev: dict, scale: dict[str, float]) -> dict[str, float] | None:
         """The current per phase of a device that is running, else None."""
         dtype = DeviceType(dev["device_type"])
@@ -395,6 +404,12 @@ class PowerDistributor:
         """EV chargers and stepless heaters can run at part load; on/off devices cannot."""
         return dtype == DeviceType.EV_CHARGER or (
             dtype == DeviceType.CLIMATE_HEATING and dev.get("heater_kind") == "stepless")
+
+    def _by_rate(self, dev: dict, dtype: DeviceType) -> bool:
+        """An on/off heater and a household program (2.31.0) use full power only part of the hour: the hour's energy
+        is charged with their planned rate."""
+        return (dtype in (DeviceType.CLIMATE_HEATING, DeviceType.APPLIANCE) and not self._modulating(dev, dtype)
+                and not dev.get("priority_now"))
 
     @staticmethod
     def _min_kw(dev: dict, dtype: DeviceType, p_nom: float) -> float:

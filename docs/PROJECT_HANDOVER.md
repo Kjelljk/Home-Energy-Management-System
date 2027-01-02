@@ -5,7 +5,7 @@ without the earlier conversation. Read this first, then `README.md` (features) a
 `CHANGELOG.md` (per version).
 
 **Current version:** 2.31.0. **Repository:** https://github.com/Kjelljk/Home-Energy-Management-System (public). **Status:**
-- Pure-Python engines: unit-tested (491 tests pass, ~10 s with `pytest -n auto`).
+- Pure-Python engines: unit-tested (530 tests pass, ~20 s with `pytest -n auto`).
 - HA layer: options flow and the card contract/panel feed are exercised with HA stubs. Running in
   the owner's Home Assistant since 2.13.1; 2.14.0 reviewed in HA, 2.14.2 run there (EV start still failed → 2.14.3).
 - Frontend JS: exercised in Chromium with a mock `hass` (all buttons/steppers/selects, panel tabs,
@@ -71,6 +71,7 @@ real-time loop); `plans_72h` / `plan_result` are the hourly view for UI, history
 | `appliance_model.py` | household appliances: state/time parsing, Home Connect Alt role detection, program energy register, expected load |
 | `appliance_control.py` | which entity of a known machine does what (by integration + translation key), start times, cheapest start (2.31.0) |
 | `appliance_actions.py` | coordinator mixin: status, start / stop / start buttons and the preview for the card of a known machine (2.31.0) |
+| `appliance_limiter.py` | coordinator mixin: the limiters pause and resume a running program, in distribution priority order (2.31.0) |
 | `actuation.py` | command patience (`should_send_command`), control settings, EV minimum-SoC deadline |
 | `status_text.py` | household status text (what the household notices) for `sensor.power_controller_status` |
 | `schedules.py` | own schedules: blocks per weekday, 72-h mask, summary, store with device assignments |
@@ -196,6 +197,13 @@ real-time loop); `plans_72h` / `plan_result` are the hourly view for UI, history
     time, minutes), then the start button. `ApplianceModel.sent` is the start that was sent: it gives the times while the machine
     waits, and becomes an error when the machine has not answered in 180 s. Program keys differ only in `norm()` between
     Home Connect and Home Connect Alt; `adopt()` renames the register. Tested against simulated machines and Home Connect's real service schema only.
+29. **(2.31.0) Limiters may pause and resume a running program** (owner's decision), only when the machine is *Committed* (default off) and
+    has a pause **and** a way to resume. Never stop, start or move one. Order = distribution priority. In `distribute()` a running program is an
+    on/off device charged with its planned rate (`_by_rate`); it neither lends capacity nor resumes on lent capacity. Without a power sensor its
+    draw is hidden in the house load, so `_limiter_trial` asks "would it have to go if it used its nominal power?", and `_limiter_gain`
+    checks on the grid meter whether the pause helped (if not: resumed, next try in 30 min). Times (min 5 min pause, 10 min run, no hour-pause after hh:55)
+    are constants at the top of the file. `_limiter_reserve` lets the next plan make room for the rest. A user's resume (`leave="user"`) or an opened door
+    (`leave="door"`) ends the limiter's say for that program. Pause state is stored at once, so a restart does not leave a machine paused.
 
 ---
 
@@ -211,7 +219,7 @@ real-time loop); `plans_72h` / `plan_result` are the hourly view for UI, history
 ## 5. Development workflow
 ```bash
 pip install pytest numpy scipy
-pytest -q                     # 409 tests
+pytest -q                     # 530 tests
 node --check custom_components/power_controller/www/*.js
 ```
 - HA-stub tests (`test_options_flow_tariff.py`, `test_coordinator_card_contract.py`) skip when real

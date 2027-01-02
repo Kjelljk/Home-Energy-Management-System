@@ -33,7 +33,8 @@ errors and early warnings with action buttons.
 **Household appliances** (dishwasher, oven, washer): a delayed start or a running program is added to the
 plan as a fixed load, using an energy register learned per program. A Home Connect dishwasher, washer or
 dryer and a Samsung washer or dryer (LocalThings) can also be **started from the card** – now, at a time you
-choose or in the cheapest hours. Power Controller never starts a machine by itself.
+choose or in the cheapest hours. Power Controller never starts a machine by itself. If you allow it, a running
+program is **paused when power is short** and goes on when there is room, in the order of the distribution priority.
 
 A fourth background part learns the thermal behaviour of each room, tracks the legionella cycle,
 records **plan vs. actual** and runs the **Norgespris vs. spot** shadow evaluation.

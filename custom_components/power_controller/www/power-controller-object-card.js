@@ -21,6 +21,7 @@ const PC_STATUS = {
   blocked: { label: "Blocked", color: "var(--warning-color, #ffa600)", pulse: true },
   shedding: { label: "Shedding", color: "var(--error-color, #db4437)", pulse: true },
   priority_now: { label: "Priority now", color: "var(--warning-color, #ffa600)", pulse: true },
+  paused: { label: "Paused", color: "var(--warning-color, #ffa600)", pulse: false },      // 2.31.0: a program, by the limiter
   manual: { label: "Manual", color: "var(--secondary-text-color, #9b9b9b)", pulse: false },
 };
 
@@ -281,7 +282,7 @@ class PowerControllerObjectCard extends HTMLElement {
       if (c) {       // 2.31.0: the card itself shows the times and the program
         const kw = this._live(a);
         const t = [c.door ? `door ${c.door}` : "", a.appliance_state_class === "running" ? "" : c.remote, kw.src === "measured" ? `${kw.kw.toFixed(2)} kW` : ""].filter(Boolean).join(" · ");
-        return pcTitle(t) || PC_APPL_STATE[a.appliance_state_class] || "";
+        return pcTitle(t) || (c.paused ? "Paused" : PC_APPL_STATE[a.appliance_state_class]) || "";
       }
       if (a.appliance_state_class === "delayed" && a.start_at) return `Starts ${this._when(a.start_at)}${p}`;
       if (a.appliance_state_class === "running") return `Running${p}${a.finish_at ? ` · done ${pcHHMM(new Date(a.finish_at))}` : ""}`;
@@ -780,14 +781,32 @@ class PowerControllerObjectCard extends HTMLElement {
         <button type="button" class="sec red" data-act="ap" data-v="cancel" ${dis}>Cancel</button></div>` : `<div class="hint">Cancel or change the start on the machine.</div>`}`;
   }
 
+  /* the limiters may pause this program, in the order of the distribution priority */
+  _apLimiter(c) {
+    const l = c.limiter;
+    if (!l?.can || !this._ents().committed) return "";
+    const note = !l.on ? "Off: the limiter never pauses this machine."
+      : `Distribution priority ${l.priority}. Devices with a higher number are turned off first.${l.not_now ? ` Not now: ${l.not_now[0].toLowerCase()}${l.not_now.slice(1)}` : ""}`;
+    return `<div class="lim"><button type="button" class="chip2 big" aria-pressed="${l.on}" data-act="commit"><ha-icon icon="mdi:pause-circle-outline"></ha-icon>May be paused by the limiter</button>
+      <div class="hint">${pcEsc(note)}</div></div>`;
+  }
+
+  _apHeld(c) {
+    const h = c.limiter?.held;
+    if (c.limiter?.leave === "door" && c.paused) return `<div class="hint">The door was opened during the pause. Press Resume when the machine is ready.</div>`;
+    if (!h) return "";
+    return `<div class="hint held">Paused by the limiter since ${this._when(h.since)}: ${pcEsc(h.why)}. ${h.error ? `<b class="bad">It cannot go on by itself: ${pcEsc(h.error)}</b>`
+      : h.state === "resuming" ? "It is starting again." : "It goes on by itself when there is room."}</div>`;
+  }
+
   _apRunning(a, c, m) {
     const e = this._ents(), dis = m.busy ? "disabled" : "", pr = pcNum(a.progress), left = pcNum(a.remaining_h);
-    const sub = [a.program_name || a.program, c.paused ? "Paused" : c.phase].filter(Boolean).map(pcEsc).join(" · ");
+    const sub = [a.program_name || a.program, c.paused ? "" : c.phase].filter(Boolean).map(pcEsc).join(" · ");
     const now = c.toggles.filter((t) => t.now), ask = m.stop && Date.now() - m.stop < 6000, b = [];
-    if (c.paused && c.can.includes("resume")) b.push(`<button type="button" class="pri" data-act="ap" data-v="resume" ${dis}>Resume</button>`);
+    if (c.paused && c.can.includes("resume")) b.push(`<button type="button" class="pri" data-act="ap" data-v="resume" ${dis}>${c.limiter?.held ? "Resume now" : "Resume"}</button>`);
     else if (!c.paused && c.can.includes("pause")) b.push(`<button type="button" class="sec" data-act="ap" data-v="pause" ${dis}>Pause</button>`);
     if (c.can.includes("stop")) b.push(`<button type="button" class="sec red" data-act="ap" data-v="stop" ${dis}>${ask ? "Tap again to stop" : "Stop program"}</button>`);
-    return `<div><div class="bigt"${this._mi(e.appl_finish_at || e.appl_remaining)}>${a.finish_at ? `Done ${this._when(a.finish_at)}` : "Running"}</div><div class="sub2">${sub}</div></div>
+    return `<div><div class="bigt"${this._mi(e.appl_finish_at || e.appl_remaining)}>${c.paused ? "Paused" : a.finish_at ? `Done ${this._when(a.finish_at)}` : "Running"}</div><div class="sub2">${sub}</div></div>${this._apHeld(c)}
       ${pr !== null ? `<div class="socb" role="img" aria-label="${pr.toFixed(0)} % done"><i style="width:${Math.min(100, Math.max(0, pr))}%"></i></div>` : ""}
       ${this._apTiles([left !== null ? ["Time left", this._hm(left)] : null, pr !== null ? ["Progress", `${pr.toFixed(0)} %`, e.appl_progress] : null,
         pcNum(c.run_kwh) !== null ? ["Used so far", `${c.run_kwh.toFixed(2)} kWh`, e.power] : ["Expected", `${c.kwh_known ? "" : "≈ "}${(pcNum(a.expected_kwh) ?? 0).toFixed(2)} kWh`]])}
@@ -805,6 +824,7 @@ class PowerControllerObjectCard extends HTMLElement {
     return `<div class="feat">${msg ? say("mdi:alert-outline", msg, "alert") : ""}${ready && c.blocked ? say("mdi:hand-back-right-outline", c.blocked) : ""}${
       c.attention ? say("mdi:alert-outline", "The machine needs you: look at its display.") : ""}${
       ready ? this._apReady(a, c, m) : cls === "delayed" ? this._apWaiting(a, c, m) : this._apRunning(a, c, m)}${
+      ready && m.manage ? "" : this._apLimiter(c)}${
       c.needs.length ? `<div class="hint needs"><ha-icon icon="mdi:alert-circle-outline"></ha-icon>Needs attention soon: ${pcEsc(c.needs.join(", "))}</div>` : ""}</div>`;
   }
 
@@ -816,8 +836,9 @@ class PowerControllerObjectCard extends HTMLElement {
     const e = this._ents();
     rows.push(["State", this._applState(a), e.appl_operation_state]);
     if (a.program) rows.push(["Program", pname !== a.program ? `${pname} (${a.program})` : pname, e.appl_active_program || e.appl_selected_program]);
+    if (a.control?.paused && a.remaining_h !== null) rows.push(["Time left", this._hm(pcNum(a.remaining_h) ?? 0)]);
     if (cls === "delayed" && a.start_at) rows.push(["Starts", this._when(a.start_at), e.appl_start_in]);
-    if (a.finish_at && cls !== "idle") rows.push(["Finished", this._when(a.finish_at), e.appl_finish_at || e.appl_remaining]);
+    if (a.finish_at && cls !== "idle" && !a.control?.paused) rows.push(["Finished", this._when(a.finish_at), e.appl_finish_at || e.appl_remaining]);
     if (pcNum(a.progress) !== null && cls === "running") rows.push(["Progress", `${pcNum(a.progress).toFixed(0)} %`, e.appl_progress]);
     const exp = pcNum(a.expected_kwh) !== null && cls !== "idle";
     if (exp) rows.push([`Expected (${a.expected_source || (a.program_learned ? "learned" : "default")})`,
@@ -832,10 +853,10 @@ class PowerControllerObjectCard extends HTMLElement {
     if (a.program && cls !== "idle") sum.push(pname);
     if (exp) sum.push(`${pcNum(a.expected_kwh).toFixed(2)} kWh`);
     sum.push(`${L.kw.toFixed(2)} kW`);
-    return `${c ? this._applianceControls(a, c) : ""}${c && ["idle", "finished"].includes(cls) ? "" : this._stripHtml(a)}${c ? "" : prog}<div class="feat">
+    return `${c ? this._applianceControls(a, c) : ""}${c && ["idle", "finished"].includes(cls) ? "" : this._stripHtml({ ...a, committed: false })}${c ? "" : prog}<div class="feat">
       <details class="evd" ${this._detailsOpen() ? "open" : ""}><summary><span>Details</span><em>${pcEsc(sum.join(" · "))}</em></summary>
       <div class="gv evi" style="margin-top:8px">${rows.map(([k, v, id]) => `<span>${pcEsc(k)}</span><b${this._mi(id)}>${pcEsc(v)}</b>`).join("")}</div>
-      <div class="hint" style="margin-top:6px">${a.control ? "Power Controller plans around the program. It never starts the machine by itself." : "Read only – Power Controller plans around it but never controls it."} Program names, energy and time are set in the panel: Settings → Appliance program registers.</div>
+      <div class="hint" style="margin-top:6px">${a.control ? `Power Controller plans around the program. It never starts the machine by itself.${c && !c.limiter?.can ? ` ${pcEsc(c.limiter?.missing || "")}` : ""}` : "Read only – Power Controller plans around it but never controls it."} Program names, energy and time are set in the panel: Settings → Appliance program registers.</div>
       </details></div>`;
   }
 
@@ -911,6 +932,7 @@ class PowerControllerObjectCard extends HTMLElement {
   }
 
   _committedBody(a) {
+    if (a.device_type === "appliance") return this._applianceBody(a);
     const e = this._ents();
     const t = a.device_type;
     let f = "";
@@ -1304,6 +1326,7 @@ class PowerControllerObjectCard extends HTMLElement {
       .go{min-height:50px;font-size:16px}.go,.pri{background:var(--c);color:var(--text-primary-color, #fff)}.sec{background:var(--soft);color:var(--ink)}
       .sec.red{background:color-mix(in srgb, var(--error-color, #db4437) 13%, transparent);color:color-mix(in srgb, var(--error-color, #db4437) 72%, var(--ink))}
       .go:disabled{background:var(--soft2);color:var(--mut);cursor:default}.pri:disabled,.sec:disabled,.qb button:disabled{opacity:.5;cursor:default}
+      .lim{border-top:1px solid var(--divider-color,#e0e0e0);padding-top:12px}.lim .hint{margin-top:6px}.lim .chip2{justify-content:flex-start}.held .bad{color:var(--error-color,#db4437);font-weight:500}
       .bts{display:flex;gap:8px}.bts button{flex:1 1 0;min-width:0}
       .qb{display:flex;flex-wrap:wrap;gap:8px}
       .qb button{flex:1 1 auto;display:flex;align-items:center;justify-content:center;gap:8px;min-height:46px;padding:6px 14px;font:inherit;font-size:14.5px;font-weight:600;color:var(--ink);cursor:pointer;

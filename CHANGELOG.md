@@ -16,15 +16,28 @@
 - **Actions for automations:** `appliance_start`, `appliance_command` and `appliance_button`.
 - Power Controller never starts a machine by itself.
 
+### New: the limiters can pause a program
+- **Off until you turn it on:** *May be paused by the limiter* on the machine's card (the *Committed* switch).
+- **In the order of the distribution priority.** The lowest priority is paused first and the highest last, for the main fuse
+  and for the hour's energy. Programs go on by themselves when there is room, highest priority first.
+- **Your own choice wins:** a program you resume is not paused again, and one you pause is not resumed for you.
+- It is only paused when it can be resumed (remote start / Smart Control on). A notification tells you if it cannot go on.
+- **Needs a pause button in Home Assistant.** Samsung machines in LocalThings have one. Home Connect has it only for machines that offer
+  it; the card's details say so when it is missing.
+- Works without a power sensor, but is more exact with one.
+
 ### Changed
 - **From Home Connect Alt to Home Connect:** choose the new device in the machine's settings. Learned programs and your own
   program names come along.
 - **The time of each program is learned without a power sensor** for the machines above, and a Samsung machine's own counter gives
   the energy.
-- A pause, or a short loss of contact with the machine, no longer splits a run in two.
+- A pause, or a short loss of contact with the machine, no longer splits a run in two, and a pause is not learned as part of
+  the program's time. The time left stands still while it is paused.
 - Programs have readable names from the integration, e.g. *Super 60 ºC*.
 - **Setting only the time of a new program** on the panel no longer gives it an energy of 0 kWh.
 - A machine whose device has no entities in use any more says so on its card.
+- **The status text** blamed the capacity step also when it was the main fuse that was overloaded. It now says which one it is.
+- **Distribution decisions** on the *Distribution* page no longer overlap: the table gets more room, and a narrow screen shows the reason on its own line.
 
 ## 2.30.3
 
